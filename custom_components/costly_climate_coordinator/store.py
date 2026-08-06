@@ -1,0 +1,284 @@
+"""Persistent configuration store for Costly Climate Coordinator.
+
+Everything the coordinator needs lives here. Nothing is hardcoded: entity IDs,
+room composition, compressor grouping and schedules are all user-supplied and
+persisted to `.storage`, so the same code runs unchanged in any home.
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+import uuid
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.storage import Store
+
+from .const import (
+    DAYS,
+    DEFAULT_CONFIG,
+    DEFAULT_GENERAL,
+    MODE_AUTO,
+    ROOM_MODES,
+    SOURCE_ENERGY,
+    SOURCE_MANUAL,
+    STORAGE_KEY,
+    STORAGE_VERSION,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _new_id(prefix: str) -> str:
+    return f"{prefix}_{uuid.uuid4().hex[:8]}"
+
+
+def _as_entity(value: Any) -> str | None:
+    """Normalise an entity id field. Empty string means 'not configured'."""
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    return value or None
+
+
+def _as_entity_list(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        entity = _as_entity(item)
+        if entity and entity not in out:
+            out.append(entity)
+    return out
+
+
+def _as_float(value: Any, fallback: float | None) -> float | None:
+    try:
+        if value is None or value == "":
+            return fallback
+        return float(value)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _as_int(value: Any, fallback: int | None) -> int | None:
+    try:
+        if value is None or value == "":
+            return fallback
+        return int(value)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def _as_time(value: Any) -> str | None:
+    """Normalise a HH:MM string."""
+    if not isinstance(value, str):
+        return None
+    parts = value.strip().split(":")
+    if len(parts) < 2:
+        return None
+    try:
+        hour = int(parts[0])
+        minute = int(parts[1])
+    except ValueError:
+        return None
+    if not (0 <= hour <= 23 and 0 <= minute <= 59):
+        return None
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _normalise_slot(raw: Any) -> dict | None:
+    """A schedule slot: a start time, a target temp, and the days it applies."""
+    if not isinstance(raw, dict):
+        return None
+    start = _as_time(raw.get("start"))
+    temp = _as_float(raw.get("temp"), None)
+    if start is None or temp is None:
+        return None
+    days = [d for d in raw.get("days", DAYS) if d in DAYS]
+    if not days:
+        days = list(DAYS)
+    slot = {
+        "id": raw.get("id") or _new_id("slot"),
+        "start": start,
+        "temp": round(temp, 1),
+        "days": days,
+        # Per-slot grace period; None inherits the general default.
+        "grace_minutes": _as_int(raw.get("grace_minutes"), None),
+    }
+    return slot
+
+
+def _normalise_schedule(raw: Any) -> list[dict]:
+    if not isinstance(raw, list):
+        return []
+    slots = [s for s in (_normalise_slot(item) for item in raw) if s]
+    slots.sort(key=lambda s: s["start"])
+    return slots
+
+
+def _normalise_group(raw: Any) -> dict | None:
+    """A compressor group: AC units that physically share one outdoor unit."""
+    if not isinstance(raw, dict):
+        return None
+    name = (raw.get("name") or "").strip()
+    if not name:
+        return None
+    return {
+        "id": raw.get("id") or _new_id("grp"),
+        "name": name,
+        "power_entity": _as_entity(raw.get("power_entity")),
+        "notes": (raw.get("notes") or "").strip(),
+    }
+
+
+def _normalise_ac_unit(raw: Any, group_ids: set[str]) -> dict | None:
+    """An AC unit is a first-class object so we can hang data off it later."""
+    if not isinstance(raw, dict):
+        return None
+    name = (raw.get("name") or "").strip()
+    if not name:
+        return None
+    group_id = raw.get("group_id") or None
+    if group_id not in group_ids:
+        group_id = None
+    return {
+        "id": raw.get("id") or _new_id("ac"),
+        "name": name,
+        "climate_entity": _as_entity(raw.get("climate_entity")),
+        "power_entity": _as_entity(raw.get("power_entity")),
+        "group_id": group_id,
+        "can_heat": bool(raw.get("can_heat", True)),
+        "can_cool": bool(raw.get("can_cool", True)),
+    }
+
+
+def _normalise_room(raw: Any, ac_unit_ids: set[str]) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    name = (raw.get("name") or "").strip()
+    if not name:
+        return None
+
+    mode = raw.get("mode")
+    if mode not in ROOM_MODES:
+        mode = MODE_AUTO
+
+    areas = [a for a in raw.get("areas", []) if isinstance(a, str) and a]
+    units = [u for u in raw.get("ac_unit_ids", []) if u in ac_unit_ids]
+
+    return {
+        "id": raw.get("id") or _new_id("room"),
+        "name": name,
+        # Optional. A room may span several HA areas (open-plan kitchen/living),
+        # or none at all, in which case suggestions fall back to name matching.
+        "areas": areas,
+        "mode": mode,
+        # Entity wiring — all optional, a room with only some of these is valid.
+        "thermostat_entity": _as_entity(raw.get("thermostat_entity")),
+        "current_temp_entity": _as_entity(raw.get("current_temp_entity")),
+        "window_entities": _as_entity_list(raw.get("window_entities")),
+        "radiator_entities": _as_entity_list(raw.get("radiator_entities")),
+        "ac_unit_ids": units,
+        # None on any of these means "inherit the global default".
+        "comfort_band": _as_float(raw.get("comfort_band"), None),
+        "window_override_minutes": _as_int(raw.get("window_override_minutes"), None),
+        # Schedule: follow the global one, or define room-specific slots.
+        "use_global_schedule": bool(raw.get("use_global_schedule", True)),
+        "schedule": _normalise_schedule(raw.get("schedule")),
+    }
+
+
+def _normalise_general(raw: Any) -> dict:
+    general = dict(DEFAULT_GENERAL)
+    if not isinstance(raw, dict):
+        return general
+
+    for key in ("gas_usage_source", "electricity_usage_source"):
+        value = raw.get(key)
+        if value in (SOURCE_ENERGY, SOURCE_MANUAL):
+            general[key] = value
+
+    for key in (
+        "gas_usage_entity",
+        "gas_price_entity",
+        "electricity_usage_entity",
+        "electricity_price_entity",
+        "outside_temp_entity",
+    ):
+        general[key] = _as_entity(raw.get(key))
+
+    general["default_comfort_band"] = _as_float(
+        raw.get("default_comfort_band"), DEFAULT_GENERAL["default_comfort_band"]
+    )
+    general["default_grace_minutes"] = _as_int(
+        raw.get("default_grace_minutes"), DEFAULT_GENERAL["default_grace_minutes"]
+    )
+    general["default_window_override_minutes"] = _as_int(
+        raw.get("default_window_override_minutes"),
+        DEFAULT_GENERAL["default_window_override_minutes"],
+    )
+    return general
+
+
+def normalise_config(raw: Any) -> dict:
+    """Coerce arbitrary incoming data into a valid, self-consistent config."""
+    if not isinstance(raw, dict):
+        raw = {}
+
+    groups = [g for g in (_normalise_group(g) for g in raw.get("compressor_groups", [])) if g]
+    group_ids = {g["id"] for g in groups}
+
+    ac_units = [
+        u for u in (_normalise_ac_unit(u, group_ids) for u in raw.get("ac_units", [])) if u
+    ]
+    ac_unit_ids = {u["id"] for u in ac_units}
+
+    rooms = [r for r in (_normalise_room(r, ac_unit_ids) for r in raw.get("rooms", [])) if r]
+
+    return {
+        "version": STORAGE_VERSION,
+        "general": _normalise_general(raw.get("general")),
+        "global_schedule": _normalise_schedule(raw.get("global_schedule")),
+        "compressor_groups": groups,
+        "ac_units": ac_units,
+        "rooms": rooms,
+    }
+
+
+class ConfigStore:
+    """Loads, holds and saves the coordinator configuration."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self._hass = hass
+        self._store: Store = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+        self._data: dict = copy.deepcopy(DEFAULT_CONFIG)
+        self._listeners: list = []
+
+    @property
+    def data(self) -> dict:
+        return self._data
+
+    async def async_load(self) -> dict:
+        stored = await self._store.async_load()
+        self._data = normalise_config(stored or copy.deepcopy(DEFAULT_CONFIG))
+        return self._data
+
+    async def async_save(self, raw: Any) -> dict:
+        """Validate then persist. Returns the stored (normalised) config."""
+        self._data = normalise_config(raw)
+        await self._store.async_save(self._data)
+        for listener in list(self._listeners):
+            try:
+                listener(self._data)
+            except Exception:  # noqa: BLE001 - a bad listener must not block saving
+                _LOGGER.exception("Config listener raised")
+        return self._data
+
+    def add_listener(self, callback) -> None:
+        self._listeners.append(callback)
+
+    def remove_listener(self, callback) -> None:
+        if callback in self._listeners:
+            self._listeners.remove(callback)

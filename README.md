@@ -1,0 +1,187 @@
+# Costly Climate Coordinator
+
+A Home Assistant custom integration that decides, per room, whether heat should
+come from the boiler or from the AC units — based on what each actually costs to
+run right now.
+
+This is **v0.1: the configuration foundation**. It ships the data model, the
+entity discovery, and the panel. The decision loop, the thermal model learner and
+the cost estimator build on top of it.
+
+---
+
+## What's in this version
+
+| Area | Status |
+|---|---|
+| Sidebar panel with full setup UI | ✅ |
+| Gas & electricity pulled from the Energy dashboard, with manual override | ✅ |
+| Outside temperature (manual pick) | ✅ |
+| Rooms, optionally spanning several HA areas | ✅ |
+| Per-room wiring: thermostat, current temp, windows, radiators, AC | ✅ |
+| Quick-fill entity suggestions per room | ✅ |
+| AC units as first-class objects with power metering | ✅ |
+| Compressor groups (arbitrary, not one shared unit) | ✅ |
+| House schedule + per-room schedule override | ✅ |
+| Grace period, comfort band, window override timeout | ✅ (stored) |
+| Cost estimator / arbitrator / thermal learner | ⏳ next |
+
+Nothing is hardcoded. Every entity ID, room composition, compressor grouping and
+schedule lives in config. An AC-only home and a radiators-only home are both
+valid setups.
+
+---
+
+## Install
+
+1. Copy `custom_components/costly_climate_coordinator/` into your Home Assistant
+   `config/custom_components/` directory.
+2. Restart Home Assistant.
+3. **Settings → Devices & services → Add integration → Costly Climate Coordinator.**
+4. **Climate Coordinator** appears in the sidebar.
+
+Requires an admin account — the panel and all its websocket commands are
+admin-only.
+
+## Preview the UI without installing
+
+Open `preview.html` from a local web server (module imports won't load over
+`file://`):
+
+```bash
+cd costly-climate-coordinator
+python3 -m http.server 8000
+# then open http://localhost:8000/preview.html
+```
+
+It runs the real panel against a mock Home Assistant with four areas and a
+couple dozen entities, so you can click through every screen. Nothing persists.
+
+---
+
+## How entity suggestions work
+
+When you open a room, the backend gathers candidate entities and sorts them into
+the roles the coordinator needs:
+
+- **If the room has areas assigned** — every entity in those areas, including
+  entities that inherit their area from their device.
+- **If it has none** — every entity whose entity ID or friendly name shares a
+  word with the room name.
+
+Each candidate is then classified by domain, device class, unit and name hints
+into `thermostat`, `current_temp`, `window`, `radiator`, `ac`, `power`, `gas`,
+`energy` or `outside_temp`, and scored. The panel shows the top matches as
+one-click chips; you can always type an entity ID by hand instead.
+
+Rooms are a coordinator concept, not a Home Assistant one. HA has *areas*
+(one space) and *floors* (a group of areas), but nothing that merges two areas
+into one logical space — so an open-plan kitchen and living room needs this
+integration's own Room object, which can hold several area IDs.
+
+---
+
+## Data model
+
+Stored in `.storage/costly_climate_coordinator.config`.
+
+```jsonc
+{
+  "general": {
+    "gas_usage_source": "energy",        // "energy" | "manual"
+    "gas_usage_entity": "sensor.gas",
+    "gas_price_entity": null,
+    "electricity_usage_source": "energy",
+    "electricity_usage_entity": "sensor.power",
+    "electricity_price_entity": null,
+    "outside_temp_entity": "sensor.outside_temperature",
+    "default_comfort_band": 0.4,          // °C dead-band
+    "default_grace_minutes": 120,         // manual change carries into next slot
+    "default_window_override_minutes": 120
+  },
+
+  "global_schedule": [
+    { "id": "...", "start": "07:00", "temp": 20.0,
+      "days": ["mon","tue","wed","thu","fri"], "grace_minutes": null }
+  ],
+
+  "compressor_groups": [
+    { "id": "grp_a", "name": "Group A", "power_entity": "sensor.outdoor_a" }
+  ],
+
+  "ac_units": [
+    { "id": "ac_1", "name": "Living AC",
+      "climate_entity": "climate.living_ac",
+      "power_entity": "sensor.living_ac_power",
+      "group_id": "grp_a",               // null = its own outdoor unit
+      "can_heat": true, "can_cool": true }
+  ],
+
+  "rooms": [
+    { "id": "room_1", "name": "Living",
+      "areas": ["living_room", "kitchen"], // optional, any number
+      "mode": "auto",                      // off | ac | boiler | auto
+      "thermostat_entity": "number.living_setpoint",
+      "current_temp_entity": "sensor.living_temperature",
+      "window_entities": ["binary_sensor.living_window"],
+      "radiator_entities": ["climate.living_trv"],
+      "ac_unit_ids": ["ac_1"],
+      "comfort_band": null,                // null = inherit the default
+      "window_override_minutes": null,
+      "use_global_schedule": true,
+      "schedule": [] }
+  ]
+}
+```
+
+`null` on any per-room setting means *inherit the global default*. The panel
+shows the inherited value as the input's placeholder.
+
+Everything written through the websocket API is passed through
+`store.normalise_config()` first, which coerces types, drops invalid time slots,
+de-duplicates entity lists, and clears references to AC units or compressor
+groups that no longer exist. A malformed save can't corrupt the config.
+
+---
+
+## Architecture
+
+```
+__init__.py       config entry setup, static assets, panel registration
+config_flow.py    single-instance setup flow
+const.py          domain constants and default config
+store.py          load / validate / persist  ← the contract everything else uses
+discovery.py      entity suggestions + Energy dashboard detection
+websocket_api.py  admin-only WS commands used by the panel
+panel/            the frontend (one file, no build step)
+```
+
+### Websocket commands
+
+| Command | Returns |
+|---|---|
+| `costly_climate_coordinator/config/get` | the saved config |
+| `costly_climate_coordinator/config/save` | the normalised config, after persisting |
+| `costly_climate_coordinator/meta` | areas, entity index, Energy dashboard detection |
+| `costly_climate_coordinator/suggestions` | role-bucketed candidates for one room |
+
+All are `require_admin`. The panel talks over the authenticated HA websocket
+connection, so there are no tokens to manage in the frontend.
+
+---
+
+## What comes next
+
+The pieces this foundation was shaped for:
+
+1. **Thermal model learner** — per room, fit how fast radiator heat decays into
+   the room as a function of the inside/outside delta, on a rolling window so it
+   adapts as insulation or habits change.
+2. **Cost estimator** — simulate forward using the learned decay plus live
+   prices, to compare boiler vs AC per room in currency, not guesswork.
+3. **Arbitrator** — resolve conflicts *within each compressor group*, pushing the
+   losing room to the boiler.
+4. **Grace period + window override runtime** — the config already exists;
+   the state machine that acts on it doesn't yet.
+5. **OpenTherm** — direct water temperature control rather than just a setpoint,
+   via the OpenTherm Gateway integration as the boiler driver.

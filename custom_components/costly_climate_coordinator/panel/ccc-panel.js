@@ -1,0 +1,1731 @@
+/**
+ * Costly Climate Coordinator — configuration panel.
+ *
+ * Visual system: every element is coloured by which fuel it belongs to.
+ * Ember = gas and the boiler. Frost = electricity and the AC. That split is
+ * the whole point of the product, so it carries the colour rather than
+ * decorating it. Figures are set in tabular monospace, ledger-style.
+ */
+
+const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const DAY_LABEL = { mon: "M", tue: "T", wed: "W", thu: "T", fri: "F", sat: "S", sun: "S" };
+const MODES = [
+  { id: "off", label: "Off", hint: "No climate control in this room" },
+  { id: "ac", label: "AC only", hint: "Always use the AC unit" },
+  { id: "boiler", label: "Boiler only", hint: "Always use the radiators" },
+  { id: "auto", label: "Auto", hint: "Pick whichever is cheaper right now" },
+];
+
+const STYLES = `
+  :host {
+    --ember: #e08a2e;
+    --ember-soft: rgba(224, 138, 46, 0.12);
+    --frost: #2fa8c4;
+    --frost-soft: rgba(47, 168, 196, 0.12);
+    --moss: #3f9d6d;
+    --moss-soft: rgba(63, 157, 109, 0.12);
+    --ink: var(--primary-text-color, #16191d);
+    --ink-dim: var(--secondary-text-color, #6b7280);
+    --rule: var(--divider-color, rgba(120, 130, 145, 0.24));
+    --surface: var(--card-background-color, #ffffff);
+    --sunken: rgba(125, 135, 150, 0.07);
+    --radius: 10px;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+    --sans: var(--paper-font-body1_-_font-family, "Roboto", system-ui, sans-serif);
+
+    display: block;
+    height: 100%;
+    overflow: hidden;
+    background: var(--primary-background-color, #f5f6f8);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  * { box-sizing: border-box; }
+  button { font: inherit; color: inherit; }
+
+  .shell { display: flex; height: 100%; }
+
+  /* ---------- navigation rail ---------- */
+  .rail {
+    width: 216px;
+    flex: 0 0 216px;
+    border-right: 1px solid var(--rule);
+    background: var(--surface);
+    padding: 20px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+    overflow-y: auto;
+  }
+  .brand { padding: 0 8px; }
+  .brand .mark {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    display: flex;
+    gap: 3px;
+    margin-bottom: 6px;
+  }
+  .brand .mark i { font-style: normal; }
+  .brand .mark i:nth-child(1) { color: var(--ember); }
+  .brand .mark i:nth-child(2) { color: var(--frost); }
+  .brand .mark i:nth-child(3) { color: var(--ink-dim); }
+  .brand h1 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+  }
+
+  .navgroup > span {
+    display: block;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.14em;
+    text-transform: uppercase;
+    color: var(--ink-dim);
+    padding: 0 8px 8px;
+  }
+  .navitem {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    background: none;
+    border: 0;
+    border-radius: 8px;
+    padding: 8px 10px;
+    cursor: pointer;
+    color: var(--ink-dim);
+    font-weight: 500;
+  }
+  .navitem:hover { background: var(--sunken); color: var(--ink); }
+  .navitem[aria-current="true"] {
+    background: var(--sunken);
+    color: var(--ink);
+    font-weight: 600;
+    box-shadow: inset 2px 0 0 var(--ember);
+  }
+  .navitem .count {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-dim);
+  }
+
+  /* ---------- main pane ---------- */
+  .pane { flex: 1; min-width: 0; overflow-y: auto; }
+  .pane-inner { max-width: 900px; margin: 0 auto; padding: 28px 28px 120px; }
+
+  .pagehead { margin-bottom: 24px; }
+  .pagehead .eyebrow {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    color: var(--ink-dim);
+  }
+  .pagehead h2 {
+    margin: 6px 0 6px;
+    font-size: 23px;
+    font-weight: 650;
+    letter-spacing: -0.02em;
+  }
+  .pagehead p { margin: 0; color: var(--ink-dim); max-width: 62ch; }
+
+  /* ---------- cards ---------- */
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--rule);
+    border-radius: var(--radius);
+    margin-bottom: 14px;
+    overflow: hidden;
+  }
+  .card > header {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--rule);
+  }
+  .card > header h3 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 620;
+    letter-spacing: -0.01em;
+    flex: 1;
+  }
+  .card > header .sub {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-dim);
+  }
+  .card .body { padding: 16px; }
+  .card.ember { border-left: 3px solid var(--ember); }
+  .card.frost { border-left: 3px solid var(--frost); }
+
+  /* ---------- form primitives ---------- */
+  .field { margin-bottom: 16px; }
+  .field:last-child { margin-bottom: 0; }
+  .field > label,
+  .fieldlabel {
+    display: block;
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 5px;
+  }
+  .field .help {
+    font-size: 12px;
+    color: var(--ink-dim);
+    margin: -1px 0 6px;
+  }
+  input[type="text"], input[type="number"], input[type="time"], select {
+    width: 100%;
+    padding: 8px 10px;
+    border: 1px solid var(--rule);
+    border-radius: 7px;
+    background: var(--surface);
+    color: var(--ink);
+    font: inherit;
+  }
+  input[type="text"] { font-family: var(--mono); font-size: 12.5px; }
+  input:focus-visible, select:focus-visible, button:focus-visible {
+    outline: 2px solid var(--frost);
+    outline-offset: 1px;
+  }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .row > * { flex: 1; min-width: 170px; }
+
+  .btn {
+    border: 1px solid var(--rule);
+    background: var(--surface);
+    border-radius: 7px;
+    padding: 7px 12px;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 550;
+  }
+  .btn:hover { background: var(--sunken); }
+  .btn.primary {
+    background: var(--ember);
+    border-color: var(--ember);
+    color: #fff;
+  }
+  .btn.primary:hover { filter: brightness(1.06); }
+  .btn.ghost { border-style: dashed; color: var(--ink-dim); }
+  .btn.danger { color: var(--error-color, #c0392b); border-color: transparent; background: none; }
+  .btn.danger:hover { background: rgba(192, 57, 43, 0.09); }
+  .btn.tiny { padding: 4px 8px; font-size: 12px; }
+
+  /* ---------- chips ---------- */
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--rule);
+    border-radius: 20px;
+    padding: 4px 10px;
+    background: var(--surface);
+    cursor: pointer;
+    font-size: 12px;
+    max-width: 100%;
+  }
+  .chip:hover { background: var(--sunken); }
+  .chip[aria-pressed="true"] {
+    border-color: var(--frost);
+    background: var(--frost-soft);
+    color: var(--ink);
+    font-weight: 560;
+  }
+  .chip .eid {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-dim);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .chip.assigned { border-color: var(--moss); background: var(--moss-soft); }
+  .chip .x { color: var(--ink-dim); font-weight: 700; line-height: 1; }
+
+  .daybar { display: flex; gap: 3px; }
+  .daybtn {
+    width: 26px; height: 26px;
+    border: 1px solid var(--rule);
+    background: var(--surface);
+    border-radius: 6px;
+    font-size: 11px;
+    font-family: var(--mono);
+    cursor: pointer;
+    color: var(--ink-dim);
+  }
+  .daybtn[aria-pressed="true"] {
+    background: var(--ember-soft);
+    border-color: var(--ember);
+    color: var(--ink);
+    font-weight: 700;
+  }
+
+  /* ---------- slots (segmented entity roles) ---------- */
+  .slot {
+    padding: 14px 0;
+    border-top: 1px dashed var(--rule);
+  }
+  .slot:first-child { border-top: 0; padding-top: 0; }
+  .slot .slothead {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+  .slot .slothead strong { font-size: 13px; font-weight: 620; }
+  .slot .slothead .tag {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-dim);
+  }
+  .suggestline {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    margin-top: 8px;
+    flex-wrap: wrap;
+  }
+  .suggestline > span {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--ink-dim);
+  }
+
+  /* ---------- room accordion ---------- */
+  .roomhead {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    background: none;
+    border: 0;
+    padding: 14px 16px;
+    cursor: pointer;
+    text-align: left;
+  }
+  .roomhead:hover { background: var(--sunken); }
+  .roomhead .rname { font-size: 15px; font-weight: 620; letter-spacing: -0.01em; }
+  .roomhead .rmeta {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--ink-dim);
+    margin-left: auto;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .modetag {
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    padding: 2px 7px;
+    border-radius: 20px;
+    border: 1px solid var(--rule);
+  }
+  .modetag.auto { border-color: var(--moss); color: var(--moss); }
+  .modetag.ac { border-color: var(--frost); color: var(--frost); }
+  .modetag.boiler { border-color: var(--ember); color: var(--ember); }
+  .caret { color: var(--ink-dim); font-family: var(--mono); }
+
+  /* ---------- tables ---------- */
+  table.ledger { width: 100%; border-collapse: collapse; }
+  table.ledger th {
+    text-align: left;
+    font-family: var(--mono);
+    font-size: 10px;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    color: var(--ink-dim);
+    font-weight: 500;
+    padding: 0 10px 8px 0;
+  }
+  table.ledger td {
+    padding: 7px 10px 7px 0;
+    border-top: 1px solid var(--rule);
+    vertical-align: middle;
+  }
+  table.ledger td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  table.ledger input[type="time"] { width: 108px; }
+  table.ledger input[type="number"] { width: 88px; }
+
+  /* ---------- empty states ---------- */
+  .empty {
+    border: 1px dashed var(--rule);
+    border-radius: var(--radius);
+    padding: 28px 20px;
+    text-align: center;
+    color: var(--ink-dim);
+  }
+  .empty strong { display: block; color: var(--ink); font-size: 14px; margin-bottom: 4px; }
+  .empty p { margin: 0 auto 14px; max-width: 44ch; font-size: 13px; }
+
+  .notice {
+    display: flex;
+    gap: 10px;
+    padding: 11px 13px;
+    border-radius: 8px;
+    background: var(--sunken);
+    font-size: 12.5px;
+    color: var(--ink-dim);
+    margin-bottom: 14px;
+  }
+  .notice b { color: var(--ink); font-weight: 600; }
+
+  /* ---------- save bar ---------- */
+  .savebar {
+    position: fixed;
+    left: 216px; right: 0; bottom: 0;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 12px 28px;
+    background: var(--surface);
+    border-top: 1px solid var(--rule);
+    transform: translateY(110%);
+    transition: transform 0.18s ease;
+    z-index: 5;
+  }
+  .savebar.show { transform: none; }
+  .savebar .msg { flex: 1; font-size: 13px; }
+  .savebar .msg em { font-style: normal; color: var(--ink-dim); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .savebar { transition: none; }
+  }
+  @media (max-width: 820px) {
+    .shell { flex-direction: column; }
+    .rail {
+      width: auto; flex: 0 0 auto;
+      flex-direction: row; align-items: center; gap: 12px;
+      border-right: 0; border-bottom: 1px solid var(--rule);
+      padding: 12px; overflow-x: auto;
+    }
+    .rail .brand { display: none; }
+    .navgroup { display: flex; align-items: center; gap: 6px; }
+    .navgroup > span { display: none; }
+    .navitem { width: auto; white-space: nowrap; }
+    .pane-inner { padding: 20px 16px 140px; }
+    .savebar { left: 0; padding: 12px 16px; }
+  }
+`;
+
+/* ------------------------------------------------------------------ utils */
+
+const esc = (s) =>
+  String(s ?? "").replace(/[&<>"']/g, (c) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c])
+  );
+
+const uid = (prefix) =>
+  `${prefix}_${Math.random().toString(16).slice(2, 10)}`;
+
+const clone = (o) => JSON.parse(JSON.stringify(o));
+
+const EMPTY_CONFIG = {
+  general: {},
+  global_schedule: [],
+  compressor_groups: [],
+  ac_units: [],
+  rooms: [],
+};
+
+/* --------------------------------------------------------------- element */
+
+class CccPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+
+    this._hass = null;
+    this._loaded = false;
+    this._loading = false;
+    this._error = null;
+    this._dirty = false;
+    this._saving = false;
+    this._flash = null;
+
+    this.config = clone(EMPTY_CONFIG);
+    this.saved = clone(EMPTY_CONFIG);
+    this.meta = { areas: [], entities: [], energy: { available: false } };
+
+    this.view = "dashboard";
+    this.openRoom = null;
+    this.suggestions = {};
+    this._pendingSuggest = {};
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    if (!this._loaded && !this._loading) this._load();
+  }
+  get hass() {
+    return this._hass;
+  }
+
+  connectedCallback() {
+    this.shadowRoot.innerHTML = `<style>${STYLES}</style><div class="shell"></div>`;
+    this.shadowRoot.addEventListener("click", (e) => this._onClick(e));
+    this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
+    this.shadowRoot.addEventListener("change", (e) => this._onInput(e));
+    this.render();
+  }
+
+  /* ------------------------------------------------------------ data io */
+
+  async _ws(msg) {
+    return this._hass.connection.sendMessagePromise(msg);
+  }
+
+  async _load() {
+    this._loading = true;
+    try {
+      const [cfg, meta] = await Promise.all([
+        this._ws({ type: "costly_climate_coordinator/config/get" }),
+        this._ws({ type: "costly_climate_coordinator/meta" }),
+      ]);
+      this.saved = cfg.config;
+      this.config = clone(cfg.config);
+      this.meta = meta;
+      this._applyEnergyDefaults();
+      this._loaded = true;
+      this._error = null;
+    } catch (err) {
+      this._error =
+        err?.message || "Could not reach the coordinator. Reload the page to retry.";
+    } finally {
+      this._loading = false;
+      this.render();
+    }
+  }
+
+  /** Pre-fill gas and electricity from the Energy dashboard on first run. */
+  _applyEnergyDefaults() {
+    const g = this.config.general || (this.config.general = {});
+    const energy = this.meta.energy || {};
+    if (g.gas_usage_source !== "manual" && !g.gas_usage_entity && energy.gas?.length) {
+      g.gas_usage_entity = energy.gas[0];
+    }
+    if (
+      g.electricity_usage_source !== "manual" &&
+      !g.electricity_usage_entity &&
+      energy.electricity?.length
+    ) {
+      g.electricity_usage_entity = energy.electricity[0];
+    }
+  }
+
+  async _save() {
+    if (this._saving) return;
+    this._saving = true;
+    this.render();
+    try {
+      const res = await this._ws({
+        type: "costly_climate_coordinator/config/save",
+        config: this.config,
+      });
+      this.saved = res.config;
+      this.config = clone(res.config);
+      this._dirty = false;
+      this._flash = "Settings saved";
+      setTimeout(() => {
+        this._flash = null;
+        this.render();
+      }, 2600);
+    } catch (err) {
+      this._flash = `Not saved — ${err?.message || "the server rejected the change"}`;
+    } finally {
+      this._saving = false;
+      this.render();
+    }
+  }
+
+  _discard() {
+    this.config = clone(this.saved);
+    this._dirty = false;
+    this.render();
+  }
+
+  _touch(rerender = false) {
+    this._dirty = true;
+    if (rerender) this.render();
+    else this._syncSaveBar();
+  }
+
+  _syncSaveBar() {
+    const bar = this.shadowRoot.querySelector(".savebar");
+    if (bar) bar.classList.toggle("show", this._dirty || !!this._flash);
+  }
+
+  /** Ask the backend which entities could fill each role in a room. */
+  async _fetchSuggestions(room) {
+    const key = `${room.id}:${(room.areas || []).join(",")}:${room.name}`;
+    if (this._pendingSuggest[room.id] === key) return;
+    this._pendingSuggest[room.id] = key;
+    try {
+      const res = await this._ws({
+        type: "costly_climate_coordinator/suggestions",
+        room_name: room.name || "",
+        areas: room.areas || [],
+      });
+      this.suggestions[room.id] = res.suggestions;
+    } catch {
+      this.suggestions[room.id] = { _error: true };
+    }
+    this.render();
+  }
+
+  /* --------------------------------------------------------- lookups */
+
+  _entityName(entityId) {
+    const hit = this.meta.entities.find((e) => e.entity_id === entityId);
+    return hit ? hit.name : entityId;
+  }
+
+  _acUnit(id) {
+    return (this.config.ac_units || []).find((u) => u.id === id);
+  }
+
+  _areaName(areaId) {
+    const a = this.meta.areas.find((x) => x.area_id === areaId);
+    return a ? a.name : areaId;
+  }
+
+  _roomsUsingGroup(groupId) {
+    return (this.config.ac_units || []).filter((u) => u.group_id === groupId).length;
+  }
+
+  /* ------------------------------------------------------- render root */
+
+  render() {
+    const shell = this.shadowRoot?.querySelector(".shell");
+    if (!shell) return;
+
+    if (this._error) {
+      shell.innerHTML = `<div class="pane"><div class="pane-inner">
+        <div class="empty"><strong>Can't load the coordinator</strong>
+        <p>${esc(this._error)}</p></div></div></div>`;
+      return;
+    }
+    if (!this._loaded) {
+      shell.innerHTML = `<div class="pane"><div class="pane-inner">
+        <div class="empty"><p>Reading your configuration…</p></div></div></div>`;
+      return;
+    }
+
+    shell.innerHTML = `${this._rail()}<div class="pane"><div class="pane-inner">
+      ${this._page()}
+    </div></div>${this._saveBar()}`;
+    this._syncSaveBar();
+  }
+
+  _rail() {
+    const c = this.config;
+    const item = (id, label, count) => `
+      <button class="navitem" data-nav="${id}" aria-current="${this.view === id}">
+        <span>${esc(label)}</span>
+        ${count !== undefined ? `<span class="count">${count}</span>` : ""}
+      </button>`;
+
+    return `<nav class="rail">
+      <div class="brand">
+        <div class="mark"><i>gas</i><i>·</i><i>power</i></div>
+        <h1>Climate Coordinator</h1>
+      </div>
+      <div class="navgroup">
+        <span>Overview</span>
+        ${item("dashboard", "Dashboard")}
+      </div>
+      <div class="navgroup">
+        <span>Settings</span>
+        ${item("sources", "Energy sources")}
+        ${item("rooms", "Rooms", (c.rooms || []).length)}
+        ${item("ac", "AC units", (c.ac_units || []).length)}
+        ${item("schedule", "Schedule", (c.global_schedule || []).length)}
+      </div>
+    </nav>`;
+  }
+
+  _saveBar() {
+    const msg = this._flash
+      ? `<b>${esc(this._flash)}</b>`
+      : `<em>Unsaved changes</em>`;
+    return `<div class="savebar">
+      <div class="msg">${msg}</div>
+      ${
+        this._dirty
+          ? `<button class="btn" data-act="discard">Discard</button>
+             <button class="btn primary" data-act="save" ${this._saving ? "disabled" : ""}>
+               ${this._saving ? "Saving…" : "Save changes"}
+             </button>`
+          : ""
+      }
+    </div>`;
+  }
+
+  _page() {
+    switch (this.view) {
+      case "sources":
+        return this._pageSources();
+      case "rooms":
+        return this._pageRooms();
+      case "ac":
+        return this._pageAc();
+      case "schedule":
+        return this._pageSchedule();
+      default:
+        return this._pageDashboard();
+    }
+  }
+
+  /* --------------------------------------------------- shared widgets */
+
+  /** A free-text entity field backed by a native datalist, so it stays fast
+   *  with thousands of entities and still allows typing an id by hand. */
+  _entityInput(path, value, placeholder = "sensor.example") {
+    return `<input type="text" list="ccc-entities" spellcheck="false"
+      placeholder="${esc(placeholder)}"
+      data-path="${esc(path)}" value="${esc(value || "")}">`;
+  }
+
+  _entityDatalist() {
+    return `<datalist id="ccc-entities">
+      ${this.meta.entities
+        .map((e) => `<option value="${esc(e.entity_id)}">${esc(e.name)}</option>`)
+        .join("")}
+    </datalist>`;
+  }
+
+  /** Clickable quick-fill chips from the backend's per-room suggestions. */
+  _suggestChips(room, role, path, { multi = false } = {}) {
+    const bucket = (this.suggestions[room.id] || {})[role];
+    if (!bucket || !bucket.length) return "";
+    const current = multi ? room[path] || [] : [room[path]];
+    const chips = bucket
+      .slice(0, 8)
+      .map((s) => {
+        const on = current.includes(s.entity_id);
+        return `<button class="chip ${on ? "assigned" : ""}"
+          data-fill="${esc(path)}" data-room="${esc(room.id)}"
+          data-multi="${multi}" data-value="${esc(s.entity_id)}"
+          title="${esc(s.reason)}">
+          <span>${esc(s.name)}</span>
+          <span class="eid">${esc(s.entity_id)}</span>
+        </button>`;
+      })
+      .join("");
+    return `<div class="suggestline"><span>Found in room</span><div class="chips">${chips}</div></div>`;
+  }
+
+  /** Assigned-entity chips with a remove affordance, for multi-value roles. */
+  _assignedChips(room, path) {
+    const list = room[path] || [];
+    if (!list.length)
+      return `<div class="help">Nothing assigned yet.</div>`;
+    return `<div class="chips">${list
+      .map(
+        (eid) => `<span class="chip assigned">
+          <span>${esc(this._entityName(eid))}</span>
+          <span class="eid">${esc(eid)}</span>
+          <button class="x" data-unassign="${esc(path)}" data-room="${esc(room.id)}"
+            data-value="${esc(eid)}" title="Remove">×</button>
+        </span>`
+      )
+      .join("")}</div>`;
+  }
+
+  /* ------------------------------------------------------- dashboard */
+
+  _pageDashboard() {
+    const c = this.config;
+    const g = c.general || {};
+    const rooms = c.rooms || [];
+    const hasGas = !!g.gas_usage_entity;
+    const hasPower = !!g.electricity_usage_entity;
+    const hasOutside = !!g.outside_temp_entity;
+    const wired = rooms.filter((r) => r.current_temp_entity).length;
+
+    const check = (ok, label, hint, nav) => `
+      <tr>
+        <td class="num" style="width:1%;color:${ok ? "var(--moss)" : "var(--ink-dim)"}">
+          ${ok ? "✓" : "○"}
+        </td>
+        <td><strong style="font-weight:600">${esc(label)}</strong>
+          <div class="help" style="margin:0">${esc(hint)}</div></td>
+        <td style="width:1%;text-align:right">
+          <button class="btn tiny" data-nav="${nav}">${ok ? "Review" : "Set up"}</button>
+        </td>
+      </tr>`;
+
+    return `
+      <div class="pagehead">
+        <div class="eyebrow">Overview</div>
+        <h2>Dashboard</h2>
+        <p>Once the coordinator is running, this is where the cost comparison lives —
+        what you spent, what the cheaper option would have cost, and which rooms
+        drove the difference.</p>
+      </div>
+
+      <div class="card">
+        <header><h3>Cost savings</h3><span class="sub">not yet available</span></header>
+        <div class="body">
+          <div class="empty" style="border:0;padding:22px 8px">
+            <strong>Nothing to compare yet</strong>
+            <p>Savings need history: a few days of gas and electricity readings
+            alongside room temperatures, so the coordinator can learn how your home
+            actually holds heat. Finish the setup below and leave it running.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <header><h3>Setup progress</h3>
+          <span class="sub">${
+            [hasGas || hasPower, rooms.length > 0, wired > 0, hasOutside].filter(Boolean)
+              .length
+          }/4</span>
+        </header>
+        <div class="body">
+          <table class="ledger"><tbody>
+            ${check(
+              hasGas || hasPower,
+              "Energy sources",
+              hasGas && hasPower
+                ? "Gas and electricity are both connected."
+                : "Connect at least one of gas or electricity usage.",
+              "sources"
+            )}
+            ${check(
+              rooms.length > 0,
+              "Rooms",
+              rooms.length
+                ? `${rooms.length} room${rooms.length === 1 ? "" : "s"} defined.`
+                : "Define the spaces you want to control.",
+              "rooms"
+            )}
+            ${check(
+              wired > 0,
+              "Room temperature",
+              wired
+                ? `${wired} of ${rooms.length} rooms report a temperature.`
+                : "Rooms need a temperature sensor before anything can be decided.",
+              "rooms"
+            )}
+            ${check(
+              hasOutside,
+              "Outside temperature",
+              hasOutside
+                ? "Used to model how fast your radiators give up their heat."
+                : "Pick the sensor that reads outdoors.",
+              "sources"
+            )}
+          </tbody></table>
+        </div>
+      </div>`;
+  }
+
+  /* --------------------------------------------------- energy sources */
+
+  _pageSources() {
+    const g = this.config.general || {};
+    const energy = this.meta.energy || {};
+
+    const fuelCard = (opts) => {
+      const { key, title, tone, detected, unit } = opts;
+      const source = g[`${key}_usage_source`] || "energy";
+      const auto = source === "energy";
+      const detectedList = detected || [];
+      return `<div class="card ${tone}">
+        <header>
+          <h3>${esc(title)}</h3>
+          <span class="sub">${esc(unit)}</span>
+        </header>
+        <div class="body">
+          <div class="field">
+            <label>Where the usage figure comes from</label>
+            <div class="chips">
+              <button class="chip" aria-pressed="${auto}"
+                data-path="general.${key}_usage_source" data-set="energy">
+                Energy dashboard
+              </button>
+              <button class="chip" aria-pressed="${!auto}"
+                data-path="general.${key}_usage_source" data-set="manual">
+                Pick it myself
+              </button>
+            </div>
+          </div>
+
+          ${
+            auto && !energy.available
+              ? `<div class="notice"><span>The Energy dashboard isn't set up, so there's
+                 nothing to read. Configure it in Settings → Dashboards → Energy, or
+                 switch to <b>Pick it myself</b>.</span></div>`
+              : ""
+          }
+          ${
+            auto && energy.available && !detectedList.length
+              ? `<div class="notice"><span>The Energy dashboard has no ${esc(
+                  title.toLowerCase()
+                )} source, or it uses an external statistic the coordinator can't read
+                 live. Switch to <b>Pick it myself</b> to choose a sensor.</span></div>`
+              : ""
+          }
+          ${
+            auto && detectedList.length
+              ? `<div class="field">
+                  <label>Detected in your Energy dashboard</label>
+                  <div class="chips">${detectedList
+                    .map(
+                      (eid) => `<button class="chip"
+                        aria-pressed="${g[`${key}_usage_entity`] === eid}"
+                        data-path="general.${key}_usage_entity" data-set="${esc(eid)}">
+                        <span>${esc(this._entityName(eid))}</span>
+                        <span class="eid">${esc(eid)}</span>
+                      </button>`
+                    )
+                    .join("")}</div>
+                </div>`
+              : ""
+          }
+
+          <div class="field">
+            <label>Usage entity</label>
+            <div class="help">${
+              auto
+                ? "Filled from the Energy dashboard. You can still override it."
+                : "The meter the coordinator should read."
+            }</div>
+            ${this._entityInput(
+              `general.${key}_usage_entity`,
+              g[`${key}_usage_entity`],
+              key === "gas" ? "sensor.gas_consumption" : "sensor.energy_consumption"
+            )}
+          </div>
+
+          <div class="field">
+            <label>Price entity <span style="font-weight:400;color:var(--ink-dim)">— optional</span></label>
+            <div class="help">A sensor with the current unit price. Without it, the
+            coordinator can compare usage but not cost.</div>
+            ${this._entityInput(
+              `general.${key}_price_entity`,
+              g[`${key}_price_entity`],
+              key === "gas" ? "sensor.gas_price" : "sensor.electricity_price"
+            )}
+          </div>
+        </div>
+      </div>`;
+    };
+
+    return `
+      ${this._entityDatalist()}
+      <div class="pagehead">
+        <div class="eyebrow">Settings</div>
+        <h2>Energy sources</h2>
+        <p>What each fuel costs is the input to every decision the coordinator makes.
+        Gas and electricity are read from your Energy dashboard where possible.</p>
+      </div>
+
+      ${fuelCard({
+        key: "gas",
+        title: "Gas",
+        tone: "ember",
+        unit: "boiler side",
+        detected: energy.gas,
+      })}
+      ${fuelCard({
+        key: "electricity",
+        title: "Electricity",
+        tone: "frost",
+        unit: "AC side",
+        detected: energy.electricity,
+      })}
+
+      <div class="card">
+        <header><h3>Outside temperature</h3><span class="sub">manual</span></header>
+        <div class="body">
+          <div class="notice"><span>There's no reliable way to detect this
+          automatically yet, so pick the sensor you trust. If your AC reports an
+          accurate outdoor reading, that's usually the best one.</span></div>
+          <div class="field">
+            <label>Outdoor temperature entity</label>
+            ${this._entityInput(
+              "general.outside_temp_entity",
+              g.outside_temp_entity,
+              "sensor.outside_temperature"
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <header><h3>Defaults for every room</h3><span class="sub">inherited</span></header>
+        <div class="body">
+          <p class="help" style="margin-top:0">Rooms use these unless they set their own.</p>
+          <div class="row">
+            <div class="field">
+              <label>Comfort band (°C)</label>
+              <div class="help">How far the room may drift before anything reacts.</div>
+              <input type="number" step="0.1" min="0" max="5"
+                data-path="general.default_comfort_band"
+                value="${esc(g.default_comfort_band ?? 0.4)}">
+            </div>
+            <div class="field">
+              <label>Grace period (minutes)</label>
+              <div class="help">Change the temperature this close to a scheduled
+              switch and your change carries into it.</div>
+              <input type="number" step="5" min="0"
+                data-path="general.default_grace_minutes"
+                value="${esc(g.default_grace_minutes ?? 120)}">
+            </div>
+            <div class="field">
+              <label>Window override (minutes)</label>
+              <div class="help">How long a manual "keep heating anyway" lasts while a
+              window is open.</div>
+              <input type="number" step="10" min="0"
+                data-path="general.default_window_override_minutes"
+                value="${esc(g.default_window_override_minutes ?? 120)}">
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  /* --------------------------------------------------------- rooms */
+
+  _pageRooms() {
+    const rooms = this.config.rooms || [];
+
+    const head = `
+      ${this._entityDatalist()}
+      <div class="pagehead">
+        <div class="eyebrow">Settings</div>
+        <h2>Rooms</h2>
+        <p>A room is whatever you treat as one space. Assign Home Assistant areas to
+        it — one, several for an open-plan kitchen and living room, or none at all.</p>
+      </div>`;
+
+    if (!rooms.length) {
+      return `${head}
+        <div class="empty">
+          <strong>No rooms yet</strong>
+          <p>Add the first space you want to control. You can wire up its sensors
+          straight after.</p>
+          <button class="btn primary" data-act="add-room">Add a room</button>
+        </div>`;
+    }
+
+    return `${head}
+      ${rooms.map((r) => this._roomCard(r)).join("")}
+      <button class="btn ghost" data-act="add-room" style="width:100%">+ Add a room</button>`;
+  }
+
+  _roomCard(room) {
+    const open = this.openRoom === room.id;
+    if (open) this._fetchSuggestions(room);
+
+    const assigned = [
+      room.thermostat_entity,
+      room.current_temp_entity,
+      ...(room.window_entities || []),
+      ...(room.radiator_entities || []),
+    ].filter(Boolean).length + (room.ac_unit_ids || []).length;
+
+    const areaNote = (room.areas || []).length
+      ? `${room.areas.length} area${room.areas.length === 1 ? "" : "s"}`
+      : "no areas";
+
+    return `<div class="card">
+      <button class="roomhead" data-toggle-room="${esc(room.id)}">
+        <span class="rname">${esc(room.name || "Untitled room")}</span>
+        <span class="rmeta">
+          <span class="modetag ${esc(room.mode)}">${esc(room.mode)}</span>
+          <span>${esc(areaNote)}</span>
+          <span>${assigned} linked</span>
+          <span class="caret">${open ? "▾" : "▸"}</span>
+        </span>
+      </button>
+      ${open ? `<div class="body">${this._roomBody(room)}</div>` : ""}
+    </div>`;
+  }
+
+  _roomBody(room) {
+    const sugg = this.suggestions[room.id];
+    const basis = sugg?._basis;
+    const found = sugg?._count ?? 0;
+
+    return `
+      <div class="row">
+        <div class="field">
+          <label>Room name</label>
+          <input type="text" style="font-family:var(--sans);font-size:14px"
+            data-room="${esc(room.id)}" data-field="name"
+            value="${esc(room.name)}">
+        </div>
+        <div class="field">
+          <label>Mode</label>
+          <select data-room="${esc(room.id)}" data-field="mode" data-rerender="1">
+            ${MODES.map(
+              (m) =>
+                `<option value="${m.id}" ${room.mode === m.id ? "selected" : ""}>
+                  ${esc(m.label)}
+                </option>`
+            ).join("")}
+          </select>
+          <div class="help">${esc(MODES.find((m) => m.id === room.mode)?.hint || "")}</div>
+        </div>
+      </div>
+
+      <div class="field">
+        <label>Areas in this room</label>
+        <div class="help">Optional. Assigning areas is how the coordinator knows
+        which entities to suggest below.</div>
+        <div class="chips">
+          ${
+            this.meta.areas.length
+              ? this.meta.areas
+                  .map(
+                    (a) => `<button class="chip"
+                      aria-pressed="${(room.areas || []).includes(a.area_id)}"
+                      data-area="${esc(a.area_id)}" data-room="${esc(room.id)}">
+                      ${esc(a.name)}
+                    </button>`
+                  )
+                  .join("")
+              : `<span class="help">No areas defined in Home Assistant.</span>`
+          }
+        </div>
+      </div>
+
+      <div class="notice">
+        <span>${
+          basis === "areas"
+            ? `Suggestions come from the <b>${found}</b> entities in the assigned areas.`
+            : basis === "name"
+            ? `No areas assigned, so suggestions come from the <b>${found}</b> entities
+               whose name or ID mentions “${esc(room.name)}”.`
+            : `Looking for entities that belong to this room…`
+        }</span>
+      </div>
+
+      <div class="slot">
+        <div class="slothead"><strong>Thermostat</strong>
+          <span class="tag">what the person asks for</span></div>
+        <div class="help">The dial or input where someone sets the temperature they
+        want — your ESP32 display, an input_number, or a climate entity.</div>
+        ${this._entityInput(`rooms.${room.id}.thermostat_entity`, room.thermostat_entity, "number.living_setpoint")}
+        ${this._suggestChips(room, "thermostat", "thermostat_entity")}
+      </div>
+
+      <div class="slot">
+        <div class="slothead"><strong>Current temperature</strong>
+          <span class="tag">what the room actually is</span></div>
+        ${this._entityInput(`rooms.${room.id}.current_temp_entity`, room.current_temp_entity, "sensor.living_temperature")}
+        ${this._suggestChips(room, "current_temp", "current_temp_entity")}
+      </div>
+
+      <div class="slot">
+        <div class="slothead"><strong>Windows</strong>
+          <span class="tag">optional</span></div>
+        <div class="help">Open a window and this room pauses, with an override on the
+        thermostat display. Rooms without a window sensor simply never pause.</div>
+        ${this._assignedChips(room, "window_entities")}
+        ${this._suggestChips(room, "window", "window_entities", { multi: true })}
+      </div>
+
+      <div class="slot">
+        <div class="slothead"><strong>Radiators</strong>
+          <span class="tag">boiler side</span></div>
+        <div class="help">Leave empty if this room has no radiators — an AC-only room
+        is a perfectly valid setup.</div>
+        ${this._assignedChips(room, "radiator_entities")}
+        ${this._suggestChips(room, "radiator", "radiator_entities", { multi: true })}
+      </div>
+
+      <div class="slot">
+        <div class="slothead"><strong>AC units</strong>
+          <span class="tag">electricity side</span></div>
+        ${this._roomAcPicker(room)}
+      </div>
+
+      <div class="slot">
+        <div class="slothead"><strong>Overrides</strong>
+          <span class="tag">blank inherits the default</span></div>
+        <div class="row">
+          <div class="field">
+            <label>Comfort band (°C)</label>
+            <input type="number" step="0.1" min="0" max="5"
+              placeholder="${esc(this.config.general?.default_comfort_band ?? 0.4)}"
+              data-room="${esc(room.id)}" data-field="comfort_band"
+              value="${room.comfort_band ?? ""}">
+          </div>
+          <div class="field">
+            <label>Window override (minutes)</label>
+            <input type="number" step="10" min="0"
+              placeholder="${esc(this.config.general?.default_window_override_minutes ?? 120)}"
+              data-room="${esc(room.id)}" data-field="window_override_minutes"
+              value="${room.window_override_minutes ?? ""}">
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;
+                  padding-top:14px;border-top:1px dashed var(--rule)">
+        <button class="btn tiny" data-nav="schedule">Edit this room's schedule</button>
+        <button class="btn danger tiny" data-act="remove-room" data-room="${esc(room.id)}">
+          Remove room
+        </button>
+      </div>`;
+  }
+
+  _roomAcPicker(room) {
+    const units = this.config.ac_units || [];
+    if (!units.length) {
+      return `<div class="help">No AC units defined yet.
+        <button class="btn tiny" data-nav="ac" style="margin-left:6px">Add one</button></div>`;
+    }
+    const taken = new Map();
+    (this.config.rooms || []).forEach((r) => {
+      if (r.id === room.id) return;
+      (r.ac_unit_ids || []).forEach((id) => taken.set(id, r.name));
+    });
+
+    return `<div class="chips">
+      ${units
+        .map((u) => {
+          const on = (room.ac_unit_ids || []).includes(u.id);
+          const other = taken.get(u.id);
+          const group = (this.config.compressor_groups || []).find(
+            (g) => g.id === u.group_id
+          );
+          return `<button class="chip" aria-pressed="${on}"
+            data-acunit="${esc(u.id)}" data-room="${esc(room.id)}"
+            ${other ? `title="Also assigned to ${esc(other)}"` : ""}>
+            <span>${esc(u.name)}</span>
+            <span class="eid">${esc(group ? group.name : "no group")}</span>
+          </button>`;
+        })
+        .join("")}
+    </div>`;
+  }
+
+  /* ------------------------------------------------- AC units & groups */
+
+  _pageAc() {
+    const units = this.config.ac_units || [];
+    const groups = this.config.compressor_groups || [];
+
+    return `
+      ${this._entityDatalist()}
+      <div class="pagehead">
+        <div class="eyebrow">Settings</div>
+        <h2>AC units</h2>
+        <p>Each indoor unit is its own object here, so power metering and, later,
+        measured efficiency can hang off it. Group units that share an outdoor
+        compressor — grouped units can't heat and cool at the same time.</p>
+      </div>
+
+      <div class="card frost">
+        <header>
+          <h3>Compressor groups</h3>
+          <span class="sub">${groups.length} defined</span>
+        </header>
+        <div class="body">
+          <p class="help" style="margin-top:0">Only group units that physically share
+          an outdoor unit. Units left ungrouped are treated as fully independent.</p>
+          ${
+            groups.length
+              ? `<table class="ledger">
+                  <thead><tr>
+                    <th style="width:34%">Group</th>
+                    <th>Outdoor unit power sensor</th>
+                    <th style="width:1%">Units</th>
+                    <th style="width:1%"></th>
+                  </tr></thead>
+                  <tbody>
+                  ${groups
+                    .map(
+                      (g) => `<tr>
+                      <td><input type="text" style="font-family:var(--sans);font-size:14px"
+                        data-group="${esc(g.id)}" data-field="name" value="${esc(g.name)}"></td>
+                      <td><input type="text" list="ccc-entities" spellcheck="false"
+                        placeholder="sensor.outdoor_unit_power"
+                        data-group="${esc(g.id)}" data-field="power_entity"
+                        value="${esc(g.power_entity || "")}"></td>
+                      <td class="num">${this._roomsUsingGroup(g.id)}</td>
+                      <td><button class="btn danger tiny" data-act="remove-group"
+                        data-group="${esc(g.id)}">Remove</button></td>
+                    </tr>`
+                    )
+                    .join("")}
+                  </tbody></table>`
+              : `<div class="help">No groups yet. If every AC unit has its own outdoor
+                 unit, you don't need any.</div>`
+          }
+          <button class="btn ghost" data-act="add-group" style="width:100%;margin-top:14px">
+            + Add a compressor group
+          </button>
+        </div>
+      </div>
+
+      ${
+        units.length
+          ? units.map((u) => this._acUnitCard(u)).join("")
+          : `<div class="empty">
+              <strong>No AC units yet</strong>
+              <p>If your home is radiators-only, you can skip this entirely — the
+              coordinator still works, it just won't have anything to compare against.</p>
+              <button class="btn primary" data-act="add-ac">Add an AC unit</button>
+            </div>`
+      }
+      ${
+        units.length
+          ? `<button class="btn ghost" data-act="add-ac" style="width:100%">+ Add an AC unit</button>`
+          : ""
+      }`;
+  }
+
+  _acUnitCard(unit) {
+    const groups = this.config.compressor_groups || [];
+    const inRoom = (this.config.rooms || []).find((r) =>
+      (r.ac_unit_ids || []).includes(unit.id)
+    );
+
+    return `<div class="card frost">
+      <header>
+        <h3>${esc(unit.name || "Untitled unit")}</h3>
+        <span class="sub">${esc(inRoom ? inRoom.name : "not assigned to a room")}</span>
+        <button class="btn danger tiny" data-act="remove-ac" data-ac="${esc(unit.id)}">Remove</button>
+      </header>
+      <div class="body">
+        <div class="row">
+          <div class="field">
+            <label>Name</label>
+            <input type="text" style="font-family:var(--sans);font-size:14px"
+              data-ac="${esc(unit.id)}" data-field="name" value="${esc(unit.name)}">
+          </div>
+          <div class="field">
+            <label>Compressor group</label>
+            <select data-ac="${esc(unit.id)}" data-field="group_id" data-rerender="1">
+              <option value="">Independent — own outdoor unit</option>
+              ${groups
+                .map(
+                  (g) =>
+                    `<option value="${esc(g.id)}" ${
+                      unit.group_id === g.id ? "selected" : ""
+                    }>${esc(g.name)}</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+        </div>
+        <div class="row">
+          <div class="field">
+            <label>Climate entity</label>
+            <div class="help">The indoor unit as Home Assistant sees it.</div>
+            <input type="text" list="ccc-entities" spellcheck="false"
+              placeholder="climate.living_room_ac"
+              data-ac="${esc(unit.id)}" data-field="climate_entity"
+              value="${esc(unit.climate_entity || "")}">
+          </div>
+          <div class="field">
+            <label>Power sensor</label>
+            <div class="help">What this unit draws. Used to learn its real efficiency.</div>
+            <input type="text" list="ccc-entities" spellcheck="false"
+              placeholder="sensor.living_room_ac_power"
+              data-ac="${esc(unit.id)}" data-field="power_entity"
+              value="${esc(unit.power_entity || "")}">
+          </div>
+        </div>
+        <div class="field">
+          <label>This unit can</label>
+          <div class="chips">
+            <button class="chip" aria-pressed="${unit.can_heat !== false}"
+              data-actoggle="can_heat" data-ac="${esc(unit.id)}">Heat</button>
+            <button class="chip" aria-pressed="${unit.can_cool !== false}"
+              data-actoggle="can_cool" data-ac="${esc(unit.id)}">Cool</button>
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  /* ------------------------------------------------------- schedule */
+
+  _pageSchedule() {
+    const rooms = this.config.rooms || [];
+    return `
+      <div class="pagehead">
+        <div class="eyebrow">Settings</div>
+        <h2>Schedule</h2>
+        <p>Set the temperature you want at each point in the day. Rooms follow the
+        house schedule until you give them one of their own.</p>
+      </div>
+
+      <div class="card ember">
+        <header><h3>House schedule</h3>
+          <span class="sub">${(this.config.global_schedule || []).length} time slots</span>
+        </header>
+        <div class="body">
+          ${this._slotTable(this.config.global_schedule || [], { scope: "global" })}
+        </div>
+      </div>
+
+      ${
+        rooms.length
+          ? rooms.map((r) => this._roomScheduleCard(r)).join("")
+          : `<div class="empty"><strong>No rooms to schedule</strong>
+             <p>Add a room first, then it can either follow the house schedule or
+             run its own.</p>
+             <button class="btn primary" data-nav="rooms">Go to rooms</button></div>`
+      }`;
+  }
+
+  _roomScheduleCard(room) {
+    const useGlobal = room.use_global_schedule !== false;
+    return `<div class="card">
+      <header>
+        <h3>${esc(room.name)}</h3>
+        <span class="sub">${useGlobal ? "follows the house schedule" : `${(room.schedule || []).length} own slots`}</span>
+      </header>
+      <div class="body">
+        <div class="chips" style="margin-bottom:${useGlobal ? "0" : "14px"}">
+          <button class="chip" aria-pressed="${useGlobal}"
+            data-schedmode="global" data-room="${esc(room.id)}">Follow the house schedule</button>
+          <button class="chip" aria-pressed="${!useGlobal}"
+            data-schedmode="own" data-room="${esc(room.id)}">Set its own times</button>
+        </div>
+        ${useGlobal ? "" : this._slotTable(room.schedule || [], { scope: room.id })}
+      </div>
+    </div>`;
+  }
+
+  _slotTable(slots, { scope }) {
+    const rows = slots
+      .map(
+        (s) => `<tr>
+          <td class="num"><input type="time" data-slot="${esc(s.id)}" data-scope="${esc(scope)}"
+            data-field="start" value="${esc(s.start)}"></td>
+          <td class="num"><input type="number" step="0.5" min="5" max="35"
+            data-slot="${esc(s.id)}" data-scope="${esc(scope)}" data-field="temp"
+            value="${esc(s.temp)}"></td>
+          <td><div class="daybar">
+            ${DAYS.map(
+              (d) => `<button class="daybtn" aria-pressed="${(s.days || []).includes(d)}"
+                data-day="${d}" data-slot="${esc(s.id)}" data-scope="${esc(scope)}"
+                title="${esc(d)}">${DAY_LABEL[d]}</button>`
+            ).join("")}
+          </div></td>
+          <td class="num"><input type="number" step="5" min="0"
+            placeholder="${esc(this.config.general?.default_grace_minutes ?? 120)}"
+            data-slot="${esc(s.id)}" data-scope="${esc(scope)}" data-field="grace_minutes"
+            value="${s.grace_minutes ?? ""}" style="width:74px"></td>
+          <td><button class="btn danger tiny" data-act="remove-slot"
+            data-slot="${esc(s.id)}" data-scope="${esc(scope)}">Remove</button></td>
+        </tr>`
+      )
+      .join("");
+
+    return `
+      ${
+        slots.length
+          ? `<table class="ledger">
+              <thead><tr>
+                <th>From</th><th>Target °C</th><th>Days</th>
+                <th title="Blank uses the default">Grace</th><th></th>
+              </tr></thead>
+              <tbody>${rows}</tbody>
+            </table>`
+          : `<div class="help">No time slots yet. Without any, the temperature just
+             stays wherever it was last set.</div>`
+      }
+      <button class="btn ghost" data-act="add-slot" data-scope="${esc(scope)}"
+        style="width:100%;margin-top:14px">+ Add a time slot</button>`;
+  }
+
+  /* ------------------------------------------------------- mutation */
+
+  _setPath(path, value) {
+    const parts = path.split(".");
+    if (parts[0] === "general") {
+      (this.config.general || (this.config.general = {}))[parts[1]] = value;
+      return;
+    }
+    if (parts[0] === "rooms") {
+      const room = (this.config.rooms || []).find((r) => r.id === parts[1]);
+      if (room) room[parts[2]] = value;
+    }
+  }
+
+  _slotList(scope) {
+    if (scope === "global") {
+      return this.config.global_schedule || (this.config.global_schedule = []);
+    }
+    const room = (this.config.rooms || []).find((r) => r.id === scope);
+    if (!room) return [];
+    return room.schedule || (room.schedule = []);
+  }
+
+  _toggleInList(list, value) {
+    const i = list.indexOf(value);
+    if (i === -1) list.push(value);
+    else list.splice(i, 1);
+  }
+
+  /* ------------------------------------------------------- listeners */
+
+  _onInput(e) {
+    const el = e.target;
+    if (!el || !el.dataset) return;
+    const d = el.dataset;
+    const raw = el.value;
+    const num = () => (raw === "" ? null : Number(raw));
+
+    // General / room entity fields addressed by dotted path
+    if (d.path && el.tagName === "INPUT") {
+      const numeric = el.type === "number";
+      this._setPath(d.path, numeric ? num() : raw.trim() || null);
+      this._touch();
+      return;
+    }
+
+    // Room field
+    if (d.room && d.field) {
+      const room = (this.config.rooms || []).find((r) => r.id === d.room);
+      if (!room) return;
+      room[d.field] = el.type === "number" ? num() : raw;
+      this._touch(d.rerender === "1");
+      return;
+    }
+
+    // AC unit field
+    if (d.ac && d.field) {
+      const unit = this._acUnit(d.ac);
+      if (!unit) return;
+      unit[d.field] = raw.trim() || (d.field === "group_id" ? null : "");
+      this._touch(d.rerender === "1");
+      return;
+    }
+
+    // Compressor group field
+    if (d.group && d.field) {
+      const group = (this.config.compressor_groups || []).find((g) => g.id === d.group);
+      if (!group) return;
+      group[d.field] = raw.trim() || null;
+      this._touch();
+      return;
+    }
+
+    // Schedule slot field
+    if (d.slot && d.field) {
+      const slot = this._slotList(d.scope).find((s) => s.id === d.slot);
+      if (!slot) return;
+      slot[d.field] = el.type === "number" ? num() : raw;
+      this._touch();
+    }
+  }
+
+  _onClick(e) {
+    const btn = e.target.closest("button");
+    if (!btn) return;
+    const d = btn.dataset;
+
+    // ---- navigation
+    if (d.nav) {
+      this.view = d.nav;
+      this.render();
+      this.shadowRoot.querySelector(".pane")?.scrollTo(0, 0);
+      return;
+    }
+
+    // ---- save bar
+    if (d.act === "save") return void this._save();
+    if (d.act === "discard") return void this._discard();
+
+    // ---- chip that sets a fixed value
+    if (d.path && d.set !== undefined) {
+      this._setPath(d.path, d.set || null);
+      this._touch(true);
+      return;
+    }
+
+    // ---- rooms
+    if (d.toggleRoom) {
+      this.openRoom = this.openRoom === d.toggleRoom ? null : d.toggleRoom;
+      this.render();
+      return;
+    }
+    if (d.act === "add-room") {
+      const room = {
+        id: uid("room"),
+        name: `Room ${(this.config.rooms || []).length + 1}`,
+        areas: [],
+        mode: "auto",
+        thermostat_entity: null,
+        current_temp_entity: null,
+        window_entities: [],
+        radiator_entities: [],
+        ac_unit_ids: [],
+        comfort_band: null,
+        window_override_minutes: null,
+        use_global_schedule: true,
+        schedule: [],
+      };
+      (this.config.rooms || (this.config.rooms = [])).push(room);
+      this.openRoom = room.id;
+      this.view = "rooms";
+      this._touch(true);
+      return;
+    }
+    if (d.act === "remove-room") {
+      this.config.rooms = (this.config.rooms || []).filter((r) => r.id !== d.room);
+      if (this.openRoom === d.room) this.openRoom = null;
+      this._touch(true);
+      return;
+    }
+    if (d.area && d.room) {
+      const room = (this.config.rooms || []).find((r) => r.id === d.room);
+      if (!room) return;
+      this._toggleInList((room.areas ||= []), d.area);
+      delete this._pendingSuggest[room.id]; // area change invalidates suggestions
+      this._touch(true);
+      return;
+    }
+
+    // ---- quick-fill chips
+    if (d.fill && d.room) {
+      const room = (this.config.rooms || []).find((r) => r.id === d.room);
+      if (!room) return;
+      if (d.multi === "true") this._toggleInList((room[d.fill] ||= []), d.value);
+      else room[d.fill] = room[d.fill] === d.value ? null : d.value;
+      this._touch(true);
+      return;
+    }
+    if (d.unassign && d.room) {
+      const room = (this.config.rooms || []).find((r) => r.id === d.room);
+      if (!room) return;
+      room[d.unassign] = (room[d.unassign] || []).filter((v) => v !== d.value);
+      this._touch(true);
+      return;
+    }
+    if (d.acunit && d.room) {
+      const room = (this.config.rooms || []).find((r) => r.id === d.room);
+      if (!room) return;
+      this._toggleInList((room.ac_unit_ids ||= []), d.acunit);
+      this._touch(true);
+      return;
+    }
+
+    // ---- AC units and groups
+    if (d.act === "add-ac") {
+      (this.config.ac_units || (this.config.ac_units = [])).push({
+        id: uid("ac"),
+        name: `AC ${(this.config.ac_units || []).length + 1}`,
+        climate_entity: null,
+        power_entity: null,
+        group_id: null,
+        can_heat: true,
+        can_cool: true,
+      });
+      this.view = "ac";
+      this._touch(true);
+      return;
+    }
+    if (d.act === "remove-ac") {
+      this.config.ac_units = (this.config.ac_units || []).filter((u) => u.id !== d.ac);
+      (this.config.rooms || []).forEach((r) => {
+        r.ac_unit_ids = (r.ac_unit_ids || []).filter((id) => id !== d.ac);
+      });
+      this._touch(true);
+      return;
+    }
+    if (d.actoggle && d.ac) {
+      const unit = this._acUnit(d.ac);
+      if (!unit) return;
+      unit[d.actoggle] = unit[d.actoggle] === false;
+      this._touch(true);
+      return;
+    }
+    if (d.act === "add-group") {
+      (this.config.compressor_groups || (this.config.compressor_groups = [])).push({
+        id: uid("grp"),
+        name: `Group ${String.fromCharCode(
+          65 + (this.config.compressor_groups || []).length
+        )}`,
+        power_entity: null,
+        notes: "",
+      });
+      this._touch(true);
+      return;
+    }
+    if (d.act === "remove-group") {
+      this.config.compressor_groups = (this.config.compressor_groups || []).filter(
+        (g) => g.id !== d.group
+      );
+      (this.config.ac_units || []).forEach((u) => {
+        if (u.group_id === d.group) u.group_id = null;
+      });
+      this._touch(true);
+      return;
+    }
+
+    // ---- schedule
+    if (d.schedmode && d.room) {
+      const room = (this.config.rooms || []).find((r) => r.id === d.room);
+      if (!room) return;
+      room.use_global_schedule = d.schedmode === "global";
+      // Seed a room schedule from the house one so nobody starts from nothing.
+      if (!room.use_global_schedule && !(room.schedule || []).length) {
+        room.schedule = clone(this.config.global_schedule || []).map((s) => ({
+          ...s,
+          id: uid("slot"),
+        }));
+      }
+      this._touch(true);
+      return;
+    }
+    if (d.act === "add-slot") {
+      const list = this._slotList(d.scope);
+      list.push({
+        id: uid("slot"),
+        start: list.length ? "18:00" : "07:00",
+        temp: 20,
+        days: [...DAYS],
+        grace_minutes: null,
+      });
+      this._touch(true);
+      return;
+    }
+    if (d.act === "remove-slot") {
+      const list = this._slotList(d.scope);
+      const i = list.findIndex((s) => s.id === d.slot);
+      if (i > -1) list.splice(i, 1);
+      this._touch(true);
+      return;
+    }
+    if (d.day && d.slot) {
+      const slot = this._slotList(d.scope).find((s) => s.id === d.slot);
+      if (!slot) return;
+      this._toggleInList((slot.days ||= []), d.day);
+      this._touch(true);
+    }
+  }
+}
+
+customElements.define("ccc-panel", CccPanel);
