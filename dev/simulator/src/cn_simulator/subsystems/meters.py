@@ -29,6 +29,13 @@ def build(cfg: Config, house: House, reg: Registry) -> None:
     )
     reg.add_sensor(
         SensorEntity(
+            "gas_flow_rate", "Gas Flow Rate", *_DEVICE,
+            unit="m³/h", device_class="volume_flow_rate", state_class="measurement",
+            value=house.gas_flow_rate_m3h,
+        )
+    )
+    reg.add_sensor(
+        SensorEntity(
             "electricity_meter", "Electricity Meter (Import)", *_DEVICE,
             unit="kWh", device_class="energy", state_class="total_increasing",
             value=house.electricity_total,
@@ -53,12 +60,20 @@ def build(cfg: Config, house: House, reg: Registry) -> None:
             unit="EUR/kWh", state_class="measurement", value=house.electricity_price,
         )
     )
+    reg.add_sensor(
+        SensorEntity(
+            "grid_power", "Grid Power", *_DEVICE,
+            unit="W", device_class="power", state_class="measurement",
+            value=house.grid_power_now,
+        )
+    )
 
 
 def tick(cfg: Config, house: House, reg: Registry, now: float, dt: float) -> None:
     total_ac_power = sum(house.ac_power.values())
     house_draw = total_ac_power + HOUSE_BASE_LOAD_W
     net_power = house_draw - house.solar_power_now
+    house.grid_power_now = net_power
 
     if net_power >= 0:
         house.electricity_total += net_power * dt / 3600 / 1000
@@ -69,7 +84,9 @@ def tick(cfg: Config, house: House, reg: Registry, now: float, dt: float) -> Non
     house.electricity_price = max(0.05, house.electricity_price + random.uniform(-0.005, 0.005))
 
     reg.sensors["gas_meter"].value = round(house.gas_total, 3)
+    reg.sensors["gas_flow_rate"].value = round(house.gas_flow_rate_m3h, 3)
     reg.sensors["electricity_meter"].value = round(house.electricity_total, 3)
     reg.sensors["electricity_export_meter"].value = round(house.electricity_export_total, 3)
     reg.sensors["gas_price"].value = round(house.gas_price, 3)
     reg.sensors["electricity_price"].value = round(house.electricity_price, 3)
+    reg.sensors["grid_power"].value = round(house.grid_power_now, 1)

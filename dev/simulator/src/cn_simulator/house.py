@@ -40,7 +40,10 @@ class House:
     solar_energy_total: float = 0.0
     cloud_factor: float = 0.8
 
+    grid_power_now: float = 0.0  # set by subsystems.meters; +import / -export, watts
+
     gas_total: float = 1000.0
+    gas_flow_rate_m3h: float = 0.0  # set by subsystems.boiler, read by subsystems.meters
     electricity_total: float = 5000.0       # imported from the grid
     electricity_export_total: float = 0.0   # exported to the grid (solar surplus)
     gas_price: float = 1.35

@@ -62,10 +62,13 @@ def tick(cfg: Config, house: House, reg: Registry, now: float, dt: float) -> Non
     if house.boiler_flame:
         house.boiler_water_temp += (b.target_water_temp_c - house.boiler_water_temp) * b.heat_rate
         house.boiler_modulation = min(100.0, house.boiler_modulation + random.uniform(5, 20))
-        house.gas_total += 0.002 * (house.boiler_modulation / 100)
+        gas_added = 0.002 * (house.boiler_modulation / 100)
+        house.gas_total += gas_added
     else:
         house.boiler_water_temp += (b.idle_temp_c - house.boiler_water_temp) * b.cool_rate
         house.boiler_modulation = max(0.0, house.boiler_modulation - random.uniform(10, 30))
+        gas_added = 0.0
+    house.gas_flow_rate_m3h = (gas_added / dt) * 3600 if dt > 0 else 0.0
     house.boiler_return_temp += ((house.boiler_water_temp - 8) - house.boiler_return_temp) * 0.08
 
     boiler.current_temp = round(sum(r.temp for r in house.rooms.values()) / len(house.rooms), 2)
