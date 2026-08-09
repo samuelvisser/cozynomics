@@ -1,7 +1,20 @@
+# This file works unmodified whether or not you have a good internet
+# connection right now. `pull_policy: missing` (the default anyway — spelled
+# out here so it's a documented decision, not implicit behaviour) means:
+# use a local image with a matching name/tag if one is already present, and
+# only touch the registry when it isn't. Same for the simulator's `image:` +
+# `build:` pair — an existing local `ccc_dev_simulator:local` is reused as-is,
+# otherwise it's built.
+#
+# That's the whole story: there's no separate "offline mode". Pre-loading
+# images (see dev/scripts/export_images.*/import_images.sh, handy on a bad
+# connection) just means this cache is already warm — nothing here changes
+# to use them, and nothing needs to change back once your connection is fine.
 services:
   homeassistant:
     container_name: ccc_dev_ha
     image: homeassistant/home-assistant:stable
+    pull_policy: missing
     volumes:
       - ./dev/ha_config:/config
       # Live-mount the component under development so edits made in PyCharm
@@ -18,6 +31,7 @@ services:
   mosquitto:
     container_name: ccc_dev_mqtt
     image: eclipse-mosquitto:2
+    pull_policy: missing
     volumes:
       - ./dev/mosquitto/config:/mosquitto/config
       - mosquitto_data:/mosquitto/data
@@ -28,17 +42,18 @@ services:
 
   simulator:
     container_name: ccc_dev_simulator
+    image: ccc_dev_simulator:local
     build: ./dev/simulator
     volumes:
       # Mounted too, so tweaking device behaviour doesn't require a rebuild —
-      # just `docker compose restart simulator`.
+      # just `docker compose restart simulator`. Simulation tuning (rooms,
+      # thermal constants, solar, tick rate, ...) lives in
+      # dev/simulator/config.yaml, not here — see dev/DEV_SETUP.md.
       - ./dev/simulator:/app
     environment:
       - MQTT_HOST=mosquitto
       - MQTT_PORT=1883
       - TZ=Europe/Amsterdam
-      # - TICK_SECONDS=5          # simulation step, in seconds
-      # - DAY_LENGTH_MINUTES=30   # real minutes per simulated day/night cycle
     depends_on:
       - mosquitto
     restart: unless-stopped

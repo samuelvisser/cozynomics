@@ -132,4 +132,8 @@ dev/ha_config/*
 !dev/ha_config/configuration.yaml
 dev/mosquitto/data/
 dev/mosquitto/log/
-dev/simulator/__pycache__/
+dev/simulator/.venv/
+dev/simulator/**/__pycache__/
+dev/simulator/.pytest_cache/
+dev/*.tar
+dev/*.tar.gz

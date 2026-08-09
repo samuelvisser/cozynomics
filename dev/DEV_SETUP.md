@@ -19,10 +19,11 @@ The stack is three containers, wired together by the root `docker-compose.yml`:
   no copy step.
 - **mosquitto** — a local MQTT broker (`dev/mosquitto/`), used only by the
   simulator.
-- **simulator** — `dev/simulator/simulate_devices.py`, a small Python script
-  that announces every fake device over MQTT discovery and runs a
-  lightweight thermal model so temperatures, the boiler, and power draw all
-  behave believably over time.
+- **simulator** — `dev/simulator/`, a small `uv`-managed Python package
+  (`ccc_simulator`) that announces every fake device over MQTT discovery and
+  runs a lightweight physics model so temperatures, the boiler, solar
+  output, and power draw all behave believably over time. See
+  [Extending the simulator](#extending-the-simulator) below.
 
 ## Prerequisites
 
@@ -86,16 +87,32 @@ Plus house-wide entities:
 | `binary_sensor.boiler_flame` | On while the boiler is firing |
 | `sensor.boiler_water_temperature`, `sensor.boiler_return_temperature`, `sensor.boiler_modulation` | OpenTherm-gateway-shaped boiler telemetry |
 | `water_heater.boiler_dhw` | Domestic hot water (`off`/`eco`/`performance`) |
-| `sensor.gas_meter`, `sensor.electricity_meter` | `total_increasing`, ready for the Energy dashboard |
+| `sensor.solar_power` | Instantaneous rooftop solar production (W), 0 at night |
+| `sensor.solar_energy` | Lifetime solar production (kWh, `total_increasing`) — feed this to the Energy dashboard's "Solar production" source |
+| `sensor.gas_meter` | Gas imported (`total_increasing`), ready for the Energy dashboard |
+| `sensor.electricity_meter` | Electricity **imported** from the grid (`total_increasing`) |
+| `sensor.electricity_export_meter` | Electricity **exported** to the grid (`total_increasing`) — solar surplus once production beats house draw |
 | `sensor.gas_price`, `sensor.electricity_price` | Slowly drifting, for testing cost-based logic |
 
 There's no real OpenTherm gateway involved (that needs physical hardware) —
 the boiler entities just expose the same shape of data the real `opentherm_gw`
 integration does, which is what the coordinator actually consumes.
 
+The solar array is a single 4kWp rooftop system (`solar.peak_watts` in
+`dev/simulator/config.yaml`) feeding the whole house, no battery. Production
+follows the same day/night cycle as the outside temperature, scaled by a
+slowly drifting "how cloudy is it" factor, so you'll see good days and bad
+days rather than an identical curve every simulated day. House draw (AC
+power + a fixed base load) nets against solar production each tick: any
+shortfall accrues on `sensor.electricity_meter`, any surplus on
+`sensor.electricity_export_meter` — never both, same as a real net meter.
+To wire it into the Energy dashboard: **Settings → Dashboards → Energy**,
+add `sensor.electricity_meter` as grid import and `sensor.electricity_export_meter`
+as grid export, then add `sensor.solar_energy` as a solar production source.
+
 ## How the simulation behaves
 
-Every 5 seconds (`TICK_SECONDS` env var, set in the root `docker-compose.yml`) each room
+Every 5 seconds (`simulation.tick_seconds` in `dev/simulator/config.yaml`) each room
 loses or gains heat: it drifts toward the outside temperature (faster with a
 window open), a radiator only warms the room while `climate.boiler` is in
 `heat` mode *and* actually calling for heat, and an AC unit heats or cools
@@ -123,11 +140,77 @@ docker compose exec mosquitto mosquitto_pub \
 - **Component changes**: edit files under `custom_components/costly_climate_coordinator/`
   as normal, then `docker compose restart homeassistant` (or use the
   restart button PyCharm's Services view puts on the container) to reload.
-- **Simulator changes**: edit `dev/simulator/simulate_devices.py`, then
-  `docker compose restart simulator` — no rebuild needed, the file is bind
-  mounted. Add or remove rooms by editing the `ROOMS` dict near the top.
+- **Simulator tuning** (room list, thermal constants, solar size, tick
+  rate, ...): edit `dev/simulator/config.yaml`, then `docker compose
+  restart simulator` — no rebuild needed, it's bind mounted and re-read on
+  startup.
+- **Simulator code changes**: edit files under `dev/simulator/src/ccc_simulator/`,
+  then `docker compose restart simulator`. Adding a genuinely new device
+  type (not just tuning an existing one) means adding a module — see
+  [Extending the simulator](#extending-the-simulator).
 - **Logs**: `docker compose logs -f homeassistant` or `... -f simulator`.
   The component logs at `debug` level by default (see `dev/ha_config/configuration.yaml`).
+
+## Extending the simulator
+
+`dev/simulator/` is a normal `uv` package (`ccc_simulator`), split by
+subsystem so adding a new simulated device or condition doesn't mean
+growing one increasingly tangled script:
+
+```
+dev/simulator/
+├── pyproject.toml
+├── config.yaml              # tuning knobs — see "How the simulation behaves" above
+└── src/ccc_simulator/
+    ├── app.py                # MQTT connect/publish/command loop, ties everything together
+    ├── config.py             # config.yaml -> typed dataclasses, with defaults
+    ├── house.py               # `House`: the shared ground-truth simulation state
+    ├── mqtt_entities.py       # ClimateEntity/SensorEntity/BinarySensorEntity/WaterHeaterEntity
+    ├── registry.py             # discovery + state publish + command dispatch for all entities
+    └── subsystems/
+        ├── outside.py          # outside temperature
+        ├── rooms.py            # per-room temp, windows, radiators, AC
+        ├── boiler.py           # central heating + DHW
+        ├── solar.py            # rooftop solar production
+        └── meters.py           # gas/electricity import, export, pricing
+```
+
+`House` (in `house.py`) is the physical world every subsystem reads and
+writes — actual room temperature, whether the boiler is really firing, how
+much solar is coming in right now. MQTT entities are just the HA-facing
+view of that; subsystems mirror the bits that should be visible in HA onto
+the matching entity each tick.
+
+To add a new simulated device or condition:
+
+1. Add a module to `subsystems/` exposing two functions with these exact
+   signatures — `app.py` calls every subsystem's `build()` once at startup
+   and every `tick()` once per simulation step:
+   ```python
+   def build(cfg: Config, house: House, reg: Registry) -> None: ...
+   def tick(cfg: Config, house: House, reg: Registry, now: float, dt: float) -> None: ...
+   ```
+2. If it needs to share state with other subsystems (like radiator demand
+   feeding into the boiler, or AC power feeding into the meters), add
+   fields to `House` in `house.py`.
+3. If it should be tunable, add a dataclass to `config.py` and a matching
+   section to `config.yaml`.
+4. Register it in `subsystems/__init__.py`'s `SUBSYSTEMS` list, in the
+   right spot relative to whatever it reads from or writes to — order
+   matters there.
+
+`tests/test_solar.py` and `tests/test_rooms.py` are the pattern for testing
+a subsystem's `tick()` logic directly, without needing MQTT or Docker
+running. To run them locally (needs `uv` installed — <https://docs.astral.sh/uv/>):
+
+```bash
+cd dev/simulator
+uv run pytest
+```
+
+The first `uv run` in a fresh checkout also creates `uv.lock` if one isn't
+committed yet — worth committing it afterwards so Docker builds are
+reproducible (the Dockerfile works either way, see its comments).
 
 ## Resetting
 

@@ -1,0 +1,63 @@
+# Tuning knobs for the simulated house. Edit this file and
+# `docker compose restart simulator` to pick up changes — no rebuild
+# needed, it's bind-mounted straight into the container.
+#
+# Any section or field you leave out falls back to the default in
+# src/ccc_simulator/config.py, so a partial edit here is safe. Unknown keys
+# raise an error at startup (check `docker compose logs simulator`) rather
+# than being silently ignored, so typos get caught immediately.
+#
+# To add a new tunable subsystem: add its dataclass to config.py, add a
+# section here to match, and read it in that subsystem's tick().
+
+simulation:
+  tick_seconds: 5          # how often the simulation steps, in seconds
+  day_length_minutes: 30   # real minutes per simulated day/night cycle
+
+# One entry per room. `radiator` and `ac` control which climate entities get
+# created for that room — a room can have either, both, or (if you want a
+# room with no heat source at all) neither.
+rooms:
+  living_room:
+    name: "Living Room"
+    radiator: true
+    ac: true
+    initial_temp: 19.5
+  bedroom:
+    name: "Bedroom"
+    radiator: true
+    ac: false
+    initial_temp: 18.0
+  office:
+    name: "Office"
+    radiator: false
+    ac: true
+    initial_temp: 21.0
+
+outside:
+  day_max_c: 11.0
+  day_min_c: 3.0
+
+# How fast heat moves around. These are per-tick multipliers tuned so the
+# defaults above visibly move things within a few minutes of wall-clock
+# time, not physically accurate U-values.
+thermal:
+  ambient_k: 0.015                  # room <-> outside heat exchange rate
+  window_open_multiplier: 6.0       # extra heat loss multiplier while a window's open
+  radiator_k: 0.09                  # radiator heating rate (while the boiler is firing)
+  ac_k: 0.12                        # AC heating/cooling rate
+  window_flip_chance_per_tick: 0.0015   # chance a window randomly opens/closes each tick
+  hysteresis_c: 0.3                 # how far below target before a radiator calls for heat
+
+boiler:
+  target_water_temp_c: 60.0
+  idle_temp_c: 25.0
+  heat_rate: 0.06    # how fast water temp approaches target while firing
+  cool_rate: 0.015   # how fast water temp cools toward idle while off
+
+# A single rooftop array feeding the whole house, no battery.
+solar:
+  peak_watts: 4000.0            # array size (4kWp is a typical Dutch rooftop system)
+  cloud_drift_per_tick: 0.02    # how fast the "how cloudy is it" factor wanders
+  cloud_min: 0.15                # overcast floor
+  cloud_max: 1.0                 # clear-sky ceiling
