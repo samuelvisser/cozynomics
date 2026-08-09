@@ -20,6 +20,7 @@ from .const import (
     DEFAULT_CONFIG,
     DEFAULT_GENERAL,
     MODE_AUTO,
+    PRICE_SOURCES,
     ROOM_MODES,
     SOURCE_ENERGY,
     SOURCE_MANUAL,
@@ -200,6 +201,11 @@ def _normalise_general(raw: Any) -> dict:
         if value in (SOURCE_ENERGY, SOURCE_MANUAL):
             general[key] = value
 
+    for key in ("gas_price_source", "electricity_price_source"):
+        value = raw.get(key)
+        if value in PRICE_SOURCES:
+            general[key] = value
+
     for key in (
         "gas_usage_entity",
         "gas_price_entity",
@@ -208,6 +214,11 @@ def _normalise_general(raw: Any) -> dict:
         "outside_temp_entity",
     ):
         general[key] = _as_entity(raw.get(key))
+
+    general["gas_static_price"] = _as_float(raw.get("gas_static_price"), None)
+    general["electricity_static_price"] = _as_float(
+        raw.get("electricity_static_price"), None
+    )
 
     general["default_comfort_band"] = _as_float(
         raw.get("default_comfort_band"), DEFAULT_GENERAL["default_comfort_band"]

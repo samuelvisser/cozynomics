@@ -213,6 +213,14 @@ async def async_energy_defaults(hass: HomeAssistant) -> dict[str, Any]:
     Returns entity ids where the configured statistic happens to be an entity
     (the common case). External statistics are reported but can't be used as a
     state source, so the UI will ask the user to pick something else.
+
+    The grid source has been stored two different ways across Home Assistant
+    versions: older cores nest import/export under `flow_from`/`flow_to` lists
+    (to support multiple tariffs), while current cores keep a single set of
+    fields directly on the source (matching the "Configure grid connection"
+    dialog, which also lets the user set a plain static price instead of a
+    price entity). Both shapes are handled so detection doesn't silently break
+    when the schema changes again.
     """
     result: dict[str, Any] = {
         "available": False,
@@ -220,6 +228,10 @@ async def async_energy_defaults(hass: HomeAssistant) -> dict[str, Any]:
         "electricity": [],
         "gas_cost": [],
         "electricity_cost": [],
+        "gas_price_entity": [],
+        "electricity_price_entity": [],
+        "gas_static_price": None,
+        "electricity_static_price": None,
     }
     try:
         from homeassistant.components.energy.data import async_get_manager
@@ -243,15 +255,42 @@ async def async_energy_defaults(hass: HomeAssistant) -> dict[str, Any]:
             if stat_id not in result[bucket]:
                 result[bucket].append(stat_id)
 
+    def add_static_price(bucket: str, value: Any) -> None:
+        if result[bucket] is None and isinstance(value, (int, float)):
+            result[bucket] = value
+
+    def add_flow(usage_bucket: str, cost_bucket: str, price_bucket: str, static_bucket: str, flow: dict) -> None:
+        add(usage_bucket, flow.get("stat_energy_from"))
+        add(cost_bucket, flow.get("stat_cost"))
+        add(price_bucket, flow.get("entity_energy_price"))
+        add_static_price(static_bucket, flow.get("number_energy_price"))
+
     for source in data.get("energy_sources", []):
         stype = source.get("type")
         if stype == "gas":
-            add("gas", source.get("stat_energy_from"))
-            add("gas_cost", source.get("stat_cost"))
+            add_flow("gas", "gas_cost", "gas_price_entity", "gas_static_price", source)
         elif stype == "grid":
-            for flow in source.get("flow_from", []) or []:
-                add("electricity", flow.get("stat_energy_from"))
-                add("electricity_cost", flow.get("stat_cost"))
+            flows_from = source.get("flow_from")
+            if isinstance(flows_from, list) and flows_from:
+                # Older, multi-tariff schema.
+                for flow in flows_from:
+                    add_flow(
+                        "electricity",
+                        "electricity_cost",
+                        "electricity_price_entity",
+                        "electricity_static_price",
+                        flow,
+                    )
+            else:
+                # Current schema: a single connection with the fields directly
+                # on the source itself.
+                add_flow(
+                    "electricity",
+                    "electricity_cost",
+                    "electricity_price_entity",
+                    "electricity_static_price",
+                    source,
+                )
 
     return result
 

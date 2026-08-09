@@ -28,17 +28,27 @@ ROOM_MODES = [MODE_OFF, MODE_AC, MODE_BOILER, MODE_AUTO]
 SOURCE_ENERGY = "energy"
 SOURCE_MANUAL = "manual"
 
+# Where a fuel's price comes from
+PRICE_SOURCE_NONE = "none"
+PRICE_SOURCE_ENTITY = "entity"
+PRICE_SOURCE_STATIC = "static"
+PRICE_SOURCES = [PRICE_SOURCE_NONE, PRICE_SOURCE_ENTITY, PRICE_SOURCE_STATIC]
+
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 DEFAULT_GENERAL: dict = {
     # Gas
     "gas_usage_source": SOURCE_ENERGY,
     "gas_usage_entity": None,
+    "gas_price_source": PRICE_SOURCE_NONE,
     "gas_price_entity": None,
+    "gas_static_price": None,
     # Electricity
     "electricity_usage_source": SOURCE_ENERGY,
     "electricity_usage_entity": None,
+    "electricity_price_source": PRICE_SOURCE_NONE,
     "electricity_price_entity": None,
+    "electricity_static_price": None,
     # Outside temperature — no reliable auto-detection yet, user picks it.
     "outside_temp_entity": None,
     # Behavioural defaults, inherited by rooms unless overridden
