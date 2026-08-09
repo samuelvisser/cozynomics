@@ -1,9 +1,9 @@
 {
-  "domain": "costly_climate_coordinator",
-  "name": "Costly Climate Coordinator",
+  "domain": "cozynomics",
+  "name": "CozyNomics",
   "version": "0.1.0",
-  "documentation": "https://github.com/yourname/costly-climate-coordinator",
-  "issue_tracker": "https://github.com/yourname/costly-climate-coordinator/issues",
+  "documentation": "https://github.com/yourname/cozynomics",
+  "issue_tracker": "https://github.com/yourname/cozynomics/issues",
   "codeowners": [],
   "config_flow": true,
   "dependencies": ["http", "frontend", "panel_custom", "websocket_api"],

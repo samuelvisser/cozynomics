@@ -23,7 +23,7 @@ from .mqtt_entities import (
     WaterHeaterEntity,
 )
 
-log = logging.getLogger("ccc_simulator")
+log = logging.getLogger("cn_simulator")
 
 CommandHandler = Callable[[str], None]
 

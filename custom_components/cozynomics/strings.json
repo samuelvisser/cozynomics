@@ -1,0 +1,13 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "CozyNomics",
+        "description": "Smart comfort without stupid energy bills. Adds the CozyNomics panel to your sidebar. Rooms, AC units and schedules are all set up from there."
+      }
+    },
+    "abort": {
+      "already_configured": "CozyNomics is already set up."
+    }
+  }
+}

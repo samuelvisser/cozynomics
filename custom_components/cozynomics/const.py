@@ -1,16 +1,17 @@
-"""Constants for Costly Climate Coordinator."""
+"""Constants for CozyNomics."""
 
 from __future__ import annotations
 
-DOMAIN = "costly_climate_coordinator"
-NAME = "Costly Climate Coordinator"
+DOMAIN = "cozynomics"
+NAME = "CozyNomics"
+TAGLINE = "Smart comfort without stupid energy bills."
 
 # Frontend
-PANEL_URL_PATH = "ccc"
-PANEL_TITLE = "Climate Coordinator"
+PANEL_URL_PATH = "cn"
+PANEL_TITLE = "CozyNomics"
 PANEL_ICON = "mdi:home-thermometer"
-STATIC_URL_BASE = "/ccc_static"
-WEBCOMPONENT_NAME = "ccc-panel"
+STATIC_URL_BASE = "/cn_static"
+WEBCOMPONENT_NAME = "cn-panel"
 
 # Storage
 STORAGE_KEY = f"{DOMAIN}.config"

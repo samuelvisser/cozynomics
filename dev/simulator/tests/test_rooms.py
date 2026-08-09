@@ -4,10 +4,10 @@ temperature. These two cases are the pattern to copy for testing a new
 device type's tick() logic in isolation, without needing MQTT or the other
 subsystems running."""
 
-from ccc_simulator.config import Config, RoomConfig
-from ccc_simulator.house import House, RoomState
-from ccc_simulator.registry import Registry
-from ccc_simulator.subsystems import rooms
+from cn_simulator.config import Config, RoomConfig
+from cn_simulator.house import House, RoomState
+from cn_simulator.registry import Registry
+from cn_simulator.subsystems import rooms
 
 
 def _cfg() -> Config:

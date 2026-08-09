@@ -3,7 +3,7 @@ revision = 3
 requires-python = ">=3.13"
 
 [[package]]
-name = "ccc-simulator"
+name = "cn-simulator"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [

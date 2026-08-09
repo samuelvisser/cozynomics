@@ -1,4 +1,4 @@
-"""Costly Climate Coordinator.
+"""CozyNomics — smart comfort without stupid energy bills.
 
 Decides, per room, whether heat should come from the boiler or the AC units,
 based on what each actually costs to run right now.
@@ -61,7 +61,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             hass,
             frontend_url_path=PANEL_URL_PATH,
             webcomponent_name=WEBCOMPONENT_NAME,
-            module_url=f"{STATIC_URL_BASE}/ccc-panel.js",
+            module_url=f"{STATIC_URL_BASE}/cn-panel.js",
             sidebar_title=PANEL_TITLE,
             sidebar_icon=PANEL_ICON,
             require_admin=True,

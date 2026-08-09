@@ -1,4 +1,4 @@
-"""Persistent configuration store for Costly Climate Coordinator.
+"""Persistent configuration store for CozyNomics.
 
 Everything the coordinator needs lives here. Nothing is hardcoded: entity IDs,
 room composition, compressor grouping and schedules are all user-supplied and

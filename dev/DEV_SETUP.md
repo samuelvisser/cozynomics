@@ -14,13 +14,13 @@ it's what you or PyCharm actually run, and it should work with a plain
 The stack is three containers, wired together by the root `docker-compose.yml`:
 
 - **homeassistant** — vanilla HA core, config in `dev/ha_config/`.
-  `custom_components/costly_climate_coordinator` is bind-mounted straight
+  `custom_components/cozynomics` is bind-mounted straight
   from the repo, so edits made in PyCharm show up on the next restart with
   no copy step.
 - **mosquitto** — a local MQTT broker (`dev/mosquitto/`), used only by the
   simulator.
 - **simulator** — `dev/simulator/`, a small `uv`-managed Python package
-  (`ccc_simulator`) that announces every fake device over MQTT discovery and
+  (`cn_simulator`) that announces every fake device over MQTT discovery and
   runs a lightweight physics model so temperatures, the boiler, solar
   output, and power draw all behave believably over time. See
   [Extending the simulator](#extending-the-simulator) below.
@@ -64,7 +64,7 @@ First run only, in the browser:
    automatic.
 3. The simulated devices appear within a few seconds via MQTT discovery.
    Install this component the normal way (**Settings → Devices & services →
-   Add integration → Costly Climate Coordinator**) and you'll have entities
+   Add integration → CozyNomics**) and you'll have entities
    to wire rooms up to immediately.
 
 ## What's simulated
@@ -130,21 +130,21 @@ terminal (all `docker compose` commands below assume the project root, where
 
 ```bash
 docker compose exec mosquitto mosquitto_pub \
-  -t ccc_sim/living_room_window/state -m ON
+  -t cn_sim/living_room_window/state -m ON
 docker compose exec mosquitto mosquitto_pub \
-  -t ccc_sim/boiler/mode/set -m heat
+  -t cn_sim/boiler/mode/set -m heat
 ```
 
 ## Iterating
 
-- **Component changes**: edit files under `custom_components/costly_climate_coordinator/`
+- **Component changes**: edit files under `custom_components/cozynomics/`
   as normal, then `docker compose restart homeassistant` (or use the
   restart button PyCharm's Services view puts on the container) to reload.
 - **Simulator tuning** (room list, thermal constants, solar size, tick
   rate, ...): edit `dev/simulator/config.yaml`, then `docker compose
   restart simulator` — no rebuild needed, it's bind mounted and re-read on
   startup.
-- **Simulator code changes**: edit files under `dev/simulator/src/ccc_simulator/`,
+- **Simulator code changes**: edit files under `dev/simulator/src/cn_simulator/`,
   then `docker compose restart simulator`. Adding a genuinely new device
   type (not just tuning an existing one) means adding a module — see
   [Extending the simulator](#extending-the-simulator).
@@ -153,7 +153,7 @@ docker compose exec mosquitto mosquitto_pub \
 
 ## Extending the simulator
 
-`dev/simulator/` is a normal `uv` package (`ccc_simulator`), split by
+`dev/simulator/` is a normal `uv` package (`cn_simulator`), split by
 subsystem so adding a new simulated device or condition doesn't mean
 growing one increasingly tangled script:
 
@@ -161,7 +161,7 @@ growing one increasingly tangled script:
 dev/simulator/
 ├── pyproject.toml
 ├── config.yaml              # tuning knobs — see "How the simulation behaves" above
-└── src/ccc_simulator/
+└── src/cn_simulator/
     ├── app.py                # MQTT connect/publish/command loop, ties everything together
     ├── config.py             # config.yaml -> typed dataclasses, with defaults
     ├── house.py               # `House`: the shared ground-truth simulation state

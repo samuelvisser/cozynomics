@@ -17,9 +17,9 @@ def device_block(node_id: str, name: str, model: str) -> dict:
     entities belonging to the same physical (simulated) device group
     together in the HA UI."""
     return {
-        "identifiers": [f"ccc_sim_{node_id}"],
+        "identifiers": [f"cn_sim_{node_id}"],
         "name": name,
-        "manufacturer": "CCC Dev Simulator",
+        "manufacturer": "CN Dev Simulator",
         "model": model,
     }
 
@@ -41,7 +41,7 @@ class ClimateEntity:
     hvac_action: str = "off"
 
     def topics(self) -> dict[str, str]:
-        base = f"ccc_sim/{self.object_id}"
+        base = f"cn_sim/{self.object_id}"
         return {
             "mode_state": f"{base}/mode",
             "mode_command": f"{base}/mode/set",
@@ -55,7 +55,7 @@ class ClimateEntity:
         t = self.topics()
         payload = {
             "name": self.name,
-            "unique_id": f"ccc_sim_{self.object_id}",
+            "unique_id": f"cn_sim_{self.object_id}",
             "device": device_block(self.device_id, self.device_name, self.device_model),
             "modes": self.modes,
             "mode_state_topic": t["mode_state"],
@@ -85,12 +85,12 @@ class BinarySensorEntity:
     state: bool = False
 
     def state_topic(self) -> str:
-        return f"ccc_sim/{self.object_id}/state"
+        return f"cn_sim/{self.object_id}/state"
 
     def discovery(self) -> tuple[str, dict]:
         payload = {
             "name": self.name,
-            "unique_id": f"ccc_sim_{self.object_id}",
+            "unique_id": f"cn_sim_{self.object_id}",
             "device": device_block(self.device_id, self.device_name, self.device_model),
             "state_topic": self.state_topic(),
             "payload_on": "ON",
@@ -114,12 +114,12 @@ class SensorEntity:
     value: float = 0.0
 
     def state_topic(self) -> str:
-        return f"ccc_sim/{self.object_id}/state"
+        return f"cn_sim/{self.object_id}/state"
 
     def discovery(self) -> tuple[str, dict]:
         payload = {
             "name": self.name,
-            "unique_id": f"ccc_sim_{self.object_id}",
+            "unique_id": f"cn_sim_{self.object_id}",
             "device": device_block(self.device_id, self.device_name, self.device_model),
             "state_topic": self.state_topic(),
             "unit_of_measurement": self.unit,
@@ -147,7 +147,7 @@ class WaterHeaterEntity:
     max_temp: float = 65.0
 
     def topics(self) -> dict[str, str]:
-        base = f"ccc_sim/{self.object_id}"
+        base = f"cn_sim/{self.object_id}"
         return {
             "mode_state": f"{base}/mode",
             "mode_command": f"{base}/mode/set",
@@ -160,7 +160,7 @@ class WaterHeaterEntity:
         t = self.topics()
         payload = {
             "name": self.name,
-            "unique_id": f"ccc_sim_{self.object_id}",
+            "unique_id": f"cn_sim_{self.object_id}",
             "device": device_block(self.device_id, self.device_name, self.device_model),
             "modes": self.modes,
             "mode_state_topic": t["mode_state"],

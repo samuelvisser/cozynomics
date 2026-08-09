@@ -5,7 +5,7 @@
 default_config:
 
 homeassistant:
-  name: CCC Dev
+  name: CN Dev
   latitude: 52.3676
   longitude: 4.9041
   elevation: 0
@@ -17,7 +17,7 @@ homeassistant:
 logger:
   default: warning
   logs:
-    custom_components.costly_climate_coordinator: debug
+    custom_components.cozynomics: debug
 
 # The MQTT *broker connection* is set up once via the UI (Settings ->
 # Devices & Services -> Add Integration -> MQTT, host "mosquitto", port

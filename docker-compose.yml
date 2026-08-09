@@ -3,7 +3,7 @@
 # out here so it's a documented decision, not implicit behaviour) means:
 # use a local image with a matching name/tag if one is already present, and
 # only touch the registry when it isn't. Same for the simulator's `image:` +
-# `build:` pair — an existing local `ccc_dev_simulator:local` is reused as-is,
+# `build:` pair — an existing local `cn_dev_simulator:local` is reused as-is,
 # otherwise it's built.
 #
 # That's the whole story: there's no separate "offline mode". Pre-loading
@@ -12,14 +12,14 @@
 # to use them, and nothing needs to change back once your connection is fine.
 services:
   homeassistant:
-    container_name: ccc_dev_ha
+    container_name: cn_dev_ha
     image: homeassistant/home-assistant:stable
     pull_policy: missing
     volumes:
       - ./dev/ha_config:/config
       # Live-mount the component under development so edits made in PyCharm
       # are picked up on the next HA restart, with no copy step.
-      - ./custom_components/costly_climate_coordinator:/config/custom_components/costly_climate_coordinator
+      - ./custom_components/cozynomics:/config/custom_components/cozynomics
     ports:
       - "8123:8123"
     environment:
@@ -29,7 +29,7 @@ services:
     restart: unless-stopped
 
   mosquitto:
-    container_name: ccc_dev_mqtt
+    container_name: cn_dev_mqtt
     image: eclipse-mosquitto:2
     pull_policy: missing
     volumes:
@@ -41,8 +41,8 @@ services:
     restart: unless-stopped
 
   simulator:
-    container_name: ccc_dev_simulator
-    image: ccc_dev_simulator:local
+    container_name: cn_dev_simulator
+    image: cn_dev_simulator:local
     build: ./dev/simulator
     volumes:
       # Mounted too, so tweaking device behaviour doesn't require a rebuild —

@@ -3,7 +3,7 @@
 # needed, it's bind-mounted straight into the container.
 #
 # Any section or field you leave out falls back to the default in
-# src/ccc_simulator/config.py, so a partial edit here is safe. Unknown keys
+# src/cn_simulator/config.py, so a partial edit here is safe. Unknown keys
 # raise an error at startup (check `docker compose logs simulator`) rather
 # than being silently ignored, so typos get caught immediately.
 #

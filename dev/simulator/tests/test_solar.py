@@ -2,10 +2,10 @@
 simulated midnight, near peak at simulated noon. cloud_min/cloud_max are
 pinned to 1.0 here so the test doesn't fight the random cloud drift."""
 
-from ccc_simulator.config import Config, SimulationConfig, SolarConfig
-from ccc_simulator.house import House
-from ccc_simulator.registry import Registry
-from ccc_simulator.subsystems import solar
+from cn_simulator.config import Config, SimulationConfig, SolarConfig
+from cn_simulator.house import House
+from cn_simulator.registry import Registry
+from cn_simulator.subsystems import solar
 
 
 def _cfg() -> Config:

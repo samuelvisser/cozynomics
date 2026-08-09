@@ -16,7 +16,7 @@ from typing import Any
 
 import yaml
 
-DEFAULT_CONFIG_PATH = Path(os.environ.get("CCC_SIM_CONFIG", "config.yaml"))
+DEFAULT_CONFIG_PATH = Path(os.environ.get("CN_SIM_CONFIG", "config.yaml"))
 
 
 @dataclass
@@ -92,7 +92,7 @@ def load_config(path: Path | str | None = None) -> Config:
     if path.exists():
         raw = yaml.safe_load(path.read_text()) or {}
     else:
-        print(f"[ccc_simulator] {path} not found, using built-in defaults")
+        print(f"[cn_simulator] {path} not found, using built-in defaults")
 
     room_data = raw.get("rooms") or {}
     rooms = {room_id: _build(RoomConfig, cfg) for room_id, cfg in room_data.items()}

@@ -23,4 +23,4 @@ COPY src ./src
 COPY config.yaml ./
 RUN uv sync --no-dev
 
-CMD ["python", "-m", "ccc_simulator"]
+CMD ["python", "-m", "cn_simulator"]

@@ -1,5 +1,5 @@
 /**
- * Costly Climate Coordinator — configuration panel.
+ * CozyNomics — configuration panel.
  *
  * Visual system: every element is coloured by which fuel it belongs to.
  * Ember = gas and the boiler. Frost = electricity and the AC. That split is
@@ -79,6 +79,12 @@ const STYLES = `
     font-size: 16px;
     font-weight: 650;
     letter-spacing: -0.015em;
+  }
+  .brand .tagline {
+    margin: 3px 0 0;
+    font-size: 11px;
+    color: var(--ink-dim);
+    line-height: 1.3;
   }
 
   .navgroup > span {
@@ -449,7 +455,7 @@ const EMPTY_CONFIG = {
 
 /* --------------------------------------------------------------- element */
 
-class CccPanel extends HTMLElement {
+class CnPanel extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -498,8 +504,8 @@ class CccPanel extends HTMLElement {
     this._loading = true;
     try {
       const [cfg, meta] = await Promise.all([
-        this._ws({ type: "costly_climate_coordinator/config/get" }),
-        this._ws({ type: "costly_climate_coordinator/meta" }),
+        this._ws({ type: "cozynomics/config/get" }),
+        this._ws({ type: "cozynomics/meta" }),
       ]);
       this.saved = cfg.config;
       this.config = clone(cfg.config);
@@ -538,7 +544,7 @@ class CccPanel extends HTMLElement {
     this.render();
     try {
       const res = await this._ws({
-        type: "costly_climate_coordinator/config/save",
+        type: "cozynomics/config/save",
         config: this.config,
       });
       this.saved = res.config;
@@ -581,7 +587,7 @@ class CccPanel extends HTMLElement {
     this._pendingSuggest[room.id] = key;
     try {
       const res = await this._ws({
-        type: "costly_climate_coordinator/suggestions",
+        type: "cozynomics/suggestions",
         room_name: room.name || "",
         areas: room.areas || [],
       });
@@ -647,7 +653,8 @@ class CccPanel extends HTMLElement {
     return `<nav class="rail">
       <div class="brand">
         <div class="mark"><i>gas</i><i>·</i><i>power</i></div>
-        <h1>Climate Coordinator</h1>
+        <h1>CozyNomics</h1>
+        <p class="tagline">Smart comfort without stupid energy bills.</p>
       </div>
       <div class="navgroup">
         <span>Overview</span>
@@ -700,13 +707,13 @@ class CccPanel extends HTMLElement {
   /** A free-text entity field backed by a native datalist, so it stays fast
    *  with thousands of entities and still allows typing an id by hand. */
   _entityInput(path, value, placeholder = "sensor.example") {
-    return `<input type="text" list="ccc-entities" spellcheck="false"
+    return `<input type="text" list="cn-entities" spellcheck="false"
       placeholder="${esc(placeholder)}"
       data-path="${esc(path)}" value="${esc(value || "")}">`;
   }
 
   _entityDatalist() {
-    return `<datalist id="ccc-entities">
+    return `<datalist id="cn-entities">
       ${this.meta.entities
         .map((e) => `<option value="${esc(e.entity_id)}">${esc(e.name)}</option>`)
         .join("")}
@@ -1264,7 +1271,7 @@ class CccPanel extends HTMLElement {
                       (g) => `<tr>
                       <td><input type="text" style="font-family:var(--sans);font-size:14px"
                         data-group="${esc(g.id)}" data-field="name" value="${esc(g.name)}"></td>
-                      <td><input type="text" list="ccc-entities" spellcheck="false"
+                      <td><input type="text" list="cn-entities" spellcheck="false"
                         placeholder="sensor.outdoor_unit_power"
                         data-group="${esc(g.id)}" data-field="power_entity"
                         value="${esc(g.power_entity || "")}"></td>
@@ -1339,7 +1346,7 @@ class CccPanel extends HTMLElement {
           <div class="field">
             <label>Climate entity</label>
             <div class="help">The indoor unit as Home Assistant sees it.</div>
-            <input type="text" list="ccc-entities" spellcheck="false"
+            <input type="text" list="cn-entities" spellcheck="false"
               placeholder="climate.living_room_ac"
               data-ac="${esc(unit.id)}" data-field="climate_entity"
               value="${esc(unit.climate_entity || "")}">
@@ -1347,7 +1354,7 @@ class CccPanel extends HTMLElement {
           <div class="field">
             <label>Power sensor</label>
             <div class="help">What this unit draws. Used to learn its real efficiency.</div>
-            <input type="text" list="ccc-entities" spellcheck="false"
+            <input type="text" list="cn-entities" spellcheck="false"
               placeholder="sensor.living_room_ac_power"
               data-ac="${esc(unit.id)}" data-field="power_entity"
               value="${esc(unit.power_entity || "")}">
@@ -1728,4 +1735,4 @@ class CccPanel extends HTMLElement {
   }
 }
 
-customElements.define("ccc-panel", CccPanel);
+customElements.define("cn-panel", CnPanel);

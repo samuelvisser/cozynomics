@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Costly Climate Coordinator — panel preview</title>
+<title>CozyNomics — panel preview</title>
 <style>
   html, body { margin: 0; height: 100%; }
   body {
@@ -38,7 +38,7 @@
     background: #232a33; color: #cfd6de; border: 1px solid #333c47;
     border-radius: 6px; padding: 4px 10px; cursor: pointer; font: inherit;
   }
-  ccc-panel { flex: 1; min-height: 0; }
+  cn-panel { flex: 1; min-height: 0; }
 </style>
 </head>
 <body>
@@ -49,10 +49,10 @@
   <button id="theme">Toggle dark</button>
 </div>
 
-<ccc-panel id="panel"></ccc-panel>
+<cn-panel id="panel"></cn-panel>
 
 <script type="module">
-import "./custom_components/costly_climate_coordinator/panel/ccc-panel.js";
+import "./custom_components/cozynomics/panel/cn-panel.js";
 
 /* ---- fake Home Assistant, enough to exercise every screen ---- */
 
@@ -176,12 +176,12 @@ const hass = {
     async sendMessagePromise(msg) {
       await new Promise((r) => setTimeout(r, 120));
       switch (msg.type) {
-        case "costly_climate_coordinator/config/get":
+        case "cozynomics/config/get":
           return { config: structuredClone(saved) };
-        case "costly_climate_coordinator/config/save":
+        case "cozynomics/config/save":
           saved = structuredClone(msg.config);
           return { config: structuredClone(saved) };
-        case "costly_climate_coordinator/meta":
+        case "cozynomics/meta":
           return {
             areas: AREAS,
             entities: ENTITIES,
@@ -192,7 +192,7 @@ const hass = {
               gas_cost: [], electricity_cost: [],
             },
           };
-        case "costly_climate_coordinator/suggestions": {
+        case "cozynomics/suggestions": {
           const areas = msg.areas || [];
           let ids;
           if (areas.length) {

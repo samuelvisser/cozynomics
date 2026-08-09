@@ -1,4 +1,6 @@
-# Costly Climate Coordinator
+# CozyNomics
+
+**Smart comfort without stupid energy bills.**
 
 A Home Assistant custom integration that decides, per room, whether heat should
 come from the boiler or from the AC units — based on what each actually costs to
@@ -34,11 +36,11 @@ valid setups.
 
 ## Install
 
-1. Copy `custom_components/costly_climate_coordinator/` into your Home Assistant
+1. Copy `custom_components/cozynomics/` into your Home Assistant
    `config/custom_components/` directory.
 2. Restart Home Assistant.
-3. **Settings → Devices & services → Add integration → Costly Climate Coordinator.**
-4. **Climate Coordinator** appears in the sidebar.
+3. **Settings → Devices & services → Add integration → CozyNomics.**
+4. **CozyNomics** appears in the sidebar.
 
 Requires an admin account — the panel and all its websocket commands are
 admin-only.
@@ -53,7 +55,7 @@ Open `preview.html` from a local web server (module imports won't load over
 `file://`):
 
 ```bash
-cd costly-climate-coordinator
+cd cozynomics
 python3 -m http.server 8000
 # then open http://localhost:8000/preview.html
 ```
@@ -87,7 +89,7 @@ integration's own Room object, which can hold several area IDs.
 
 ## Data model
 
-Stored in `.storage/costly_climate_coordinator.config`.
+Stored in `.storage/cozynomics.config`.
 
 ```jsonc
 {
@@ -164,10 +166,10 @@ panel/            the frontend (one file, no build step)
 
 | Command | Returns |
 |---|---|
-| `costly_climate_coordinator/config/get` | the saved config |
-| `costly_climate_coordinator/config/save` | the normalised config, after persisting |
-| `costly_climate_coordinator/meta` | areas, entity index, Energy dashboard detection |
-| `costly_climate_coordinator/suggestions` | role-bucketed candidates for one room |
+| `cozynomics/config/get` | the saved config |
+| `cozynomics/config/save` | the normalised config, after persisting |
+| `cozynomics/meta` | areas, entity index, Energy dashboard detection |
+| `cozynomics/suggestions` | role-bucketed candidates for one room |
 
 All are `require_admin`. The panel talks over the authenticated HA websocket
 connection, so there are no tokens to manage in the frontend.

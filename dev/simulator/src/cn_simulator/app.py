@@ -21,7 +21,7 @@ from .registry import Registry
 from .subsystems import SUBSYSTEMS
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-log = logging.getLogger("ccc_simulator")
+log = logging.getLogger("cn_simulator")
 
 MQTT_HOST = os.environ.get("MQTT_HOST", "mosquitto")
 MQTT_PORT = int(os.environ.get("MQTT_PORT", "1883"))
@@ -56,7 +56,7 @@ def main() -> None:
     reg = build_all(cfg, house)
     handlers = reg.command_handlers()
 
-    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="ccc-dev-simulator")
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id="cn-dev-simulator")
 
     def on_connect(c: mqtt.Client, userdata, flags, reason_code, properties=None) -> None:
         log.info("Connected to MQTT broker at %s:%s (rc=%s)", MQTT_HOST, MQTT_PORT, reason_code)

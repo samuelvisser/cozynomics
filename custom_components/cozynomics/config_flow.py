@@ -7,8 +7,8 @@ from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from .const import DOMAIN, NAME
 
 
-class CostlyClimateCoordinatorConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Add the coordinator. All real configuration happens in the panel."""
+class CozyNomicsConfigFlow(ConfigFlow, domain=DOMAIN):
+    """Add CozyNomics. All real configuration happens in the panel."""
 
     VERSION = 1
 
