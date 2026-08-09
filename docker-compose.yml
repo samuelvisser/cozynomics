@@ -1,0 +1,48 @@
+services:
+  homeassistant:
+    container_name: ccc_dev_ha
+    image: homeassistant/home-assistant:stable
+    volumes:
+      - ./dev/ha_config:/config
+      # Live-mount the component under development so edits made in PyCharm
+      # are picked up on the next HA restart, with no copy step.
+      - ./custom_components/costly_climate_coordinator:/config/custom_components/costly_climate_coordinator
+    ports:
+      - "8123:8123"
+    environment:
+      - TZ=Europe/Amsterdam
+    depends_on:
+      - mosquitto
+    restart: unless-stopped
+
+  mosquitto:
+    container_name: ccc_dev_mqtt
+    image: eclipse-mosquitto:2
+    volumes:
+      - ./dev/mosquitto/config:/mosquitto/config
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+    ports:
+      - "1883:1883"
+    restart: unless-stopped
+
+  simulator:
+    container_name: ccc_dev_simulator
+    build: ./dev/simulator
+    volumes:
+      # Mounted too, so tweaking device behaviour doesn't require a rebuild —
+      # just `docker compose restart simulator`.
+      - ./dev/simulator:/app
+    environment:
+      - MQTT_HOST=mosquitto
+      - MQTT_PORT=1883
+      - TZ=Europe/Amsterdam
+      # - TICK_SECONDS=5          # simulation step, in seconds
+      # - DAY_LENGTH_MINUTES=30   # real minutes per simulated day/night cycle
+    depends_on:
+      - mosquitto
+    restart: unless-stopped
+
+volumes:
+  mosquitto_data:
+  mosquitto_log:

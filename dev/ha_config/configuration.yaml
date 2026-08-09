@@ -1,0 +1,27 @@
+# Dev-only Home Assistant config. Everything else in this directory
+# (.storage, home-assistant.log, the recorder db, deps/...) is generated at
+# runtime and gitignored — this file is the only part that's checked in.
+
+default_config:
+
+homeassistant:
+  name: CCC Dev
+  latitude: 52.3676
+  longitude: 4.9041
+  elevation: 0
+  unit_system: metric
+  currency: EUR
+  time_zone: Europe/Amsterdam
+
+# Verbose logging for the component under test; everything else stays quiet.
+logger:
+  default: warning
+  logs:
+    custom_components.costly_climate_coordinator: debug
+
+# The MQTT *broker connection* is set up once via the UI (Settings ->
+# Devices & Services -> Add Integration -> MQTT, host "mosquitto", port
+# 1883) — see DEV_SETUP.md. HA no longer supports configuring the broker
+# itself via YAML, but once that one-time step is done, no further MQTT
+# config is needed here: the simulator announces every device itself via
+# MQTT discovery.

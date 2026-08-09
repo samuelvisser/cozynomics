@@ -126,3 +126,11 @@ fabric.properties
 
 # idea folder, uncomment if you don't need it
 .idea
+
+### Local Home Assistant dev stack (see dev/DEV_SETUP.md)
+# Everything HA generates at runtime — only configuration.yaml is tracked.
+dev/ha_config/*
+!dev/ha_config/configuration.yaml
+dev/mosquitto/data/
+dev/mosquitto/log/
+dev/simulator/__pycache__/

@@ -43,6 +43,10 @@ valid setups.
 Requires an admin account — the panel and all its websocket commands are
 admin-only.
 
+For local development — a dockerized HA instance with a simulated house
+(radiators, AC, an OpenTherm-style boiler, temp/window sensors) to test
+against — see [dev/DEV_SETUP.md](dev/DEV_SETUP.md).
+
 ## Preview the UI without installing
 
 Open `preview.html` from a local web server (module imports won't load over
