@@ -176,4 +176,45 @@ class WaterHeaterEntity:
         return topic, payload
 
 
-Entity = ClimateEntity | BinarySensorEntity | SensorEntity | WaterHeaterEntity
+@dataclass
+class NumberEntity:
+    """A plain settable number — used for the simulated thermostat dial
+    (`number.<room>_setpoint`): "what the person asks for", independent of
+    any radiator or AC's own target temperature."""
+
+    object_id: str
+    name: str
+    device_id: str
+    device_name: str
+    device_model: str
+    unit: str = "°C"
+    min_value: float = 5.0
+    max_value: float = 30.0
+    step: float = 0.5
+    value: float = 20.0
+    mode: str = "box"
+
+    def state_topic(self) -> str:
+        return f"cn_sim/{self.object_id}/state"
+
+    def command_topic(self) -> str:
+        return f"cn_sim/{self.object_id}/set"
+
+    def discovery(self) -> tuple[str, dict]:
+        payload = {
+            "name": self.name,
+            "unique_id": f"cn_sim_{self.object_id}",
+            "device": device_block(self.device_id, self.device_name, self.device_model),
+            "state_topic": self.state_topic(),
+            "command_topic": self.command_topic(),
+            "unit_of_measurement": self.unit,
+            "min": self.min_value,
+            "max": self.max_value,
+            "step": self.step,
+            "mode": self.mode,
+        }
+        topic = f"{DISCOVERY_PREFIX}/number/{self.object_id}/config"
+        return topic, payload
+
+
+Entity = ClimateEntity | BinarySensorEntity | SensorEntity | WaterHeaterEntity | NumberEntity

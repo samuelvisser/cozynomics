@@ -72,11 +72,17 @@ First run only, in the browser:
 Three rooms, matching the setups the coordinator is meant to support — one
 with both a radiator and AC, one radiator-only, one AC-only:
 
+Every room also gets `number.<room>_setpoint` — the wall thermostat dial
+("what the person asks for"), separate from any radiator or AC's own target.
+It follows the day/night schedule in `thermostat:` (`config.yaml`), jumping to
+the new target at each transition, but holds whatever you set it to manually
+in between — that's what CozyNomics's `thermostat_entity` should point to.
+
 | Room | Radiator | AC | Entities |
 |---|---|---|---|
-| Living Room | ✅ | ✅ | `sensor.living_room_temperature`, `binary_sensor.living_room_window`, `climate.living_room_radiator`, `climate.living_room_ac`, `sensor.living_room_ac_power` |
-| Bedroom | ✅ | — | `sensor.bedroom_temperature`, `binary_sensor.bedroom_window`, `climate.bedroom_radiator` |
-| Office | — | ✅ | `sensor.office_temperature`, `binary_sensor.office_window`, `climate.office_ac`, `sensor.office_ac_power` |
+| Living Room | ✅ | ✅ | `sensor.living_room_temperature`, `binary_sensor.living_room_window`, `number.living_room_setpoint`, `climate.living_room_radiator`, `climate.living_room_ac`, `sensor.living_room_ac_power` |
+| Bedroom | ✅ | — | `sensor.bedroom_temperature`, `binary_sensor.bedroom_window`, `number.bedroom_setpoint`, `climate.bedroom_radiator` |
+| Office | — | ✅ | `sensor.office_temperature`, `binary_sensor.office_window`, `number.office_setpoint`, `climate.office_ac`, `sensor.office_ac_power` |
 
 Plus house-wide entities:
 

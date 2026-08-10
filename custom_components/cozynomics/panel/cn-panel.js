@@ -208,6 +208,11 @@ const STYLES = `
   .row { display: flex; gap: 12px; flex-wrap: wrap; }
   .row > * { flex: 1; min-width: 170px; }
 
+  /* ---------- multi-entity field rows (windows, radiators, ...) ---------- */
+  .entrow { display: flex; gap: 8px; margin-bottom: 8px; }
+  .entrow input { flex: 1; }
+  .entrow .btn { flex: 0 0 auto; }
+
   .btn {
     border: 1px solid var(--rule);
     background: var(--surface);
@@ -395,16 +400,28 @@ const STYLES = `
   }
   .notice b { color: var(--ink); font-weight: 600; }
 
-  /* ---------- save bar ---------- */
+  /* ---------- save bar ----------
+   * Deliberately NOT position:fixed relative to the document — this panel
+   * is mounted deep inside Home Assistant's own layout, which may put a
+   * transform/contain on an ancestor (for page transitions etc.), and that
+   * silently turns "fixed" into something scoped to that ancestor instead of
+   * the viewport. The bar can then end up positioned off-screen, which looks
+   * exactly like "there is no save button" and "changes don't save" — the
+   * dirty state was tracked fine, the bar was just invisible.
+   * position:sticky inside .pane (the actual scrolling element) has no
+   * such ambiguity: it always sticks to the bottom of that scroll
+   * container, which is guaranteed to be on screen. */
   .savebar {
-    position: fixed;
-    left: 216px; right: 0; bottom: 0;
+    position: sticky;
+    bottom: 0;
+    left: 0; right: 0;
     display: flex;
     align-items: center;
     gap: 14px;
     padding: 12px 28px;
     background: var(--surface);
     border-top: 1px solid var(--rule);
+    box-shadow: 0 -2px 10px rgba(0, 0, 0, 0.06);
     transform: translateY(110%);
     transition: transform 0.18s ease;
     z-index: 5;
@@ -429,7 +446,7 @@ const STYLES = `
     .navgroup > span { display: none; }
     .navitem { width: auto; white-space: nowrap; }
     .pane-inner { padding: 20px 16px 140px; }
-    .savebar { left: 0; padding: 12px 16px; }
+    .savebar { padding: 12px 16px; }
   }
 `;
 
@@ -476,6 +493,10 @@ class CnPanel extends HTMLElement {
     this.openRoom = null;
     this.suggestions = {};
     this._pendingSuggest = {};
+    // Staged (not-yet-committed) text for each multi-entity field's trailing
+    // "add" row, keyed by `${roomId}:${path}`. Lives here rather than just
+    // in the DOM because a suggestion chip click re-renders the page.
+    this._draft = {};
   }
 
   set hass(hass) {
@@ -535,6 +556,23 @@ class CnPanel extends HTMLElement {
       energy.electricity?.length
     ) {
       g.electricity_usage_entity = energy.electricity[0];
+    }
+
+    // Same idea for price: if the user hasn't picked a price source yet and
+    // the Energy dashboard has one configured (either a price entity or a
+    // static rate), use it as the starting point.
+    for (const key of ["gas", "electricity"]) {
+      const sourceKey = `${key}_price_source`;
+      if (g[sourceKey] && g[sourceKey] !== "none") continue;
+      const priceEntities = energy[`${key}_price_entity`] || [];
+      const staticPrice = energy[`${key}_static_price`];
+      if (priceEntities.length) {
+        g[sourceKey] = "entity";
+        g[`${key}_price_entity`] = priceEntities[0];
+      } else if (typeof staticPrice === "number") {
+        g[sourceKey] = "static";
+        g[`${key}_static_price`] = staticPrice;
+      }
     }
   }
 
@@ -638,7 +676,7 @@ class CnPanel extends HTMLElement {
 
     shell.innerHTML = `${this._rail()}<div class="pane"><div class="pane-inner">
       ${this._page()}
-    </div></div>${this._saveBar()}`;
+    </div>${this._saveBar()}</div>`;
     this._syncSaveBar();
   }
 
@@ -705,7 +743,9 @@ class CnPanel extends HTMLElement {
   /* --------------------------------------------------- shared widgets */
 
   /** A free-text entity field backed by a native datalist, so it stays fast
-   *  with thousands of entities and still allows typing an id by hand. */
+   *  with thousands of entities and still allows typing an id by hand. For
+   *  a room's list-valued slots (windows, radiators), see
+   *  `_multiEntityField` instead — this one is for single-value fields. */
   _entityInput(path, value, placeholder = "sensor.example") {
     return `<input type="text" list="cn-entities" spellcheck="false"
       placeholder="${esc(placeholder)}"
@@ -720,18 +760,28 @@ class CnPanel extends HTMLElement {
     </datalist>`;
   }
 
-  /** Clickable quick-fill chips from the backend's per-room suggestions. */
+  /** Clickable quick-fill chips from the backend's per-room suggestions.
+   *
+   *  Single-value fields (thermostat, current temperature) set the field
+   *  directly, same as always. Multi-value fields (windows, radiators) only
+   *  stage the value into the field's trailing "add" row — same as typing
+   *  it in by hand — so it still has to be committed with Add. */
   _suggestChips(room, role, path, { multi = false } = {}) {
     const bucket = (this.suggestions[room.id] || {})[role];
     if (!bucket || !bucket.length) return "";
+    const draftKey = `${room.id}:${path}`;
     const current = multi ? room[path] || [] : [room[path]];
+    const staged = multi ? this._draft[draftKey] : undefined;
     const chips = bucket
       .slice(0, 8)
       .map((s) => {
-        const on = current.includes(s.entity_id);
-        return `<button class="chip ${on ? "assigned" : ""}"
-          data-fill="${esc(path)}" data-room="${esc(room.id)}"
-          data-multi="${multi}" data-value="${esc(s.entity_id)}"
+        const on = current.includes(s.entity_id) || staged === s.entity_id;
+        const attrs = multi
+          ? `data-draftfill="${esc(path)}" data-room="${esc(room.id)}"
+             data-value="${esc(s.entity_id)}"`
+          : `data-fill="${esc(path)}" data-room="${esc(room.id)}"
+             data-value="${esc(s.entity_id)}"`;
+        return `<button class="chip ${on ? "assigned" : ""}" ${attrs}
           title="${esc(s.reason)}">
           <span>${esc(s.name)}</span>
           <span class="eid">${esc(s.entity_id)}</span>
@@ -741,21 +791,42 @@ class CnPanel extends HTMLElement {
     return `<div class="suggestline"><span>Found in room</span><div class="chips">${chips}</div></div>`;
   }
 
-  /** Assigned-entity chips with a remove affordance, for multi-value roles. */
-  _assignedChips(room, path) {
+  /** Reusable "assign zero or more entities" field — windows, radiators, or
+   *  any future slot like them. One input per assigned entity, each with
+   *  its own Remove button, plus a trailing blank input whose Add button
+   *  commits it and opens a fresh blank row underneath. Pass `role` to also
+   *  show "Found in room" suggestions; clicking one only stages its value
+   *  into the trailing input, same as typing it — Add still commits it. */
+  _multiEntityField(room, path, placeholder, { role } = {}) {
     const list = room[path] || [];
-    if (!list.length)
-      return `<div class="help">Nothing assigned yet.</div>`;
-    return `<div class="chips">${list
+    const draftKey = `${room.id}:${path}`;
+    const draftValue = this._draft[draftKey] || "";
+
+    const rows = list
       .map(
-        (eid) => `<span class="chip assigned">
-          <span>${esc(this._entityName(eid))}</span>
-          <span class="eid">${esc(eid)}</span>
-          <button class="x" data-unassign="${esc(path)}" data-room="${esc(room.id)}"
-            data-value="${esc(eid)}" title="Remove">×</button>
-        </span>`
+        (eid, i) => `<div class="entrow">
+          <input type="text" list="cn-entities" spellcheck="false"
+            placeholder="${esc(placeholder)}" value="${esc(eid)}"
+            data-room="${esc(room.id)}" data-entlist="${esc(path)}" data-index="${i}">
+          <button class="btn tiny" data-act="remove-entity-row"
+            data-room="${esc(room.id)}" data-entlist="${esc(path)}" data-index="${i}">
+            Remove
+          </button>
+        </div>`
       )
-      .join("")}</div>`;
+      .join("");
+
+    const addRow = `<div class="entrow">
+      <input type="text" list="cn-entities" spellcheck="false"
+        placeholder="${esc(placeholder)}" value="${esc(draftValue)}"
+        data-room="${esc(room.id)}" data-draft="${esc(path)}">
+      <button class="btn tiny" data-act="add-entity-row"
+        data-room="${esc(room.id)}" data-entlist="${esc(path)}">Add</button>
+    </div>`;
+
+    const suggestions = role ? this._suggestChips(room, role, path, { multi: true }) : "";
+
+    return `${rows}${addRow}${suggestions}`;
   }
 
   /* ------------------------------------------------------- dashboard */
@@ -855,10 +926,14 @@ class CnPanel extends HTMLElement {
     const energy = this.meta.energy || {};
 
     const fuelCard = (opts) => {
-      const { key, title, tone, detected, unit } = opts;
+      const { key, title, tone, detected, unit, priceUnit } = opts;
       const source = g[`${key}_usage_source`] || "energy";
       const auto = source === "energy";
       const detectedList = detected || [];
+      const priceSource = g[`${key}_price_source`] || "none";
+      const detectedPriceEntities = energy[`${key}_price_entity`] || [];
+      const detectedStatic = energy[`${key}_static_price`];
+      const hasDetectedStatic = typeof detectedStatic === "number";
       return `<div class="card ${tone}">
         <header>
           <h3>${esc(title)}</h3>
@@ -927,15 +1002,76 @@ class CnPanel extends HTMLElement {
           </div>
 
           <div class="field">
-            <label>Price entity <span style="font-weight:400;color:var(--ink-dim)">— optional</span></label>
-            <div class="help">A sensor with the current unit price. Without it, the
-            coordinator can compare usage but not cost.</div>
-            ${this._entityInput(
-              `general.${key}_price_entity`,
-              g[`${key}_price_entity`],
-              key === "gas" ? "sensor.gas_price" : "sensor.electricity_price"
-            )}
+            <label>Price</label>
+            <div class="help">What this fuel costs, so the coordinator can compare
+            money and not just usage. Skip it and it can still compare usage alone.</div>
+            <div class="chips">
+              <button class="chip" aria-pressed="${priceSource === "none"}"
+                data-path="general.${key}_price_source" data-set="none">
+                No price tracking
+              </button>
+              <button class="chip" aria-pressed="${priceSource === "entity"}"
+                data-path="general.${key}_price_source" data-set="entity">
+                Price entity
+              </button>
+              <button class="chip" aria-pressed="${priceSource === "static"}"
+                data-path="general.${key}_price_source" data-set="static">
+                Static price
+              </button>
+            </div>
           </div>
+
+          ${
+            priceSource === "entity"
+              ? `${
+                  detectedPriceEntities.length
+                    ? `<div class="field">
+                        <label>Detected in your Energy dashboard</label>
+                        <div class="chips">${detectedPriceEntities
+                          .map(
+                            (eid) => `<button class="chip"
+                              aria-pressed="${g[`${key}_price_entity`] === eid}"
+                              data-path="general.${key}_price_entity" data-set="${esc(eid)}">
+                              <span>${esc(this._entityName(eid))}</span>
+                              <span class="eid">${esc(eid)}</span>
+                            </button>`
+                          )
+                          .join("")}</div>
+                      </div>`
+                    : ""
+                }
+                <div class="field">
+                  <label>Price entity</label>
+                  <div class="help">A sensor that reports the current unit price.</div>
+                  ${this._entityInput(
+                    `general.${key}_price_entity`,
+                    g[`${key}_price_entity`],
+                    key === "gas" ? "sensor.gas_price" : "sensor.electricity_price"
+                  )}
+                </div>`
+              : ""
+          }
+
+          ${
+            priceSource === "static"
+              ? `${
+                  hasDetectedStatic
+                    ? `<div class="notice"><span>Your Energy dashboard uses a static
+                       price of <b>${esc(detectedStatic)} ${esc(priceUnit)}</b>.
+                       <button class="btn tiny" data-path="general.${key}_static_price"
+                         data-set="${esc(detectedStatic)}">Use this value</button></span></div>`
+                    : ""
+                }
+                <div class="field">
+                  <label>Static price (${esc(priceUnit)})</label>
+                  <div class="help">A fixed price per unit — what you pay on a
+                  fixed-rate contract, for example.</div>
+                  <input type="number" step="0.00001" min="0"
+                    data-path="general.${key}_static_price"
+                    value="${esc(g[`${key}_static_price`] ?? "")}">
+                </div>`
+              : ""
+          }
         </div>
       </div>`;
     };
@@ -955,6 +1091,7 @@ class CnPanel extends HTMLElement {
         tone: "ember",
         unit: "boiler side",
         detected: energy.gas,
+        priceUnit: "per m³",
       })}
       ${fuelCard({
         key: "electricity",
@@ -962,6 +1099,7 @@ class CnPanel extends HTMLElement {
         tone: "frost",
         unit: "AC side",
         detected: energy.electricity,
+        priceUnit: "per kWh",
       })}
 
       <div class="card">
@@ -1152,8 +1290,9 @@ class CnPanel extends HTMLElement {
           <span class="tag">optional</span></div>
         <div class="help">Open a window and this room pauses, with an override on the
         thermostat display. Rooms without a window sensor simply never pause.</div>
-        ${this._assignedChips(room, "window_entities")}
-        ${this._suggestChips(room, "window", "window_entities", { multi: true })}
+        ${this._multiEntityField(room, "window_entities", "binary_sensor.living_room_window", {
+          role: "window",
+        })}
       </div>
 
       <div class="slot">
@@ -1161,8 +1300,9 @@ class CnPanel extends HTMLElement {
           <span class="tag">boiler side</span></div>
         <div class="help">Leave empty if this room has no radiators — an AC-only room
         is a perfectly valid setup.</div>
-        ${this._assignedChips(room, "radiator_entities")}
-        ${this._suggestChips(room, "radiator", "radiator_entities", { multi: true })}
+        ${this._multiEntityField(room, "radiator_entities", "climate.living_room_radiator", {
+          role: "radiator",
+        })}
       </div>
 
       <div class="slot">
@@ -1512,6 +1652,24 @@ class CnPanel extends HTMLElement {
       return;
     }
 
+    // A row inside a room's multi-entity field (windows, radiators, ...) —
+    // editing an already-committed entry in place.
+    if (d.room && d.entlist !== undefined && d.index !== undefined) {
+      const room = (this.config.rooms || []).find((r) => r.id === d.room);
+      if (!room) return;
+      const list = room[d.entlist] || (room[d.entlist] = []);
+      list[Number(d.index)] = raw.trim();
+      this._touch();
+      return;
+    }
+
+    // The trailing "staging" input of a multi-entity field — not saved
+    // until Add is clicked, so this only updates the draft, not the config.
+    if (d.draft !== undefined && d.room) {
+      this._draft[`${d.room}:${d.draft}`] = raw;
+      return;
+    }
+
     // Room field
     if (d.room && d.field) {
       const room = (this.config.rooms || []).find((r) => r.id === d.room);
@@ -1615,22 +1773,47 @@ class CnPanel extends HTMLElement {
       return;
     }
 
-    // ---- quick-fill chips
+    // ---- quick-fill chip for a single-value field (thermostat, current temp)
     if (d.fill && d.room) {
       const room = (this.config.rooms || []).find((r) => r.id === d.room);
       if (!room) return;
-      if (d.multi === "true") this._toggleInList((room[d.fill] ||= []), d.value);
-      else room[d.fill] = room[d.fill] === d.value ? null : d.value;
+      room[d.fill] = room[d.fill] === d.value ? null : d.value;
       this._touch(true);
       return;
     }
-    if (d.unassign && d.room) {
+
+    // ---- quick-fill chip for a multi-entity field: stage into the trailing
+    // "add" row rather than committing straight away.
+    if (d.draftfill && d.room) {
+      this._draft[`${d.room}:${d.draftfill}`] = d.value;
+      this._touch(true);
+      return;
+    }
+
+    // ---- multi-entity field row management
+    if (d.act === "add-entity-row" && d.room && d.entlist) {
+      const key = `${d.room}:${d.entlist}`;
+      const value = (this._draft[key] || "").trim();
+      if (value) {
+        const room = (this.config.rooms || []).find((r) => r.id === d.room);
+        if (room) {
+          const list = room[d.entlist] || (room[d.entlist] = []);
+          if (!list.includes(value)) list.push(value);
+        }
+        delete this._draft[key];
+        this._touch(true);
+      }
+      return;
+    }
+    if (d.act === "remove-entity-row" && d.room && d.entlist !== undefined) {
       const room = (this.config.rooms || []).find((r) => r.id === d.room);
       if (!room) return;
-      room[d.unassign] = (room[d.unassign] || []).filter((v) => v !== d.value);
+      const list = room[d.entlist] || [];
+      list.splice(Number(d.index), 1);
       this._touch(true);
       return;
     }
+
     if (d.acunit && d.room) {
       const room = (this.config.rooms || []).find((r) => r.id === d.room);
       if (!room) return;

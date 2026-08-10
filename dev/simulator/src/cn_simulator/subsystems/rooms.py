@@ -15,15 +15,30 @@ import random
 
 from ..config import Config
 from ..house import House
-from ..mqtt_entities import BinarySensorEntity, ClimateEntity, SensorEntity
+from ..mqtt_entities import BinarySensorEntity, ClimateEntity, NumberEntity, SensorEntity
 from ..registry import Registry
+from ..timeutil import day_fraction, hhmm_to_fraction
 
 
 def _device(room_id: str, name: str) -> tuple[str, str, str]:
     return (room_id, f"{name} (Sim)", "Room Sensor Pack")
 
 
+def _scheduled_setpoint(cfg: Config, now: float) -> float:
+    """The thermostat schedule's target for right now: a plain day/night
+    split on the same simulated clock everything else uses. Rooms don't
+    have to be on this exact value — a manual override can sit on top of it
+    between transitions — but this is what it jumps back to at each one."""
+    frac = day_fraction(now, cfg.simulation.day_length_minutes)
+    day_start = hhmm_to_fraction(cfg.thermostat.day_start)
+    night_start = hhmm_to_fraction(cfg.thermostat.night_start)
+    is_day = day_start <= frac < night_start
+    return cfg.thermostat.day_temp if is_day else cfg.thermostat.night_temp
+
+
 def build(cfg: Config, house: House, reg: Registry) -> None:
+    initial_setpoint = _scheduled_setpoint(cfg, 0.0)
+
     for room_id, room_cfg in cfg.rooms.items():
         dev = _device(room_id, room_cfg.name)
 
@@ -40,6 +55,16 @@ def build(cfg: Config, house: House, reg: Registry) -> None:
                 device_class="window",
             )
         )
+        # The thermostat dial — "what the person asks for" — separate from
+        # any radiator or AC's own target. Starts on the schedule; see
+        # `tick()` for how it holds a manual override between transitions.
+        reg.add_number(
+            NumberEntity(
+                f"{room_id}_setpoint", f"{room_cfg.name} Setpoint", *dev,
+                unit="°C", min_value=10, max_value=28, step=0.5, value=initial_setpoint,
+            )
+        )
+        house.rooms[room_id].scheduled_setpoint = initial_setpoint
 
         if room_cfg.radiator:
             reg.add_climate(
@@ -68,9 +93,18 @@ def build(cfg: Config, house: House, reg: Registry) -> None:
 def tick(cfg: Config, house: House, reg: Registry, now: float, dt: float) -> None:
     thermal = cfg.thermal
     any_calling = False
+    scheduled = _scheduled_setpoint(cfg, now)
 
     for room_id, room_cfg in cfg.rooms.items():
         room = house.rooms[room_id]
+
+        # The schedule only actually touches the setpoint at a transition —
+        # any manual override made since the last one is left alone, same as
+        # a real thermostat (or the coordinator's grace period) would.
+        if scheduled != room.scheduled_setpoint:
+            reg.numbers[f"{room_id}_setpoint"].value = scheduled
+            room.scheduled_setpoint = scheduled
+
         window = reg.binaries[f"{room_id}_window"]
         if random.random() < thermal.window_flip_chance_per_tick:
             window.state = not window.state

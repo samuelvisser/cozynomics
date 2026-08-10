@@ -19,6 +19,7 @@ from .mqtt_entities import (
     BinarySensorEntity,
     ClimateEntity,
     Entity,
+    NumberEntity,
     SensorEntity,
     WaterHeaterEntity,
 )
@@ -34,6 +35,7 @@ class Registry:
     binaries: dict[str, BinarySensorEntity] = field(default_factory=dict)
     sensors: dict[str, SensorEntity] = field(default_factory=dict)
     water_heaters: dict[str, WaterHeaterEntity] = field(default_factory=dict)
+    numbers: dict[str, NumberEntity] = field(default_factory=dict)
 
     def add_climate(self, entity: ClimateEntity) -> ClimateEntity:
         self.climates[entity.object_id] = entity
@@ -51,11 +53,16 @@ class Registry:
         self.water_heaters[entity.object_id] = entity
         return entity
 
+    def add_number(self, entity: NumberEntity) -> NumberEntity:
+        self.numbers[entity.object_id] = entity
+        return entity
+
     def all_entities(self) -> Iterator[Entity]:
         yield from self.climates.values()
         yield from self.binaries.values()
         yield from self.sensors.values()
         yield from self.water_heaters.values()
+        yield from self.numbers.values()
 
     def command_handlers(self) -> dict[str, CommandHandler]:
         handlers: dict[str, CommandHandler] = {}
@@ -63,6 +70,8 @@ class Registry:
             handlers.update(_climate_handlers(c))
         for w in self.water_heaters.values():
             handlers.update(_water_heater_handlers(w))
+        for n in self.numbers.values():
+            handlers.update(_number_handlers(n))
         return handlers
 
     def publish_discovery(self, client: mqtt.Client) -> None:
@@ -89,6 +98,8 @@ class Registry:
             client.publish(t["mode_state"], w.mode, retain=True)
             client.publish(t["temp_state"], w.target_temp, retain=True)
             client.publish(t["current_temp_state"], w.current_temp, retain=True)
+        for n in self.numbers.values():
+            client.publish(n.state_topic(), n.value, retain=True)
 
 
 def _climate_handlers(c: ClimateEntity) -> dict[str, CommandHandler]:
@@ -121,3 +132,13 @@ def _water_heater_handlers(w: WaterHeaterEntity) -> dict[str, CommandHandler]:
             log.warning("Bad temperature payload for %s: %r", w.object_id, payload)
 
     return {t["mode_command"]: on_mode, t["temp_command"]: on_temp}
+
+
+def _number_handlers(n: NumberEntity) -> dict[str, CommandHandler]:
+    def on_set(payload: str) -> None:
+        try:
+            n.value = round(float(payload), 1)
+        except ValueError:
+            log.warning("Bad number payload for %s: %r", n.object_id, payload)
+
+    return {n.command_topic(): on_set}

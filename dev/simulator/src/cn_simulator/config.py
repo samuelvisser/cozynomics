@@ -40,6 +40,21 @@ class OutsideConfig:
 
 
 @dataclass
+class ThermostatConfig:
+    """The simulated wall thermostat's default day/night schedule — the
+    dial a person would actually turn, distinct from a radiator or AC's own
+    target temperature. It follows this schedule, jumping to the new target
+    at each transition, but holds whatever it's set to manually in between
+    (matching how a real thermostat, or the CozyNomics coordinator's own
+    grace period, behaves)."""
+
+    day_start: str = "07:00"
+    night_start: str = "22:00"
+    day_temp: float = 21.0
+    night_temp: float = 17.0
+
+
+@dataclass
 class ThermalConfig:
     ambient_k: float = 0.015
     window_open_multiplier: float = 6.0
@@ -70,6 +85,7 @@ class Config:
     simulation: SimulationConfig = field(default_factory=SimulationConfig)
     rooms: dict[str, RoomConfig] = field(default_factory=dict)
     outside: OutsideConfig = field(default_factory=OutsideConfig)
+    thermostat: ThermostatConfig = field(default_factory=ThermostatConfig)
     thermal: ThermalConfig = field(default_factory=ThermalConfig)
     boiler: BoilerConfig = field(default_factory=BoilerConfig)
     solar: SolarConfig = field(default_factory=SolarConfig)
@@ -103,6 +119,7 @@ def load_config(path: Path | str | None = None) -> Config:
         simulation=_build(SimulationConfig, raw.get("simulation")),
         rooms=rooms,
         outside=_build(OutsideConfig, raw.get("outside")),
+        thermostat=_build(ThermostatConfig, raw.get("thermostat")),
         thermal=_build(ThermalConfig, raw.get("thermal")),
         boiler=_build(BoilerConfig, raw.get("boiler")),
         solar=_build(SolarConfig, raw.get("solar")),

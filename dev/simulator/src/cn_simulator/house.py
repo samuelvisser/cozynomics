@@ -22,6 +22,10 @@ class RoomState:
     temp: float
     window_open: bool = False
     radiator_calling: bool = False  # set by subsystems.rooms, read by subsystems.boiler
+    # Last schedule target applied to this room's thermostat setpoint, so
+    # subsystems.rooms can tell a schedule transition from a manual override
+    # sitting untouched between transitions. None until the first tick/build.
+    scheduled_setpoint: float | None = None
 
 
 @dataclass

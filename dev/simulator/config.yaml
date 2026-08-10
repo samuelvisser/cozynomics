@@ -38,6 +38,17 @@ outside:
   day_max_c: 11.0
   day_min_c: 3.0
 
+# The wall thermostat's default schedule (what CozyNomics would wire up as
+# each room's `thermostat_entity`) — separate from any radiator/AC's own
+# target. It jumps to whichever of these is active at each transition, but
+# holds a manual override (set it from the HA UI, or publish to
+# cn_sim/<room>_setpoint/set) until the next one.
+thermostat:
+  day_start: "07:00"
+  night_start: "22:00"
+  day_temp: 21.0
+  night_temp: 17.0
+
 # How fast heat moves around. These are per-tick multipliers tuned so the
 # defaults above visibly move things within a few minutes of wall-clock
 # time, not physically accurate U-values.
