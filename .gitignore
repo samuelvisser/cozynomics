@@ -137,3 +137,6 @@ dev/simulator/**/__pycache__/
 dev/simulator/.pytest_cache/
 dev/*.tar
 dev/*.tar.gz
+
+# macOS Finder metadata
+.DS_Store
