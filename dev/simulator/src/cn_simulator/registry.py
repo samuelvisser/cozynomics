@@ -21,6 +21,7 @@ from .mqtt_entities import (
     Entity,
     NumberEntity,
     SensorEntity,
+    SwitchEntity,
     WaterHeaterEntity,
 )
 
@@ -36,6 +37,7 @@ class Registry:
     sensors: dict[str, SensorEntity] = field(default_factory=dict)
     water_heaters: dict[str, WaterHeaterEntity] = field(default_factory=dict)
     numbers: dict[str, NumberEntity] = field(default_factory=dict)
+    switches: dict[str, SwitchEntity] = field(default_factory=dict)
 
     def add_climate(self, entity: ClimateEntity) -> ClimateEntity:
         self.climates[entity.object_id] = entity
@@ -57,12 +59,17 @@ class Registry:
         self.numbers[entity.object_id] = entity
         return entity
 
+    def add_switch(self, entity: SwitchEntity) -> SwitchEntity:
+        self.switches[entity.object_id] = entity
+        return entity
+
     def all_entities(self) -> Iterator[Entity]:
         yield from self.climates.values()
         yield from self.binaries.values()
         yield from self.sensors.values()
         yield from self.water_heaters.values()
         yield from self.numbers.values()
+        yield from self.switches.values()
 
     def command_handlers(self) -> dict[str, CommandHandler]:
         handlers: dict[str, CommandHandler] = {}
@@ -72,6 +79,8 @@ class Registry:
             handlers.update(_water_heater_handlers(w))
         for n in self.numbers.values():
             handlers.update(_number_handlers(n))
+        for s in self.switches.values():
+            handlers.update(_switch_handlers(s))
         return handlers
 
     def publish_discovery(self, client: mqtt.Client) -> None:
@@ -100,6 +109,8 @@ class Registry:
             client.publish(t["current_temp_state"], w.current_temp, retain=True)
         for n in self.numbers.values():
             client.publish(n.state_topic(), n.value, retain=True)
+        for s in self.switches.values():
+            client.publish(s.state_topic(), "ON" if s.state else "OFF", retain=True)
 
 
 def _climate_handlers(c: ClimateEntity) -> dict[str, CommandHandler]:
@@ -142,3 +153,13 @@ def _number_handlers(n: NumberEntity) -> dict[str, CommandHandler]:
             log.warning("Bad number payload for %s: %r", n.object_id, payload)
 
     return {n.command_topic(): on_set}
+
+
+def _switch_handlers(s: SwitchEntity) -> dict[str, CommandHandler]:
+    def on_set(payload: str) -> None:
+        if payload in ("ON", "OFF"):
+            s.state = payload == "ON"
+        else:
+            log.warning("Bad switch payload for %s: %r", s.object_id, payload)
+
+    return {s.command_topic(): on_set}

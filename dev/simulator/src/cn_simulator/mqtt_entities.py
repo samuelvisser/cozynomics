@@ -217,4 +217,40 @@ class NumberEntity:
         return topic, payload
 
 
-Entity = ClimateEntity | BinarySensorEntity | SensorEntity | WaterHeaterEntity | NumberEntity
+@dataclass
+class SwitchEntity:
+    """A plain on/off control — used for test-only overrides (e.g. forcing a
+    simulated window open/closed) that a real device wouldn't have. Kept
+    separate from whatever sensor mirrors it, so that sensor's entity_id
+    never changes and nothing pointing at it needs updating."""
+
+    object_id: str
+    name: str
+    device_id: str
+    device_name: str
+    device_model: str
+    state: bool = False
+
+    def state_topic(self) -> str:
+        return f"cn_sim/{self.object_id}/state"
+
+    def command_topic(self) -> str:
+        return f"cn_sim/{self.object_id}/set"
+
+    def discovery(self) -> tuple[str, dict]:
+        payload = {
+            "name": self.name,
+            "unique_id": f"cn_sim_{self.object_id}",
+            "device": device_block(self.device_id, self.device_name, self.device_model),
+            "state_topic": self.state_topic(),
+            "command_topic": self.command_topic(),
+            "payload_on": "ON",
+            "payload_off": "OFF",
+        }
+        topic = f"{DISCOVERY_PREFIX}/switch/{self.object_id}/config"
+        return topic, payload
+
+
+Entity = (
+    ClimateEntity | BinarySensorEntity | SensorEntity | WaterHeaterEntity | NumberEntity | SwitchEntity
+)

@@ -15,7 +15,7 @@ import random
 
 from ..config import Config
 from ..house import House
-from ..mqtt_entities import BinarySensorEntity, ClimateEntity, NumberEntity, SensorEntity
+from ..mqtt_entities import BinarySensorEntity, ClimateEntity, NumberEntity, SensorEntity, SwitchEntity
 from ..registry import Registry
 from ..timeutil import day_fraction, hhmm_to_fraction
 
@@ -53,6 +53,17 @@ def build(cfg: Config, house: House, reg: Registry) -> None:
             BinarySensorEntity(
                 f"{room_id}_window", f"{room_cfg.name} Window", *dev,
                 device_class="window",
+            )
+        )
+        # Test-only control: the window binary_sensor above is what
+        # CozyNomics reads (kept read-only, matching a real contact sensor),
+        # this switch is what actually drives it — flipped at random for
+        # ambient realism same as before, or by hand for deterministic
+        # testing. Same entity_id for the sensor either way, so nothing
+        # wired up to it needs to change.
+        reg.add_switch(
+            SwitchEntity(
+                f"{room_id}_window_switch", f"{room_cfg.name} Window Switch", *dev,
             )
         )
         # The thermostat dial — "what the person asks for" — separate from
@@ -105,9 +116,11 @@ def tick(cfg: Config, house: House, reg: Registry, now: float, dt: float) -> Non
             reg.numbers[f"{room_id}_setpoint"].value = scheduled
             room.scheduled_setpoint = scheduled
 
-        window = reg.binaries[f"{room_id}_window"]
+        window_switch = reg.switches[f"{room_id}_window_switch"]
         if random.random() < thermal.window_flip_chance_per_tick:
-            window.state = not window.state
+            window_switch.state = not window_switch.state
+        window = reg.binaries[f"{room_id}_window"]
+        window.state = window_switch.state
         room.window_open = window.state
 
         loss = thermal.ambient_k * (house.outside_temp - room.temp)
