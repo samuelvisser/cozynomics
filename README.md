@@ -111,16 +111,28 @@ Stored in `.storage/cozynomics.config`.
       "days": ["mon","tue","wed","thu","fri"], "grace_minutes": null }
   ],
 
+  // Every AC unit belongs to a compressor group. Units that share an outdoor
+  // unit get an explicit group here; a unit with its own outdoor unit gets a
+  // private "implicit" group generated automatically (see below), so
+  // heat/cool capability and outdoor power metering always live on the
+  // group, never conditionally on the unit itself.
   "compressor_groups": [
-    { "id": "grp_a", "name": "Group A", "power_entity": "sensor.outdoor_a" }
+    { "id": "grp_a", "name": "Group A", "power_entity": "sensor.outdoor_a",
+      "notes": "", "can_heat": true, "can_cool": true, "implicit": false },
+    { "id": "grp_b2f1", "name": "Bedroom AC — own unit",
+      "power_entity": "sensor.outdoor_b", "notes": "",
+      "can_heat": true, "can_cool": true, "implicit": true }
   ],
 
   "ac_units": [
     { "id": "ac_1", "name": "Living AC",
       "climate_entity": "climate.living_ac",
       "power_entity": "sensor.living_ac_power",
-      "group_id": "grp_a",               // null = its own outdoor unit
-      "can_heat": true, "can_cool": true }
+      "group_id": "grp_a" },
+    { "id": "ac_2", "name": "Bedroom AC",
+      "climate_entity": "climate.bedroom_ac",
+      "power_entity": "sensor.bedroom_ac_power",
+      "group_id": "grp_b2f1" }             // its own implicit group
   ],
 
   "rooms": [

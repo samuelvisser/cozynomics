@@ -119,39 +119,75 @@ def _normalise_schedule(raw: Any) -> list[dict]:
     return slots
 
 
-def _normalise_group(raw: Any) -> dict | None:
-    """A compressor group: AC units that physically share one outdoor unit."""
+def _normalise_group(raw: Any, *, name: str | None = None) -> dict | None:
+    """A compressor group: AC units that physically share one outdoor unit.
+
+    Every AC unit belongs to exactly one of these — units that don't
+    physically share an outdoor unit with anything else just get a private
+    ("implicit") one of their own. That way heat/cool capability and outdoor
+    power metering always live in exactly one place, and nothing downstream
+    ever has to special-case "this unit has no group".
+    """
     if not isinstance(raw, dict):
-        return None
-    name = (raw.get("name") or "").strip()
-    if not name:
+        raw = {}
+    resolved_name = name if name is not None else (raw.get("name") or "").strip()
+    if not resolved_name:
         return None
     return {
         "id": raw.get("id") or _new_id("grp"),
-        "name": name,
+        "name": resolved_name,
         "power_entity": _as_entity(raw.get("power_entity")),
         "notes": (raw.get("notes") or "").strip(),
+        # Grouped units share one outdoor unit, so heat/cool capability and
+        # outdoor metering are properties of the group, not the individual
+        # indoor units.
+        "can_heat": bool(raw.get("can_heat", True)),
+        "can_cool": bool(raw.get("can_cool", True)),
+        # True for the auto-generated "this unit's own outdoor unit" groups
+        # created below. These are never shown in the compressor-groups list
+        # — they're an implementation detail that lets an AC unit's own
+        # settings live in the same shape as a shared group's.
+        "implicit": bool(raw.get("implicit", False)),
     }
 
 
-def _normalise_ac_unit(raw: Any, group_ids: set[str]) -> dict | None:
-    """An AC unit is a first-class object so we can hang data off it later."""
+def _normalise_ac_unit(
+    raw: Any, groups_by_id: dict[str, dict], groups: list[dict]
+) -> dict | None:
+    """An AC unit is a first-class object so we can hang data off it later.
+
+    `groups_by_id`/`groups` are mutated in place: a unit that doesn't
+    reference a real group (independent, or a stale/missing group_id) gets a
+    fresh implicit one created for it here, carrying over any legacy
+    unit-level can_heat/can_cool from before groups existed.
+    """
     if not isinstance(raw, dict):
         return None
     name = (raw.get("name") or "").strip()
     if not name:
         return None
+
     group_id = raw.get("group_id") or None
-    if group_id not in group_ids:
-        group_id = None
+    if group_id not in groups_by_id:
+        group = _normalise_group(
+            {
+                "power_entity": raw.get("outdoor_power_entity"),
+                "can_heat": raw.get("can_heat", True),
+                "can_cool": raw.get("can_cool", True),
+                "implicit": True,
+            },
+            name=f"{name} — own unit",
+        )
+        groups.append(group)
+        groups_by_id[group["id"]] = group
+        group_id = group["id"]
+
     return {
         "id": raw.get("id") or _new_id("ac"),
         "name": name,
         "climate_entity": _as_entity(raw.get("climate_entity")),
         "power_entity": _as_entity(raw.get("power_entity")),
         "group_id": group_id,
-        "can_heat": bool(raw.get("can_heat", True)),
-        "can_cool": bool(raw.get("can_cool", True)),
     }
 
 
@@ -239,12 +275,24 @@ def normalise_config(raw: Any) -> dict:
         raw = {}
 
     groups = [g for g in (_normalise_group(g) for g in raw.get("compressor_groups", [])) if g]
-    group_ids = {g["id"] for g in groups}
+    groups_by_id = {g["id"]: g for g in groups}
 
+    # `groups`/`groups_by_id` are mutated as we go: any unit without a valid
+    # group gets a fresh implicit one appended here.
     ac_units = [
-        u for u in (_normalise_ac_unit(u, group_ids) for u in raw.get("ac_units", [])) if u
+        u
+        for u in (
+            _normalise_ac_unit(u, groups_by_id, groups) for u in raw.get("ac_units", [])
+        )
+        if u
     ]
     ac_unit_ids = {u["id"] for u in ac_units}
+
+    # Drop implicit groups nothing points to any more (their unit was removed
+    # or moved into a shared group). Explicit groups are kept even if
+    # temporarily unused — the user made those on purpose.
+    used_group_ids = {u["group_id"] for u in ac_units}
+    groups = [g for g in groups if not g["implicit"] or g["id"] in used_group_ids]
 
     rooms = [r for r in (_normalise_room(r, ac_unit_ids) for r in raw.get("rooms", [])) if r]
 

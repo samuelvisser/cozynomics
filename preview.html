@@ -139,13 +139,14 @@ let saved = {
     { id: "s3", start: "23:00", temp: 17.5, days: ["mon","tue","wed","thu","fri","sat","sun"], grace_minutes: null },
   ],
   compressor_groups: [
-    { id: "grp_a", name: "Group A", power_entity: "sensor.outdoor_unit_a_power", notes: "" },
+    { id: "grp_a", name: "Group A", power_entity: "sensor.outdoor_unit_a_power", notes: "",
+      can_heat: true, can_cool: true, implicit: false },
   ],
   ac_units: [
     { id: "ac_1", name: "Living room AC", climate_entity: "climate.living_ac",
-      power_entity: "sensor.living_ac_power", group_id: "grp_a", can_heat: true, can_cool: true },
+      power_entity: "sensor.living_ac_power", group_id: "grp_a" },
     { id: "ac_2", name: "Bedroom AC", climate_entity: "climate.bedroom_ac",
-      power_entity: "sensor.bedroom_ac_power", group_id: "grp_a", can_heat: true, can_cool: true },
+      power_entity: "sensor.bedroom_ac_power", group_id: "grp_a" },
   ],
   rooms: [
     { id: "room_1", name: "Living", areas: ["living_room", "kitchen"], mode: "auto",

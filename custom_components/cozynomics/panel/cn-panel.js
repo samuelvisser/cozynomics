@@ -656,6 +656,63 @@ class CnPanel extends HTMLElement {
     return (this.config.ac_units || []).filter((u) => u.group_id === groupId).length;
   }
 
+  /* ---- compressor groups: every AC unit belongs to one. Units that don't
+     physically share an outdoor unit with anything else get a private
+     ("implicit") group of their own, so heat/cool capability and outdoor
+     power metering always live in the same place regardless of whether the
+     unit is grouped. Implicit groups never show up in the shared
+     compressor-groups list — they're rendered inline on the AC unit card
+     instead. */
+
+  _groupFor(groupId) {
+    return (this.config.compressor_groups || []).find((g) => g.id === groupId);
+  }
+
+  _explicitGroups() {
+    return (this.config.compressor_groups || []).filter((g) => !g.implicit);
+  }
+
+  _ensureImplicitGroup(unit) {
+    let group = this._groupFor(unit.group_id);
+    if (group && group.implicit) return group;
+    group = {
+      id: uid("grp"),
+      name: `${unit.name || "Unit"} — own unit`,
+      power_entity: null,
+      notes: "",
+      can_heat: true,
+      can_cool: true,
+      implicit: true,
+    };
+    (this.config.compressor_groups || (this.config.compressor_groups = [])).push(group);
+    return group;
+  }
+
+  _dropImplicitGroup(unit) {
+    const groups = this.config.compressor_groups || [];
+    const idx = groups.findIndex((g) => g.id === unit.group_id && g.implicit);
+    if (idx !== -1) groups.splice(idx, 1);
+  }
+
+  // Called when the "Compressor group" <select> on an AC unit card changes.
+  _setUnitGroup(unit, groupId) {
+    if (groupId) {
+      this._dropImplicitGroup(unit);
+      unit.group_id = groupId;
+    } else {
+      unit.group_id = this._ensureImplicitGroup(unit).id;
+    }
+  }
+
+  _compressorCapabilityChips(group) {
+    return `<div class="chips">
+      <button class="chip" aria-pressed="${group.can_heat !== false}"
+        data-grouptoggle="can_heat" data-group="${esc(group.id)}">Heat</button>
+      <button class="chip" aria-pressed="${group.can_cool !== false}"
+        data-grouptoggle="can_cool" data-group="${esc(group.id)}">Cool</button>
+    </div>`;
+  }
+
   /* ------------------------------------------------------- render root */
 
   render() {
@@ -1358,14 +1415,13 @@ class CnPanel extends HTMLElement {
         .map((u) => {
           const on = (room.ac_unit_ids || []).includes(u.id);
           const other = taken.get(u.id);
-          const group = (this.config.compressor_groups || []).find(
-            (g) => g.id === u.group_id
-          );
+          const group = this._groupFor(u.group_id);
+          const groupLabel = group && !group.implicit ? group.name : "own outdoor unit";
           return `<button class="chip" aria-pressed="${on}"
             data-acunit="${esc(u.id)}" data-room="${esc(room.id)}"
             ${other ? `title="Also assigned to ${esc(other)}"` : ""}>
             <span>${esc(u.name)}</span>
-            <span class="eid">${esc(group ? group.name : "no group")}</span>
+            <span class="eid">${esc(groupLabel)}</span>
           </button>`;
         })
         .join("")}
@@ -1376,7 +1432,7 @@ class CnPanel extends HTMLElement {
 
   _pageAc() {
     const units = this.config.ac_units || [];
-    const groups = this.config.compressor_groups || [];
+    const groups = this._explicitGroups();
 
     return `
       ${this._entityDatalist()}
@@ -1395,13 +1451,15 @@ class CnPanel extends HTMLElement {
         </header>
         <div class="body">
           <p class="help" style="margin-top:0">Only group units that physically share
-          an outdoor unit. Units left ungrouped are treated as fully independent.</p>
+          an outdoor unit. Units left ungrouped are treated as fully independent —
+          each gets its own outdoor unit settings on its own card below.</p>
           ${
             groups.length
               ? `<table class="ledger">
                   <thead><tr>
-                    <th style="width:34%">Group</th>
+                    <th style="width:26%">Group</th>
                     <th>Outdoor unit power sensor</th>
+                    <th style="width:18%">Can</th>
                     <th style="width:1%">Units</th>
                     <th style="width:1%"></th>
                   </tr></thead>
@@ -1415,6 +1473,7 @@ class CnPanel extends HTMLElement {
                         placeholder="sensor.outdoor_unit_power"
                         data-group="${esc(g.id)}" data-field="power_entity"
                         value="${esc(g.power_entity || "")}"></td>
+                      <td>${this._compressorCapabilityChips(g)}</td>
                       <td class="num">${this._roomsUsingGroup(g.id)}</td>
                       <td><button class="btn danger tiny" data-act="remove-group"
                         data-group="${esc(g.id)}">Remove</button></td>
@@ -1449,7 +1508,9 @@ class CnPanel extends HTMLElement {
   }
 
   _acUnitCard(unit) {
-    const groups = this.config.compressor_groups || [];
+    const groups = this._explicitGroups();
+    const group = this._groupFor(unit.group_id);
+    const isShared = !!(group && !group.implicit);
     const inRoom = (this.config.rooms || []).find((r) =>
       (r.ac_unit_ids || []).includes(unit.id)
     );
@@ -1470,7 +1531,7 @@ class CnPanel extends HTMLElement {
           <div class="field">
             <label>Compressor group</label>
             <select data-ac="${esc(unit.id)}" data-field="group_id" data-rerender="1">
-              <option value="">Independent — own outdoor unit</option>
+              <option value="" ${isShared ? "" : "selected"}>Independent — own outdoor unit</option>
               ${groups
                 .map(
                   (g) =>
@@ -1500,15 +1561,35 @@ class CnPanel extends HTMLElement {
               value="${esc(unit.power_entity || "")}">
           </div>
         </div>
-        <div class="field">
-          <label>This unit can</label>
-          <div class="chips">
-            <button class="chip" aria-pressed="${unit.can_heat !== false}"
-              data-actoggle="can_heat" data-ac="${esc(unit.id)}">Heat</button>
-            <button class="chip" aria-pressed="${unit.can_cool !== false}"
-              data-actoggle="can_cool" data-ac="${esc(unit.id)}">Cool</button>
-          </div>
-        </div>
+        ${
+          isShared
+            ? `<div class="help">Outdoor unit power sensor and heat/cool capability
+               are set once for the whole <strong>${esc(group.name)}</strong>
+               compressor group, above.</div>`
+            : this._compressorFields(group)
+        }
+      </div>
+    </div>`;
+  }
+
+  // The outdoor-unit settings (power sensor + heat/cool capability) for an
+  // independent unit's own private compressor group. Shares its markup and
+  // data-* wiring with the shared-group table above — same fields, same
+  // handlers, just laid out for a single unit's card instead of a table row.
+  _compressorFields(group) {
+    if (!group) return "";
+    return `<div class="row">
+      <div class="field">
+        <label>Outdoor unit power sensor</label>
+        <div class="help">What the compressor itself draws.</div>
+        <input type="text" list="cn-entities" spellcheck="false"
+          placeholder="sensor.outdoor_unit_power"
+          data-group="${esc(group.id)}" data-field="power_entity"
+          value="${esc(group.power_entity || "")}">
+      </div>
+      <div class="field">
+        <label>This compressor can</label>
+        ${this._compressorCapabilityChips(group)}
       </div>
     </div>`;
   }
@@ -1683,7 +1764,11 @@ class CnPanel extends HTMLElement {
     if (d.ac && d.field) {
       const unit = this._acUnit(d.ac);
       if (!unit) return;
-      unit[d.field] = raw.trim() || (d.field === "group_id" ? null : "");
+      if (d.field === "group_id") {
+        this._setUnitGroup(unit, raw.trim() || null);
+      } else {
+        unit[d.field] = raw.trim() || "";
+      }
       this._touch(d.rerender === "1");
       return;
     }
@@ -1824,20 +1909,22 @@ class CnPanel extends HTMLElement {
 
     // ---- AC units and groups
     if (d.act === "add-ac") {
-      (this.config.ac_units || (this.config.ac_units = [])).push({
+      const unit = {
         id: uid("ac"),
         name: `AC ${(this.config.ac_units || []).length + 1}`,
         climate_entity: null,
         power_entity: null,
         group_id: null,
-        can_heat: true,
-        can_cool: true,
-      });
+      };
+      unit.group_id = this._ensureImplicitGroup(unit).id;
+      (this.config.ac_units || (this.config.ac_units = [])).push(unit);
       this.view = "ac";
       this._touch(true);
       return;
     }
     if (d.act === "remove-ac") {
+      const unit = this._acUnit(d.ac);
+      if (unit) this._dropImplicitGroup(unit);
       this.config.ac_units = (this.config.ac_units || []).filter((u) => u.id !== d.ac);
       (this.config.rooms || []).forEach((r) => {
         r.ac_unit_ids = (r.ac_unit_ids || []).filter((id) => id !== d.ac);
@@ -1845,21 +1932,22 @@ class CnPanel extends HTMLElement {
       this._touch(true);
       return;
     }
-    if (d.actoggle && d.ac) {
-      const unit = this._acUnit(d.ac);
-      if (!unit) return;
-      unit[d.actoggle] = unit[d.actoggle] === false;
+    if (d.grouptoggle && d.group) {
+      const group = this._groupFor(d.group);
+      if (!group) return;
+      group[d.grouptoggle] = group[d.grouptoggle] === false;
       this._touch(true);
       return;
     }
     if (d.act === "add-group") {
       (this.config.compressor_groups || (this.config.compressor_groups = [])).push({
         id: uid("grp"),
-        name: `Group ${String.fromCharCode(
-          65 + (this.config.compressor_groups || []).length
-        )}`,
+        name: `Group ${String.fromCharCode(65 + this._explicitGroups().length)}`,
         power_entity: null,
         notes: "",
+        can_heat: true,
+        can_cool: true,
+        implicit: false,
       });
       this._touch(true);
       return;
@@ -1869,7 +1957,7 @@ class CnPanel extends HTMLElement {
         (g) => g.id !== d.group
       );
       (this.config.ac_units || []).forEach((u) => {
-        if (u.group_id === d.group) u.group_id = null;
+        if (u.group_id === d.group) u.group_id = this._ensureImplicitGroup(u).id;
       });
       this._touch(true);
       return;
