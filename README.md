@@ -21,6 +21,7 @@ the cost estimator build on top of it.
 | Outside temperature (manual pick) | ✅ |
 | Rooms, optionally spanning several HA areas | ✅ |
 | Per-room wiring: thermostat, current temp, windows, radiators, AC | ✅ |
+| Virtual thermostats — a real `climate` entity CozyNomics generates for rooms with no physical one | ✅ |
 | Quick-fill entity suggestions per room | ✅ |
 | AC units as first-class objects with power metering | ✅ |
 | Compressor groups (arbitrary, not one shared unit) | ✅ |
@@ -139,6 +140,7 @@ Stored in `.storage/cozynomics.config`.
     { "id": "room_1", "name": "Living",
       "areas": ["living_room", "kitchen"], // optional, any number
       "mode": "auto",                      // off | ac | boiler | auto
+      "thermostat_source": "existing",     // "existing" | "virtual"
       "thermostat_entity": "number.living_setpoint",
       "current_temp_entity": "sensor.living_temperature",
       "window_entities": ["binary_sensor.living_window"],
@@ -147,10 +149,46 @@ Stored in `.storage/cozynomics.config`.
       "comfort_band": null,                // null = inherit the default
       "window_override_minutes": null,
       "use_global_schedule": true,
-      "schedule": [] }
+      "schedule": [] },
+    { "id": "room_2", "name": "Study",
+      "areas": ["study"],
+      "mode": "boiler",
+      "thermostat_source": "virtual",      // no physical thermostat yet
+      "thermostat_entity": "climate.cozynomics_room_2", // generated, read-only
+      "current_temp_entity": "sensor.study_temperature",
+      "window_entities": [], "radiator_entities": ["climate.study_trv"],
+      "ac_unit_ids": [], "comfort_band": null, "window_override_minutes": null,
+      "use_global_schedule": true, "schedule": [] }
   ]
 }
 ```
+
+### Virtual thermostats
+
+Not every room has a dial, an input_number, or a smart radiator display —
+setting `thermostat_source: "virtual"` instead of pointing at an existing
+entity tells CozyNomics to generate one. It creates a normal `climate` entity
+at `climate.cozynomics_<room id>` (the `climate.py` platform), which shows up
+like any other thermostat: on a dashboard, or exposed to Apple Home through
+the HomeKit Bridge integration or Homebridge's Home Assistant plugin.
+
+A few things worth knowing:
+
+- **`thermostat_entity` is derived, not user-set**, once a room is virtual —
+  it's always `climate.cozynomics_<room id>`, computed by
+  `store.normalise_config()` so nothing downstream has to special-case it.
+- **Available HVAC modes follow what's actually wired to the room.** Off and
+  Heat are always offered; Cool is added once the room has an AC unit in
+  `ac_unit_ids`. There's no separate capability flag to keep in sync — add a
+  radiator or an AC unit and the thermostat picks it up on the next save.
+- **It doesn't drive anything yet.** This is the "ask" side only — the target
+  temperature and mode a person sets, restored across restarts. The decision
+  loop (see below) reads it once it exists; until then it's a UI surface, no
+  different from a smart display you'd otherwise have bought.
+- **Entities appear and disappear with the config**, no restart needed —
+  switching a room's `thermostat_source` away from `"virtual"`, or deleting
+  the room, removes the generated entity (and its registry entry) on the next
+  save.
 
 `null` on any per-room setting means *inherit the global default*. The panel
 shows the inherited value as the input's placeholder.
@@ -171,6 +209,7 @@ const.py          domain constants and default config
 store.py          load / validate / persist  ← the contract everything else uses
 discovery.py      entity suggestions + Energy dashboard detection
 websocket_api.py  admin-only WS commands used by the panel
+climate.py        virtual thermostats — a climate entity for rooms with none
 panel/            the frontend (one file, no build step)
 ```
 

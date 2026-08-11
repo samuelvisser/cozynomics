@@ -16,6 +16,17 @@ const MODES = [
   { id: "auto", label: "Auto", hint: "Pick whichever is cheaper right now" },
 ];
 
+// Mirrors const.py: a room's thermostat is either an entity the user already
+// has, or one CozyNomics generates and manages itself.
+const THERMOSTAT_SOURCE_EXISTING = "existing";
+const THERMOSTAT_SOURCE_VIRTUAL = "virtual";
+
+// Mirrors virtual_thermostat_entity_id() in const.py — must stay identical or
+// the id shown here won't match the entity the backend actually creates.
+function virtualThermostatEntityId(roomId) {
+  return `climate.cozynomics_${roomId}`;
+}
+
 const STYLES = `
   :host {
     --ember: #e08a2e;
@@ -1243,7 +1254,7 @@ class CnPanel extends HTMLElement {
     if (open) this._fetchSuggestions(room);
 
     const assigned = [
-      room.thermostat_entity,
+      room.thermostat_source === THERMOSTAT_SOURCE_VIRTUAL ? "virtual" : room.thermostat_entity,
       room.current_temp_entity,
       ...(room.window_entities || []),
       ...(room.radiator_entities || []),
@@ -1330,9 +1341,32 @@ class CnPanel extends HTMLElement {
         <div class="slothead"><strong>Thermostat</strong>
           <span class="tag">what the person asks for</span></div>
         <div class="help">The dial or input where someone sets the temperature they
-        want — your ESP32 display, an input_number, or a climate entity.</div>
-        ${this._entityInput(`rooms.${room.id}.thermostat_entity`, room.thermostat_entity, "number.living_setpoint")}
-        ${this._suggestChips(room, "thermostat", "thermostat_entity")}
+        want — your ESP32 display, an input_number, a climate entity, or one
+        CozyNomics generates for you if this room doesn't have one yet.</div>
+        <div class="chips">
+          <button class="chip"
+            aria-pressed="${(room.thermostat_source || THERMOSTAT_SOURCE_EXISTING) === THERMOSTAT_SOURCE_EXISTING}"
+            data-path="rooms.${room.id}.thermostat_source" data-set="${THERMOSTAT_SOURCE_EXISTING}">
+            Use an existing entity
+          </button>
+          <button class="chip" aria-pressed="${room.thermostat_source === THERMOSTAT_SOURCE_VIRTUAL}"
+            data-path="rooms.${room.id}.thermostat_source" data-set="${THERMOSTAT_SOURCE_VIRTUAL}">
+            Generate a virtual thermostat
+          </button>
+        </div>
+        ${
+          room.thermostat_source === THERMOSTAT_SOURCE_VIRTUAL
+            ? `<div class="notice"><span>CozyNomics will create
+                <span style="font-family:var(--mono)">${esc(
+                  virtualThermostatEntityId(room.id)
+                )}</span> — a climate entity you can put on a dashboard or
+                expose to HomeKit via the HomeKit Bridge or Homebridge. It
+                heats and cools through whatever radiators and AC units are
+                wired below; nothing drives them yet, this just gives the
+                room a thermostat to control. Save to create it.</span></div>`
+            : `${this._entityInput(`rooms.${room.id}.thermostat_entity`, room.thermostat_entity, "number.living_setpoint")}
+               ${this._suggestChips(room, "thermostat", "thermostat_entity")}`
+        }
       </div>
 
       <div class="slot">
@@ -1827,6 +1861,7 @@ class CnPanel extends HTMLElement {
         name: `Room ${(this.config.rooms || []).length + 1}`,
         areas: [],
         mode: "auto",
+        thermostat_source: THERMOSTAT_SOURCE_EXISTING,
         thermostat_entity: null,
         current_temp_entity: null,
         window_entities: [],

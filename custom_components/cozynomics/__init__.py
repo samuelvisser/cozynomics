@@ -22,6 +22,7 @@ from .const import (
     PANEL_ICON,
     PANEL_TITLE,
     PANEL_URL_PATH,
+    PLATFORMS,
     STATIC_URL_BASE,
     WEBCOMPONENT_NAME,
 )
@@ -69,6 +70,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         )
         domain_data["panel_registered"] = True
 
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+
     entry.async_on_unload(entry.add_update_listener(_async_update_listener))
     return True
 
@@ -78,12 +81,13 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Tear down the panel; the stored config is left untouched."""
+    """Tear down platforms and the panel; the stored config is left untouched."""
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     domain_data = hass.data.get(DOMAIN, {})
     if domain_data.get("panel_registered"):
         frontend.async_remove_panel(hass, PANEL_URL_PATH)
         domain_data["panel_registered"] = False
-    return True
+    return unloaded
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:

@@ -22,7 +22,11 @@ from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
+from .const import VIRTUAL_THERMOSTAT_ID_PREFIX
+
 _LOGGER = logging.getLogger(__name__)
+
+_VIRTUAL_THERMOSTAT_PREFIX = f"climate.{VIRTUAL_THERMOSTAT_ID_PREFIX}"
 
 # Roles a suggested entity can fill.
 ROLE_THERMOSTAT = "thermostat"
@@ -188,6 +192,10 @@ def build_suggestions(
     buckets: dict[str, list[dict]] = {}
 
     for entity_id in sorted(set(candidates)):
+        # CozyNomics' own generated thermostats aren't a suggestion for
+        # anything — they're the thing being generated, not a candidate for it.
+        if entity_id.startswith(_VIRTUAL_THERMOSTAT_PREFIX):
+            continue
         entry = ent_reg.async_get(entity_id)
         for role, score, reason in _classify(hass, entity_id):
             buckets.setdefault(role, []).append(

@@ -26,6 +26,10 @@ from .const import (
     SOURCE_MANUAL,
     STORAGE_KEY,
     STORAGE_VERSION,
+    THERMOSTAT_SOURCE_EXISTING,
+    THERMOSTAT_SOURCE_VIRTUAL,
+    THERMOSTAT_SOURCES,
+    virtual_thermostat_entity_id,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -205,15 +209,33 @@ def _normalise_room(raw: Any, ac_unit_ids: set[str]) -> dict | None:
     areas = [a for a in raw.get("areas", []) if isinstance(a, str) and a]
     units = [u for u in raw.get("ac_unit_ids", []) if u in ac_unit_ids]
 
+    room_id = raw.get("id") or _new_id("room")
+
+    # A room's thermostat is either an entity the user already has, or one
+    # CozyNomics generates and manages itself (the climate platform reads
+    # this same field to know which rooms to create an entity for). Either
+    # way `thermostat_entity` ends up holding the entity_id the rest of the
+    # config can just read — generated ones get a deterministic id derived
+    # from the room's own id, so nothing needs to look it up after creation.
+    thermostat_source = raw.get("thermostat_source")
+    if thermostat_source not in THERMOSTAT_SOURCES:
+        thermostat_source = THERMOSTAT_SOURCE_EXISTING
+    thermostat_entity = (
+        virtual_thermostat_entity_id(room_id)
+        if thermostat_source == THERMOSTAT_SOURCE_VIRTUAL
+        else _as_entity(raw.get("thermostat_entity"))
+    )
+
     return {
-        "id": raw.get("id") or _new_id("room"),
+        "id": room_id,
         "name": name,
         # Optional. A room may span several HA areas (open-plan kitchen/living),
         # or none at all, in which case suggestions fall back to name matching.
         "areas": areas,
         "mode": mode,
         # Entity wiring — all optional, a room with only some of these is valid.
-        "thermostat_entity": _as_entity(raw.get("thermostat_entity")),
+        "thermostat_source": thermostat_source,
+        "thermostat_entity": thermostat_entity,
         "current_temp_entity": _as_entity(raw.get("current_temp_entity")),
         "window_entities": _as_entity_list(raw.get("window_entities")),
         "radiator_entities": _as_entity_list(raw.get("radiator_entities")),

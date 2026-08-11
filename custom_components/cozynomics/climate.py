@@ -1,0 +1,249 @@
+"""Virtual thermostats — a climate entity for rooms that don't have one yet.
+
+A room's "thermostat" is normally an entity the user already has: an
+input_number, an ESP32 display, a climate entity. Some rooms don't have
+anything like that yet, so instead of forcing the user to wait until they've
+bought a physical dial, CozyNomics can generate one itself: a normal `climate`
+entity that shows up on a dashboard or, via the HomeKit Bridge or Homebridge,
+as a real thermostat tile in the Home app.
+
+Nothing here drives real equipment — the arbitrator this is built for doesn't
+exist until a later version (see the README). For now this entity is purely
+the "ask" side: it holds the target temperature and hvac mode a person set,
+mirrors the room's current-temperature sensor if one is wired, and restores
+its state across restarts. The decision loop reads it once it exists.
+
+Entities are created and torn down dynamically as the config changes — a room
+switching its thermostat_source to "virtual" gets one on the next config save,
+switching away or deleting the room removes it — by listening to the config
+store rather than only running once at startup.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from homeassistant.components.climate import (
+    ClimateEntity,
+    ClimateEntityFeature,
+    HVACMode,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import ATTR_TEMPERATURE
+from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.restore_state import RestoreEntity
+
+from .const import (
+    DOMAIN,
+    NAME,
+    THERMOSTAT_SOURCE_VIRTUAL,
+    VIRTUAL_THERMOSTAT_DEFAULT_TARGET,
+    VIRTUAL_THERMOSTAT_MAX_TEMP,
+    VIRTUAL_THERMOSTAT_MIN_TEMP,
+    VIRTUAL_THERMOSTAT_STEP,
+    virtual_thermostat_entity_id,
+)
+from .store import ConfigStore
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _hvac_modes_for_room(room: dict) -> list[HVACMode]:
+    """What this room's virtual thermostat can be asked to do.
+
+    Derived from what's actually wired to the room rather than a separate
+    capability flag, so it keeps matching reality as radiators and AC units
+    are added or removed — an AC-only room gets Cool, a radiator-only room
+    doesn't, and nothing needs to be kept in sync by hand.
+    """
+    modes = [HVACMode.OFF, HVACMode.HEAT]
+    if room.get("ac_unit_ids"):
+        modes.append(HVACMode.COOL)
+    return modes
+
+
+class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
+    """A climate entity CozyNomics generates and owns for a single room."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Thermostat"
+    _attr_should_poll = False
+    _attr_target_temperature_step = VIRTUAL_THERMOSTAT_STEP
+    _attr_min_temp = VIRTUAL_THERMOSTAT_MIN_TEMP
+    _attr_max_temp = VIRTUAL_THERMOSTAT_MAX_TEMP
+    _attr_supported_features = (
+        ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.TURN_ON
+        | ClimateEntityFeature.TURN_OFF
+    )
+
+    def __init__(self, hass: HomeAssistant, room: dict) -> None:
+        self._room_id: str = room["id"]
+        self.entity_id = virtual_thermostat_entity_id(self._room_id)
+        self._attr_unique_id = f"{DOMAIN}_virtual_thermostat_{self._room_id}"
+        self._attr_temperature_unit = hass.config.units.temperature_unit
+        self._attr_target_temperature = VIRTUAL_THERMOSTAT_DEFAULT_TARGET
+        self._attr_hvac_mode = HVACMode.OFF
+        self._current_temp_entity: str | None = None
+        self._remove_temp_tracker = None
+        self.update_room(room, write_state=False)
+
+    def update_room(self, room: dict, *, write_state: bool = True) -> None:
+        """Re-derive name, capability and sensor wiring from fresh room config."""
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"room_{self._room_id}")},
+            name=room.get("name") or "Room",
+            manufacturer=NAME,
+            model="Virtual thermostat",
+        )
+
+        modes = _hvac_modes_for_room(room)
+        self._attr_hvac_modes = modes
+        if self._attr_hvac_mode not in modes:
+            self._attr_hvac_mode = HVACMode.OFF
+
+        new_source = room.get("current_temp_entity")
+        if new_source != self._current_temp_entity:
+            self._current_temp_entity = new_source
+            self._subscribe_current_temp()
+        self._read_current_temp()
+
+        if write_state and self.hass is not None:
+            self.async_write_ha_state()
+
+    @callback
+    def _subscribe_current_temp(self) -> None:
+        if self._remove_temp_tracker is not None:
+            self._remove_temp_tracker()
+            self._remove_temp_tracker = None
+        if self.hass is None or not self._current_temp_entity:
+            return
+        self._remove_temp_tracker = async_track_state_change_event(
+            self.hass, [self._current_temp_entity], self._handle_current_temp_change
+        )
+
+    @callback
+    def _handle_current_temp_change(self, event: Event[EventStateChangedData]) -> None:
+        self._read_current_temp()
+        self.async_write_ha_state()
+
+    def _read_current_temp(self) -> None:
+        self._attr_current_temperature = None
+        if not self._current_temp_entity or self.hass is None:
+            return
+        state = self.hass.states.get(self._current_temp_entity)
+        if state is None or state.state in (None, "unknown", "unavailable"):
+            return
+        try:
+            self._attr_current_temperature = float(state.state)
+        except (TypeError, ValueError):
+            self._attr_current_temperature = None
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self._subscribe_current_temp()
+        self._read_current_temp()
+
+        last_state = await self.async_get_last_state()
+        if last_state is not None:
+            if last_state.state in (m.value for m in self._attr_hvac_modes):
+                self._attr_hvac_mode = HVACMode(last_state.state)
+            last_target = last_state.attributes.get(ATTR_TEMPERATURE)
+            if last_target is not None:
+                try:
+                    self._attr_target_temperature = float(last_target)
+                except (TypeError, ValueError):
+                    pass
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._remove_temp_tracker is not None:
+            self._remove_temp_tracker()
+            self._remove_temp_tracker = None
+        await super().async_will_remove_from_hass()
+
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        temperature = kwargs.get(ATTR_TEMPERATURE)
+        if temperature is None:
+            return
+        self._attr_target_temperature = max(
+            self.min_temp, min(self.max_temp, float(temperature))
+        )
+        self.async_write_ha_state()
+
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        if hvac_mode not in self._attr_hvac_modes:
+            raise ServiceValidationError(
+                f"{hvac_mode} isn't available for this room — nothing capable of it"
+                " is wired up in CozyNomics room settings."
+            )
+        self._attr_hvac_mode = hvac_mode
+        self.async_write_ha_state()
+
+    async def async_turn_on(self) -> None:
+        target = (
+            HVACMode.HEAT if HVACMode.HEAT in self._attr_hvac_modes else self._attr_hvac_modes[-1]
+        )
+        await self.async_set_hvac_mode(target)
+
+    async def async_turn_off(self) -> None:
+        await self.async_set_hvac_mode(HVACMode.OFF)
+
+
+class _VirtualThermostatManager:
+    """Keeps the set of virtual-thermostat entities in sync with the store.
+
+    Runs once at platform setup and again on every config save, so entities
+    appear and disappear as rooms switch their thermostat_source or get
+    deleted — no restart required.
+    """
+
+    def __init__(self, hass: HomeAssistant, async_add_entities: AddEntitiesCallback) -> None:
+        self._hass = hass
+        self._async_add_entities = async_add_entities
+        self._entities: dict[str, CozyNomicsVirtualThermostat] = {}
+
+    @callback
+    def sync(self, config: dict) -> None:
+        wanted = {
+            room["id"]: room
+            for room in config.get("rooms", [])
+            if room.get("thermostat_source") == THERMOSTAT_SOURCE_VIRTUAL
+        }
+
+        for room_id in list(self._entities):
+            if room_id not in wanted:
+                entity = self._entities.pop(room_id)
+                self._hass.async_create_task(
+                    entity.async_remove(force_remove=True),
+                    f"cozynomics_remove_virtual_thermostat_{room_id}",
+                )
+
+        new_entities: list[CozyNomicsVirtualThermostat] = []
+        for room_id, room in wanted.items():
+            existing = self._entities.get(room_id)
+            if existing is not None:
+                existing.update_room(room)
+            else:
+                entity = CozyNomicsVirtualThermostat(self._hass, room)
+                self._entities[room_id] = entity
+                new_entities.append(entity)
+
+        if new_entities:
+            self._async_add_entities(new_entities)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
+    """Set up virtual thermostats for rooms that ask for one."""
+    store: ConfigStore = hass.data[DOMAIN]["store"]
+    manager = _VirtualThermostatManager(hass, async_add_entities)
+
+    manager.sync(store.data)
+    store.add_listener(manager.sync)
+    entry.async_on_unload(lambda: store.remove_listener(manager.sync))

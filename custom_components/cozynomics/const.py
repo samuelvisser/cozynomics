@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from homeassistant.const import Platform
+
 DOMAIN = "cozynomics"
 NAME = "CozyNomics"
 TAGLINE = "Smart comfort without stupid energy bills."
@@ -17,12 +19,37 @@ WEBCOMPONENT_NAME = "cn-panel"
 STORAGE_KEY = f"{DOMAIN}.config"
 STORAGE_VERSION = 1
 
+# Entity platforms this integration provides
+PLATFORMS: list[Platform] = [Platform.CLIMATE]
+
 # Room modes
 MODE_OFF = "off"
 MODE_AC = "ac"
 MODE_BOILER = "boiler"
 MODE_AUTO = "auto"
 ROOM_MODES = [MODE_OFF, MODE_AC, MODE_BOILER, MODE_AUTO]
+
+# A room's thermostat can be an entity the user already has (a physical
+# display, an input_number, a climate entity) or one CozyNomics generates and
+# manages itself, for rooms that don't have a physical thermostat yet.
+THERMOSTAT_SOURCE_EXISTING = "existing"
+THERMOSTAT_SOURCE_VIRTUAL = "virtual"
+THERMOSTAT_SOURCES = [THERMOSTAT_SOURCE_EXISTING, THERMOSTAT_SOURCE_VIRTUAL]
+
+# Generated thermostats get a deterministic entity_id derived from the room's
+# own id, so it survives renames and round-trips through the store without
+# needing to be looked up anywhere.
+VIRTUAL_THERMOSTAT_ID_PREFIX = "cozynomics_"
+VIRTUAL_THERMOSTAT_MIN_TEMP = 7.0
+VIRTUAL_THERMOSTAT_MAX_TEMP = 35.0
+VIRTUAL_THERMOSTAT_STEP = 0.5
+VIRTUAL_THERMOSTAT_DEFAULT_TARGET = 20.0
+
+
+def virtual_thermostat_entity_id(room_id: str) -> str:
+    """The deterministic entity_id CozyNomics generates a room's thermostat under."""
+    return f"climate.{VIRTUAL_THERMOSTAT_ID_PREFIX}{room_id}"
+
 
 # Where a usage entity comes from
 SOURCE_ENERGY = "energy"
