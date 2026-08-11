@@ -16,7 +16,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    BOILER_PROTOCOLS,
     DAYS,
+    DEFAULT_BOILER,
     DEFAULT_CONFIG,
     DEFAULT_GENERAL,
     MODE_AUTO,
@@ -291,6 +293,40 @@ def _normalise_general(raw: Any) -> dict:
     return general
 
 
+def _normalise_boiler(raw: Any) -> dict:
+    """The house's boiler — a single appliance, protocol-agnostic.
+
+    Every protocol stores the same shape (one control entity plus a handful
+    of optional telemetry entities); it's `protocol` alone that tells the
+    panel which of the optional fields are worth asking for. A boiler-less
+    (AC-only) home is valid — `enabled` stays False and everything else is
+    left blank rather than validated away.
+    """
+    boiler = dict(DEFAULT_BOILER)
+    if not isinstance(raw, dict):
+        return boiler
+
+    boiler["enabled"] = bool(raw.get("enabled", False))
+
+    protocol = raw.get("protocol")
+    boiler["protocol"] = protocol if protocol in BOILER_PROTOCOLS else DEFAULT_BOILER["protocol"]
+
+    name = (raw.get("name") or "").strip()
+    boiler["name"] = name or DEFAULT_BOILER["name"]
+
+    for key in (
+        "climate_entity",
+        "flame_entity",
+        "water_temp_entity",
+        "return_temp_entity",
+        "modulation_entity",
+        "dhw_entity",
+    ):
+        boiler[key] = _as_entity(raw.get(key))
+
+    return boiler
+
+
 def normalise_config(raw: Any) -> dict:
     """Coerce arbitrary incoming data into a valid, self-consistent config."""
     if not isinstance(raw, dict):
@@ -324,6 +360,7 @@ def normalise_config(raw: Any) -> dict:
         "global_schedule": _normalise_schedule(raw.get("global_schedule")),
         "compressor_groups": groups,
         "ac_units": ac_units,
+        "boiler": _normalise_boiler(raw.get("boiler")),
         "rooms": rooms,
     }
 

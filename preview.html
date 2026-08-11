@@ -81,6 +81,12 @@ const ENTITIES = [
   ["sensor.living_ac_power", "Living room AC power", "sensor", "power", "W"],
   ["sensor.bedroom_ac_power", "Bedroom AC power", "sensor", "power", "W"],
   ["sensor.outdoor_unit_a_power", "Outdoor unit A power", "sensor", "power", "W"],
+  ["climate.opentherm_gateway", "OpenTherm Gateway", "climate", null, null],
+  ["binary_sensor.boiler_flame", "Boiler flame", "binary_sensor", "heat", null],
+  ["sensor.boiler_water_temperature", "Boiler water temperature", "sensor", "temperature", "°C"],
+  ["sensor.boiler_return_temperature", "Boiler return temperature", "sensor", "temperature", "°C"],
+  ["sensor.boiler_modulation", "Boiler modulation", "sensor", null, "%"],
+  ["water_heater.boiler_dhw", "Boiler hot water", "water_heater", null, null],
 ].map(([entity_id, name, domain, device_class, unit]) => ({
   entity_id, name, domain, device_class, unit,
 }));
@@ -124,6 +130,28 @@ function classify(id) {
   return hits;
 }
 
+// Mirrors the boiler-only slice of discovery.py's _classify — house-wide,
+// so it's kept separate from the per-room classify() above.
+function classifyBoiler(id) {
+  const e = ENTITIES.find((x) => x.entity_id === id) || {};
+  const n = `${id} ${e.name || ""}`.toLowerCase();
+  const hits = [];
+  const boilerLike = /boiler|ketel|otgw|opentherm|gateway|emma|anna|plugwise/.test(n);
+  if (e.domain === "climate" && boilerLike)
+    hits.push(["boiler_climate", 90, "Name suggests a boiler or CH controller"]);
+  if (e.domain === "binary_sensor" && (n.includes("flame") || e.device_class === "heat"))
+    hits.push(["boiler_flame", 85, "Reports whether the burner is firing"]);
+  if (e.domain === "sensor" && e.device_class === "temperature" && n.includes("return"))
+    hits.push(["boiler_return_temp", 85, "Name suggests return water temperature"]);
+  else if (e.domain === "sensor" && e.device_class === "temperature" && boilerLike)
+    hits.push(["boiler_water_temp", 80, "Name suggests boiler flow temperature"]);
+  if (e.domain === "sensor" && e.unit === "%" && n.includes("modulation"))
+    hits.push(["boiler_modulation", 85, "Reports burner modulation"]);
+  if (e.domain === "water_heater")
+    hits.push(["boiler_dhw", boilerLike ? 90 : 60, "Water heater entity"]);
+  return hits;
+}
+
 let saved = {
   version: 1,
   general: {
@@ -148,6 +176,15 @@ let saved = {
     { id: "ac_2", name: "Bedroom AC", climate_entity: "climate.bedroom_ac",
       power_entity: "sensor.bedroom_ac_power", group_id: "grp_a" },
   ],
+  boiler: {
+    enabled: true, protocol: "opentherm", name: "Boiler",
+    climate_entity: "climate.opentherm_gateway",
+    flame_entity: "binary_sensor.boiler_flame",
+    water_temp_entity: "sensor.boiler_water_temperature",
+    return_temp_entity: "sensor.boiler_return_temperature",
+    modulation_entity: "sensor.boiler_modulation",
+    dhw_entity: "water_heater.boiler_dhw",
+  },
   rooms: [
     { id: "room_1", name: "Living", areas: ["living_room", "kitchen"], mode: "auto",
       thermostat_entity: "number.living_setpoint",
@@ -220,6 +257,16 @@ const hass = {
           Object.values(buckets).forEach((v) => {
             if (Array.isArray(v)) v.sort((a, b) => b.score - a.score);
           });
+          return { suggestions: buckets };
+        }
+        case "cozynomics/boiler_suggestions": {
+          const buckets = {};
+          for (const e of ENTITIES) {
+            for (const [role, score, reason] of classifyBoiler(e.entity_id)) {
+              (buckets[role] ||= []).push({ entity_id: e.entity_id, name: e.name, score, reason });
+            }
+          }
+          Object.values(buckets).forEach((v) => v.sort((a, b) => b.score - a.score));
           return { suggestions: buckets };
         }
         default:

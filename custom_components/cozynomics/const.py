@@ -51,6 +51,34 @@ def virtual_thermostat_entity_id(room_id: str) -> str:
     return f"climate.{VIRTUAL_THERMOSTAT_ID_PREFIX}{room_id}"
 
 
+# The boiler is a single, house-wide appliance (unlike AC units, there's only
+# ever one — it and its radiators are one shared piece of equipment). What
+# varies is the protocol CozyNomics speaks to it, which decides what optional
+# telemetry is worth asking for. Adding a new protocol is adding an id here;
+# the stored shape (a control entity plus a handful of optional sensor
+# entities) doesn't change, so nothing downstream has to special-case it.
+BOILER_PROTOCOL_OPENTHERM = "opentherm"
+BOILER_PROTOCOL_GENERIC = "generic"
+BOILER_PROTOCOLS = [BOILER_PROTOCOL_OPENTHERM, BOILER_PROTOCOL_GENERIC]
+
+DEFAULT_BOILER: dict = {
+    "enabled": False,
+    "protocol": BOILER_PROTOCOL_OPENTHERM,
+    "name": "Boiler",
+    # The one entity every protocol needs: what CozyNomics will eventually
+    # turn heat on/off through and send a setpoint to (an OpenTherm Gateway
+    # or Plugwise Emma/Anna climate entity in external-control mode, a plain
+    # thermostat, or even just a switch for a dumb on/off boiler).
+    "climate_entity": None,
+    # Optional telemetry — populated only when the protocol/hardware exposes
+    # it. A "generic" on/off boiler will simply leave these unset.
+    "flame_entity": None,
+    "water_temp_entity": None,
+    "return_temp_entity": None,
+    "modulation_entity": None,
+    "dhw_entity": None,
+}
+
 # Where a usage entity comes from
 SOURCE_ENERGY = "energy"
 SOURCE_MANUAL = "manual"
@@ -90,6 +118,7 @@ DEFAULT_CONFIG: dict = {
     "global_schedule": [],
     "compressor_groups": [],
     "ac_units": [],
+    "boiler": dict(DEFAULT_BOILER),
     "rooms": [],
 }
 
@@ -97,4 +126,5 @@ DEFAULT_CONFIG: dict = {
 WS_GET_CONFIG = f"{DOMAIN}/config/get"
 WS_SAVE_CONFIG = f"{DOMAIN}/config/save"
 WS_SUGGESTIONS = f"{DOMAIN}/suggestions"
+WS_BOILER_SUGGESTIONS = f"{DOMAIN}/boiler_suggestions"
 WS_META = f"{DOMAIN}/meta"

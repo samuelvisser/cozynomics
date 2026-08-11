@@ -27,6 +27,21 @@ function virtualThermostatEntityId(roomId) {
   return `climate.cozynomics_${roomId}`;
 }
 
+// Mirrors BOILER_PROTOCOLS in const.py. Adding a new protocol is adding an
+// entry here plus, if it has its own telemetry, a case in _boilerTelemetryFields.
+const BOILER_PROTOCOLS = [
+  {
+    id: "opentherm",
+    label: "OpenTherm",
+    hint: "OpenTherm Gateway, Plugwise Emma/Anna in external-control mode, or similar — modulating, with live telemetry.",
+  },
+  {
+    id: "generic",
+    label: "Generic",
+    hint: "A plain on/off boiler behind a switch or basic thermostat, with no extra telemetry.",
+  },
+];
+
 const STYLES = `
   :host {
     --ember: #e08a2e;
@@ -478,6 +493,7 @@ const EMPTY_CONFIG = {
   global_schedule: [],
   compressor_groups: [],
   ac_units: [],
+  boiler: {},
   rooms: [],
 };
 
@@ -504,6 +520,8 @@ class CnPanel extends HTMLElement {
     this.openRoom = null;
     this.suggestions = {};
     this._pendingSuggest = {};
+    this.boilerSuggestions = null;
+    this._pendingBoilerSuggest = false;
     // Staged (not-yet-committed) text for each multi-entity field's trailing
     // "add" row, keyed by `${roomId}:${path}`. Lives here rather than just
     // in the DOM because a suggestion chip click re-renders the page.
@@ -647,6 +665,20 @@ class CnPanel extends HTMLElement {
     this.render();
   }
 
+  /** Ask the backend which entities could fill each boiler role. House-wide
+   *  and static, so this only ever needs to run once. */
+  async _fetchBoilerSuggestions() {
+    if (this.boilerSuggestions || this._pendingBoilerSuggest) return;
+    this._pendingBoilerSuggest = true;
+    try {
+      const res = await this._ws({ type: "cozynomics/boiler_suggestions" });
+      this.boilerSuggestions = res.suggestions;
+    } catch {
+      this.boilerSuggestions = { _error: true };
+    }
+    this.render();
+  }
+
   /* --------------------------------------------------------- lookups */
 
   _entityName(entityId) {
@@ -771,6 +803,7 @@ class CnPanel extends HTMLElement {
         ${item("sources", "Energy sources")}
         ${item("rooms", "Rooms", (c.rooms || []).length)}
         ${item("ac", "AC units", (c.ac_units || []).length)}
+        ${item("boiler", "Boiler")}
         ${item("schedule", "Schedule", (c.global_schedule || []).length)}
       </div>
     </nav>`;
@@ -801,6 +834,8 @@ class CnPanel extends HTMLElement {
         return this._pageRooms();
       case "ac":
         return this._pageAc();
+      case "boiler":
+        return this._pageBoiler();
       case "schedule":
         return this._pageSchedule();
       default:
@@ -1628,6 +1663,170 @@ class CnPanel extends HTMLElement {
     </div>`;
   }
 
+  /* ---------------------------------------------------------- boiler */
+
+  /** What optional telemetry is worth asking for, per protocol. A "generic"
+   *  on/off boiler has none — CozyNomics can still drive it through the
+   *  control entity alone. */
+  _boilerTelemetryFields(protocol) {
+    if (protocol !== "opentherm") return [];
+    return [
+      {
+        field: "flame_entity",
+        role: "boiler_flame",
+        label: "Flame / burner status",
+        placeholder: "binary_sensor.boiler_flame",
+        help: "Whether the burner is actively firing right now.",
+      },
+      {
+        field: "water_temp_entity",
+        role: "boiler_water_temp",
+        label: "Flow (water) temperature",
+        placeholder: "sensor.boiler_water_temperature",
+        help: "The water temperature leaving the boiler.",
+      },
+      {
+        field: "return_temp_entity",
+        role: "boiler_return_temp",
+        label: "Return temperature",
+        placeholder: "sensor.boiler_return_temperature",
+        help: "The water temperature coming back from the radiators.",
+      },
+      {
+        field: "modulation_entity",
+        role: "boiler_modulation",
+        label: "Modulation",
+        placeholder: "sensor.boiler_modulation",
+        help: "How hard the burner is working, as a percentage.",
+      },
+      {
+        field: "dhw_entity",
+        role: "boiler_dhw",
+        label: "Domestic hot water",
+        placeholder: "water_heater.boiler_dhw",
+        help: "Optional — only if the boiler also handles hot water.",
+      },
+    ];
+  }
+
+  /** Quick-fill chips from the house-wide boiler suggestions. Reuses the
+   *  same data-path/data-set wiring as every other chip-set field. */
+  _boilerSuggestChips(role, path) {
+    const bucket = (this.boilerSuggestions || {})[role];
+    if (!bucket || !bucket.length) return "";
+    const field = path.split(".")[1];
+    const current = (this.config.boiler || {})[field];
+    const chips = bucket
+      .slice(0, 6)
+      .map(
+        (s) => `<button class="chip ${current === s.entity_id ? "assigned" : ""}"
+          data-path="${esc(path)}" data-set="${esc(s.entity_id)}" title="${esc(s.reason)}">
+          <span>${esc(s.name)}</span>
+          <span class="eid">${esc(s.entity_id)}</span>
+        </button>`
+      )
+      .join("");
+    return `<div class="suggestline"><span>Suggested</span><div class="chips">${chips}</div></div>`;
+  }
+
+  _pageBoiler() {
+    const b = this.config.boiler || (this.config.boiler = {});
+    const enabled = !!b.enabled;
+    const protocol = b.protocol || "opentherm";
+    if (enabled) this._fetchBoilerSuggestions();
+
+    const telemetry = this._boilerTelemetryFields(protocol);
+
+    return `
+      ${this._entityDatalist()}
+      <div class="pagehead">
+        <div class="eyebrow">Settings</div>
+        <h2>Boiler</h2>
+        <p>The boiler and its radiators are one shared piece of equipment for the
+        whole house — unlike AC units there's nothing to group, just how CozyNomics
+        talks to it. Radiator-less, AC-only homes can leave this off.</p>
+      </div>
+
+      <div class="card ember">
+        <header><h3>This home</h3></header>
+        <div class="body">
+          <div class="chips">
+            <button class="chip" aria-pressed="${enabled}" data-boolpath="boiler.enabled">
+              This home has a boiler
+            </button>
+          </div>
+        </div>
+      </div>
+
+      ${
+        !enabled
+          ? `<div class="empty">
+              <strong>No boiler configured</strong>
+              <p>Rooms can still list their own radiators for later — without a
+              boiler wired up here, though, nothing will be able to drive them.</p>
+            </div>`
+          : `<div class="card ember">
+              <header>
+                <h3>${esc(b.name || "Boiler")}</h3>
+                <span class="sub">${esc(protocol)}</span>
+              </header>
+              <div class="body">
+                <div class="row">
+                  <div class="field">
+                    <label>Name</label>
+                    <input type="text" style="font-family:var(--sans);font-size:14px"
+                      data-path="boiler.name" value="${esc(b.name || "")}" placeholder="Boiler">
+                  </div>
+                  <div class="field">
+                    <label>Protocol</label>
+                    <div class="help">How CozyNomics talks to it. A new protocol slots
+                    in here without changing anything else.</div>
+                    <div class="chips">
+                      ${BOILER_PROTOCOLS.map(
+                        (p) => `<button class="chip" aria-pressed="${protocol === p.id}"
+                          data-path="boiler.protocol" data-set="${p.id}" title="${esc(p.hint)}">
+                          ${esc(p.label)}
+                        </button>`
+                      ).join("")}
+                    </div>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label>Control entity</label>
+                  <div class="help">The single point CozyNomics turns heat on/off and
+                  sends a setpoint through — an OpenTherm Gateway or Plugwise Emma/Anna
+                  climate entity in external-control mode, for example.</div>
+                  ${this._entityInput("boiler.climate_entity", b.climate_entity, "climate.boiler")}
+                  ${this._boilerSuggestChips("boiler_climate", "boiler.climate_entity")}
+                </div>
+
+                ${
+                  telemetry.length
+                    ? `<div class="slot">
+                        <div class="slothead"><strong>Telemetry</strong>
+                          <span class="tag">optional</span></div>
+                        ${telemetry
+                          .map((f) => {
+                            const path = `boiler.${f.field}`;
+                            return `<div class="field">
+                                <label>${esc(f.label)}</label>
+                                <div class="help">${esc(f.help)}</div>
+                                ${this._entityInput(path, b[f.field], f.placeholder)}
+                                ${this._boilerSuggestChips(f.role, path)}
+                              </div>`;
+                          })
+                          .join("")}
+                      </div>`
+                    : `<div class="help">Generic boilers don't expose extra telemetry —
+                       CozyNomics can still turn it on and off through the control
+                       entity above.</div>`
+                }
+              </div>
+            </div>`
+      }`;
+  }
+
   /* ------------------------------------------------------- schedule */
 
   _pageSchedule() {
@@ -1727,6 +1926,10 @@ class CnPanel extends HTMLElement {
     const parts = path.split(".");
     if (parts[0] === "general") {
       (this.config.general || (this.config.general = {}))[parts[1]] = value;
+      return;
+    }
+    if (parts[0] === "boiler") {
+      (this.config.boiler || (this.config.boiler = {}))[parts[1]] = value;
       return;
     }
     if (parts[0] === "rooms") {
@@ -1845,6 +2048,17 @@ class CnPanel extends HTMLElement {
     // ---- chip that sets a fixed value
     if (d.path && d.set !== undefined) {
       this._setPath(d.path, d.set || null);
+      this._touch(true);
+      return;
+    }
+
+    // ---- chip that flips a boolean at a dotted path (e.g. "boiler.enabled")
+    if (d.boolpath) {
+      const parts = d.boolpath.split(".");
+      if (parts[0] === "boiler") {
+        const b = this.config.boiler || (this.config.boiler = {});
+        b[parts[1]] = b[parts[1]] !== true;
+      }
       this._touch(true);
       return;
     }

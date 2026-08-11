@@ -39,6 +39,23 @@ ROLE_GAS = "gas"
 ROLE_ENERGY = "energy"
 ROLE_OUTSIDE_TEMP = "outside_temp"
 
+# The boiler is house-wide rather than per-room, so these are only ever
+# looked up via `boiler_suggestions` below, not `build_suggestions`.
+ROLE_BOILER_CLIMATE = "boiler_climate"
+ROLE_BOILER_FLAME = "boiler_flame"
+ROLE_BOILER_WATER_TEMP = "boiler_water_temp"
+ROLE_BOILER_RETURN_TEMP = "boiler_return_temp"
+ROLE_BOILER_MODULATION = "boiler_modulation"
+ROLE_BOILER_DHW = "boiler_dhw"
+_BOILER_ROLES = {
+    ROLE_BOILER_CLIMATE,
+    ROLE_BOILER_FLAME,
+    ROLE_BOILER_WATER_TEMP,
+    ROLE_BOILER_RETURN_TEMP,
+    ROLE_BOILER_MODULATION,
+    ROLE_BOILER_DHW,
+}
+
 _TEMP_UNITS = {"°C", "°F", "C", "F", "K"}
 _POWER_UNITS = {"W", "kW"}
 _ENERGY_UNITS = {"Wh", "kWh", "MWh"}
@@ -48,6 +65,19 @@ _RADIATOR_HINTS = ("radiator", "trv", "valve", "thermostatic", "knob", "heater",
 _AC_HINTS = ("ac", "aircon", "air con", "airco", "split", "heat pump", "heatpump", "hvac", "climate")
 _SETPOINT_HINTS = ("setpoint", "set point", "target", "thermostat", "desired", "wanted")
 _OUTSIDE_HINTS = ("outside", "outdoor", "buiten", "external", "ambient", "weather")
+
+# Boiler hints cover both a generic "central heating" appliance and the
+# specific gear this integration ships targeting first (OpenTherm Gateway,
+# Plugwise Emma/Anna) — new protocols just add their own hint words here.
+_BOILER_HINTS = (
+    "boiler", "cv-ketel", "cv ketel", "ketel", "central heating", "otgw",
+    "opentherm", "gateway", "emma", "anna", "plugwise",
+)
+_FLAME_HINTS = ("flame", "burner", "firing")
+_WATER_TEMP_HINTS = ("water temperature", "flow temp", "flow temperature", "supply temp", "boiler temp", "aanvoer")
+_RETURN_TEMP_HINTS = ("return temp", "return temperature", "retour")
+_MODULATION_HINTS = ("modulation", "modulatie")
+_DHW_HINTS = ("hot water", "dhw", "domestic hot water", "tap water", "warm water")
 
 
 def _slug_parts(text: str) -> set[str]:
@@ -174,6 +204,34 @@ def _classify(hass: HomeAssistant, entity_id: str) -> list[tuple[str, int, str]]
         if device_class == "gas" or unit in _GAS_UNITS:
             hits.append((ROLE_GAS, 90, "Gas meter"))
 
+    # --- Boiler -------------------------------------------------------
+    # House-wide, so these only ever get looked at via boiler_suggestions.
+    if domain == "climate":
+        if hint(_BOILER_HINTS):
+            hits.append((ROLE_BOILER_CLIMATE, 90, "Name suggests a boiler or CH controller"))
+        elif "heat" in hvac_modes and "cool" not in hvac_modes:
+            hits.append((ROLE_BOILER_CLIMATE, 40, "Heat-only climate entity"))
+    if domain == "switch" and hint(_BOILER_HINTS):
+        hits.append((ROLE_BOILER_CLIMATE, 60, "Switch named like a boiler"))
+
+    if domain == "binary_sensor" and (
+        hint(_FLAME_HINTS) or (device_class == "heat" and hint(_BOILER_HINTS))
+    ):
+        hits.append((ROLE_BOILER_FLAME, 85, "Reports whether the burner is firing"))
+
+    if domain == "sensor" and (device_class == "temperature" or unit in _TEMP_UNITS):
+        if hint(_RETURN_TEMP_HINTS):
+            hits.append((ROLE_BOILER_RETURN_TEMP, 85, "Name suggests return water temperature"))
+        elif hint(_WATER_TEMP_HINTS) or (hint(_BOILER_HINTS) and "temp" in name_l):
+            hits.append((ROLE_BOILER_WATER_TEMP, 80, "Name suggests boiler flow temperature"))
+
+    if domain == "sensor" and unit == "%" and hint(_MODULATION_HINTS):
+        hits.append((ROLE_BOILER_MODULATION, 85, "Reports burner modulation"))
+
+    if domain == "water_heater":
+        score = 90 if hint(_DHW_HINTS) or hint(_BOILER_HINTS) else 60
+        hits.append((ROLE_BOILER_DHW, score, "Water heater entity"))
+
     return hits
 
 
@@ -212,6 +270,41 @@ def build_suggestions(
 
     buckets["_basis"] = basis  # type: ignore[assignment]
     buckets["_count"] = len(set(candidates))  # type: ignore[assignment]
+    return buckets
+
+
+def boiler_suggestions(hass: HomeAssistant) -> dict[str, list[dict]]:
+    """Candidate entities for the boiler, scanned house-wide.
+
+    Unlike a room, the boiler isn't tied to any particular area or name, so
+    (unlike `build_suggestions`) this always looks at every entity rather
+    than restricting by area/name first.
+    """
+    ent_reg = er.async_get(hass)
+    buckets: dict[str, list[dict]] = {}
+
+    for state in hass.states.async_all():
+        entity_id = state.entity_id
+        if entity_id.startswith(_VIRTUAL_THERMOSTAT_PREFIX):
+            continue
+        entry = ent_reg.async_get(entity_id)
+        if entry is not None and entry.disabled_by is not None:
+            continue
+        for role, score, reason in _classify(hass, entity_id):
+            if role not in _BOILER_ROLES:
+                continue
+            buckets.setdefault(role, []).append(
+                {
+                    "entity_id": entity_id,
+                    "name": _name_of(hass, entity_id, entry),
+                    "score": score,
+                    "reason": reason,
+                }
+            )
+
+    for items in buckets.values():
+        items.sort(key=lambda i: (-i["score"], i["name"].lower()))
+
     return buckets
 
 

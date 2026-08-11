@@ -27,6 +27,7 @@ the cost estimator build on top of it.
 | Compressor groups (arbitrary, not one shared unit) | ✅ |
 | House schedule + per-room schedule override | ✅ |
 | Grace period, comfort band, window override timeout | ✅ (stored) |
+| Boiler config — protocol-agnostic, OpenTherm today | ✅ |
 | Cost estimator / arbitrator / thermal learner | ⏳ next |
 
 Nothing is hardcoded. Every entity ID, room composition, compressor grouping and
@@ -136,6 +137,23 @@ Stored in `.storage/cozynomics.config`.
       "group_id": "grp_b2f1" }             // its own implicit group
   ],
 
+  // A single, house-wide appliance — the boiler and its radiators are one
+  // shared piece of equipment, unlike AC units there's nothing to group.
+  // `protocol` decides which of the optional telemetry fields below are
+  // worth asking for; every protocol shares this same shape, so adding one
+  // is adding an id in const.py, not a new code path here.
+  "boiler": {
+    "enabled": true,
+    "protocol": "opentherm",              // "opentherm" | "generic"
+    "name": "Boiler",
+    "climate_entity": "climate.opentherm_gateway",  // on/off + setpoint
+    "flame_entity": "binary_sensor.boiler_flame",   // optional telemetry —
+    "water_temp_entity": "sensor.boiler_water_temperature",  // populated
+    "return_temp_entity": "sensor.boiler_return_temperature", // only when
+    "modulation_entity": "sensor.boiler_modulation",          // the
+    "dhw_entity": "water_heater.boiler_dhw"                   // protocol has it
+  },
+
   "rooms": [
     { "id": "room_1", "name": "Living",
       "areas": ["living_room", "kitchen"], // optional, any number
@@ -221,6 +239,7 @@ panel/            the frontend (one file, no build step)
 | `cozynomics/config/save` | the normalised config, after persisting |
 | `cozynomics/meta` | areas, entity index, Energy dashboard detection |
 | `cozynomics/suggestions` | role-bucketed candidates for one room |
+| `cozynomics/boiler_suggestions` | role-bucketed candidates for the boiler (house-wide) |
 
 All are `require_admin`. The panel talks over the authenticated HA websocket
 connection, so there are no tokens to manage in the frontend.
@@ -240,5 +259,8 @@ The pieces this foundation was shaped for:
    losing room to the boiler.
 4. **Grace period + window override runtime** — the config already exists;
    the state machine that acts on it doesn't yet.
-5. **OpenTherm** — direct water temperature control rather than just a setpoint,
-   via the OpenTherm Gateway integration as the boiler driver.
+5. **Boiler driver** — the boiler is configured (protocol, control entity,
+   optional telemetry) but nothing drives it yet; first target is OpenTherm,
+   direct water temperature control rather than just a setpoint, via the
+   OpenTherm Gateway integration or a Plugwise Emma/Anna in external-control
+   mode.

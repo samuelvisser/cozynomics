@@ -13,12 +13,19 @@ from homeassistant.core import HomeAssistant, callback
 
 from .const import (
     DOMAIN,
+    WS_BOILER_SUGGESTIONS,
     WS_GET_CONFIG,
     WS_META,
     WS_SAVE_CONFIG,
     WS_SUGGESTIONS,
 )
-from .discovery import area_list, async_energy_defaults, build_suggestions, entity_index
+from .discovery import (
+    area_list,
+    async_energy_defaults,
+    boiler_suggestions,
+    build_suggestions,
+    entity_index,
+)
 
 
 def _store(hass: HomeAssistant):
@@ -64,6 +71,14 @@ def ws_suggestions(hass: HomeAssistant, connection, msg) -> None:
     )
 
 
+@websocket_api.websocket_command({vol.Required("type"): WS_BOILER_SUGGESTIONS})
+@websocket_api.require_admin
+@callback
+def ws_boiler_suggestions(hass: HomeAssistant, connection, msg) -> None:
+    """Quick-fill candidates for the boiler — house-wide, not per-room."""
+    connection.send_result(msg["id"], {"suggestions": boiler_suggestions(hass)})
+
+
 @websocket_api.websocket_command({vol.Required("type"): WS_META})
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -84,4 +99,5 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_get_config)
     websocket_api.async_register_command(hass, ws_save_config)
     websocket_api.async_register_command(hass, ws_suggestions)
+    websocket_api.async_register_command(hass, ws_boiler_suggestions)
     websocket_api.async_register_command(hass, ws_meta)
