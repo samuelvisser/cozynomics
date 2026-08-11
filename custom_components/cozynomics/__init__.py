@@ -26,6 +26,7 @@ from .const import (
     STATIC_URL_BASE,
     WEBCOMPONENT_NAME,
 )
+from .coordinator import CozyNomicsCoordinator
 from .store import ConfigStore
 
 _LOGGER = logging.getLogger(__name__)
@@ -56,6 +57,16 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         domain_data["store"] = store
         websocket_api.async_register(hass)
 
+    if "coordinator" not in domain_data:
+        coordinator = CozyNomicsCoordinator(hass, domain_data["store"])
+        domain_data["coordinator"] = coordinator
+        domain_data["store"].add_listener(
+            lambda _config: hass.async_create_task(
+                coordinator.async_run_once(), "cozynomics_config_changed"
+            )
+        )
+    domain_data["coordinator"].async_start()
+
     if not domain_data.get("panel_registered"):
         await _async_register_static(hass)
         await panel_custom.async_register_panel(
@@ -84,6 +95,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Tear down platforms and the panel; the stored config is left untouched."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     domain_data = hass.data.get(DOMAIN, {})
+    coordinator = domain_data.get("coordinator")
+    if coordinator is not None:
+        coordinator.async_stop()
     if domain_data.get("panel_registered"):
         frontend.async_remove_panel(hass, PANEL_URL_PATH)
         domain_data["panel_registered"] = False

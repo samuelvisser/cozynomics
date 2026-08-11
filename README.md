@@ -28,7 +28,12 @@ the cost estimator build on top of it.
 | House schedule + per-room schedule override | ✅ |
 | Grace period, comfort band, window override timeout | ✅ (stored) |
 | Boiler config — protocol-agnostic, OpenTherm today | ✅ |
-| Cost estimator / arbitrator / thermal learner | ⏳ next |
+| Decision loop: Comfort Zone Filter, Arbitrator, AC + boiler/radiator drivers | ✅ |
+| Status sensors per room + boiler, for monitoring | ✅ |
+| Thermostat-side source preference (ac/boiler/auto), physical or virtual | ✅ |
+| Cost estimator (currently a simple heat-prefers-boiler / cool-needs-ac rule) | ⏳ next |
+| Thermal model learner | ⏳ next |
+| Grace period + window override timeout runtime (window pause itself works; the timed override doesn't yet) | ⏳ next |
 
 Nothing is hardcoded. Every entity ID, room composition, compressor grouping and
 schedule lives in config. An AC-only home and a radiators-only home are both
@@ -195,14 +200,21 @@ A few things worth knowing:
 - **`thermostat_entity` is derived, not user-set**, once a room is virtual —
   it's always `climate.cozynomics_<room id>`, computed by
   `store.normalise_config()` so nothing downstream has to special-case it.
-- **Available HVAC modes follow what's actually wired to the room.** Off and
-  Heat are always offered; Cool is added once the room has an AC unit in
-  `ac_unit_ids`. There's no separate capability flag to keep in sync — add a
-  radiator or an AC unit and the thermostat picks it up on the next save.
-- **It doesn't drive anything yet.** This is the "ask" side only — the target
-  temperature and mode a person sets, restored across restarts. The decision
-  loop (see below) reads it once it exists; until then it's a UI surface, no
-  different from a smart display you'd otherwise have bought.
+- **Available HVAC modes follow what's actually wired to the room.** Off,
+  Heat and Auto (let CozyNomics pick heat or cool) are always offered; Cool
+  is added once the room has an AC unit in `ac_unit_ids`. There's no
+  separate capability flag to keep in sync — add a radiator or an AC unit
+  and the thermostat picks it up on the next save.
+- **Its preset (`ac` / `boiler` / `auto`) is the live source preference** —
+  the same choice as a room's configured `mode`, but settable straight from
+  the thermostat (physical, via its own firmware, or this virtual one)
+  rather than only from the panel. The decision loop uses it ahead of the
+  room's configured mode whenever it's set to something other than the
+  default `auto`; offered options follow the same wiring as the hvac modes.
+- **The decision loop drives it.** The target temperature and mode a person
+  sets here is read every cycle by `coordinator.py`, which decides whether
+  the boiler or an AC unit should serve the room and commands it — see "The
+  decision loop" below.
 - **Entities appear and disappear with the config**, no restart needed —
   switching a room's `thermostat_source` away from `"virtual"`, or deleting
   the room, removes the generated entity (and its registry entry) on the next
@@ -228,8 +240,41 @@ store.py          load / validate / persist  ← the contract everything else us
 discovery.py      entity suggestions + Energy dashboard detection
 websocket_api.py  admin-only WS commands used by the panel
 climate.py        virtual thermostats — a climate entity for rooms with none
+coordinator.py    the decision loop: Comfort Zone Filter, Arbitrator, drivers
+sensor.py         per-room + boiler status sensors, for monitoring
 panel/            the frontend (one file, no build step)
 ```
+
+### The decision loop
+
+`coordinator.py` runs on a timer (`COORDINATOR_UPDATE_INTERVAL_SECONDS`, and
+again right after any config save). Each cycle, per room:
+
+1. **Comfort Zone Filter** — compares the thermostat's target against the
+   room's current temperature with hysteresis around the comfort band, so a
+   room doesn't chatter on and off right at the edge.
+2. **Window pause** — any open window pauses the room outright, independent
+   of everything else.
+3. **Source routing** — decides boiler vs. AC. A room's thermostat can state
+   a live preference itself (its `preset_mode`: `ac` / `boiler` / `auto` —
+   settable from a physical thermostat's own firmware exactly like the
+   virtual one, see below) which wins; otherwise the room's configured mode
+   is the fallback. In `auto`, heat prefers the boiler when the room has a
+   radiator, cool is always AC — the cost estimator will replace this
+   heuristic once it lands, without changing anything downstream of it.
+4. **Arbitrator** — resolves conflicts *within each compressor group*: if
+   rooms sharing an outdoor unit disagree on heat vs. cool, the side with
+   fewer rooms loses, and each losing room is pushed to the boiler if it can
+   (has a radiator, and isn't forced AC-only) or idled otherwise.
+5. **Drivers** — command the actual `climate` entities: AC units on/off and
+   to a mode + temperature, radiators the same way, and the boiler's own
+   climate entity kept in `heat` whenever CozyNomics manages it at all (the
+   simulator's — and OpenTherm's — flame is gated on whether anything is
+   actually calling, not on this master switch).
+
+The virtual thermostat (and any physical one built the same way) exposes
+this same `auto` hvac mode and `ac`/`boiler`/`auto` preset directly, so the
+choice can be made at the thermostat without opening the CozyNomics panel.
 
 ### Websocket commands
 
@@ -254,13 +299,11 @@ The pieces this foundation was shaped for:
    the room as a function of the inside/outside delta, on a rolling window so it
    adapts as insulation or habits change.
 2. **Cost estimator** — simulate forward using the learned decay plus live
-   prices, to compare boiler vs AC per room in currency, not guesswork.
-3. **Arbitrator** — resolve conflicts *within each compressor group*, pushing the
-   losing room to the boiler.
-4. **Grace period + window override runtime** — the config already exists;
-   the state machine that acts on it doesn't yet.
-5. **Boiler driver** — the boiler is configured (protocol, control entity,
-   optional telemetry) but nothing drives it yet; first target is OpenTherm,
-   direct water temperature control rather than just a setpoint, via the
-   OpenTherm Gateway integration or a Plugwise Emma/Anna in external-control
-   mode.
+   prices, to compare boiler vs AC per room in currency, replacing the decision
+   loop's current heat-prefers-boiler / cool-needs-ac heuristic.
+3. **Grace period + window override runtime** — the config already exists and
+   a window pauses a room outright; the timed override button (and grace
+   period holding a manual change into the next schedule slot) don't act yet.
+4. **Direct boiler water-temperature control** — today the boiler climate
+   entity is just kept in `heat`/`off`; OpenTherm (and Plugwise Emma/Anna in
+   external-control mode) can take a direct setpoint instead.

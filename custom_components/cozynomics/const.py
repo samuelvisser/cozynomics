@@ -20,7 +20,7 @@ STORAGE_KEY = f"{DOMAIN}.config"
 STORAGE_VERSION = 1
 
 # Entity platforms this integration provides
-PLATFORMS: list[Platform] = [Platform.CLIMATE]
+PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR]
 
 # Room modes
 MODE_OFF = "off"
@@ -121,6 +121,29 @@ DEFAULT_CONFIG: dict = {
     "boiler": dict(DEFAULT_BOILER),
     "rooms": [],
 }
+
+# Decision loop
+COORDINATOR_UPDATE_INTERVAL_SECONDS = 30
+
+SOURCE_BOILER = "boiler"
+SOURCE_AC = "ac"
+
+DIRECTION_HEAT = "heat"
+DIRECTION_COOL = "cool"
+
+# Room status sensor states — what the coordinator is doing for a room right
+# now. SOURCE_BOILER / SOURCE_AC (above) double as two of these states.
+STATUS_OFF = "off"
+STATUS_WINDOW_OPEN = "window_open"
+STATUS_UNAVAILABLE = "unavailable"
+STATUS_IDLE = "idle"
+ROOM_STATUS_OPTIONS = [STATUS_OFF, STATUS_WINDOW_OPEN, STATUS_UNAVAILABLE, STATUS_IDLE, SOURCE_BOILER, SOURCE_AC]
+
+# Boiler status sensor states
+BOILER_STATUS_DISABLED = "disabled"
+BOILER_STATUS_IDLE = "idle"
+BOILER_STATUS_FIRING = "firing"
+BOILER_STATUS_OPTIONS = [BOILER_STATUS_DISABLED, BOILER_STATUS_IDLE, BOILER_STATUS_FIRING]
 
 # Websocket command names
 WS_GET_CONFIG = f"{DOMAIN}/config/get"

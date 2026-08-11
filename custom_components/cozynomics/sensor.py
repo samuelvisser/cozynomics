@@ -1,0 +1,202 @@
+"""Status sensors — what the coordinator is doing, for monitoring.
+
+One sensor per room (its current source: boiler / ac / idle / window_open /
+off / unavailable, plus target/current/direction as attributes) and one for
+the boiler overall (disabled / idle / firing). Purely observational: nothing
+reads these back, they exist so a dashboard can show what the Arbitrator
+decided without digging through logs.
+
+Entities are kept in sync with the config the same way the virtual
+thermostats are (see climate.py): synced on every config save, and grouped
+under the same per-room HA device so a room's thermostat and its status
+sensor show up together.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+
+from .const import (
+    BOILER_STATUS_DISABLED,
+    BOILER_STATUS_FIRING,
+    BOILER_STATUS_IDLE,
+    BOILER_STATUS_OPTIONS,
+    DOMAIN,
+    NAME,
+    ROOM_STATUS_OPTIONS,
+    STATUS_IDLE,
+    STATUS_OFF,
+    STATUS_UNAVAILABLE,
+    STATUS_WINDOW_OPEN,
+)
+from .coordinator import BoilerStatus, CozyNomicsCoordinator, RoomDecision
+from .store import ConfigStore
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _room_status(decision: RoomDecision | None) -> str:
+    if decision is None:
+        return STATUS_UNAVAILABLE
+    if decision.mode == "off":
+        return STATUS_OFF
+    if decision.window_open:
+        return STATUS_WINDOW_OPEN
+    if decision.target is None or decision.current is None:
+        return STATUS_UNAVAILABLE
+    return decision.source or STATUS_IDLE
+
+
+class CozyNomicsRoomStatusSensor(SensorEntity):
+    """What the coordinator decided for one room, refreshed every cycle."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Status"
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ROOM_STATUS_OPTIONS
+    _attr_icon = "mdi:home-thermometer-outline"
+
+    def __init__(self, room_id: str, room_name: str) -> None:
+        self._room_id = room_id
+        self._attr_unique_id = f"{DOMAIN}_room_status_{room_id}"
+        self._attr_native_value = STATUS_UNAVAILABLE
+        self._attr_extra_state_attributes: dict = {}
+        self.update_room(room_name, write_state=False)
+
+    def update_room(self, room_name: str, *, write_state: bool = True) -> None:
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"room_{self._room_id}")},
+            name=room_name or "Room",
+            manufacturer=NAME,
+            model="Room",
+        )
+        if write_state and self.hass is not None:
+            self.async_write_ha_state()
+
+    @callback
+    def update_from_decision(self, decision: RoomDecision | None) -> None:
+        self._attr_native_value = _room_status(decision)
+        self._attr_extra_state_attributes = {
+            "mode": decision.mode if decision else None,
+            "target_temperature": decision.target if decision else None,
+            "current_temperature": decision.current if decision else None,
+            "direction": decision.direction if decision else None,
+            "window_open": decision.window_open if decision else False,
+            "note": decision.note if decision else "",
+        }
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+
+class CozyNomicsBoilerStatusSensor(SensorEntity):
+    """The boiler's overall state this cycle, and which rooms it's serving."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Status"
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = BOILER_STATUS_OPTIONS
+    _attr_icon = "mdi:radiator"
+    _attr_unique_id = f"{DOMAIN}_boiler_status"
+    _attr_device_info = DeviceInfo(
+        identifiers={(DOMAIN, "boiler")}, name="Boiler", manufacturer=NAME, model="Boiler"
+    )
+
+    def __init__(self) -> None:
+        self._attr_native_value = BOILER_STATUS_DISABLED
+        self._attr_extra_state_attributes: dict = {"room_ids": []}
+
+    @callback
+    def update_from_status(self, status: BoilerStatus) -> None:
+        if not status.enabled:
+            self._attr_native_value = BOILER_STATUS_DISABLED
+        else:
+            self._attr_native_value = BOILER_STATUS_FIRING if status.firing else BOILER_STATUS_IDLE
+        self._attr_extra_state_attributes = {"room_ids": status.room_ids}
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+
+class _StatusSensorManager:
+    """Keeps status-sensor entities in sync with the store, and their state
+    in sync with the coordinator's latest decisions."""
+
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        coordinator: CozyNomicsCoordinator,
+        async_add_entities: AddEntitiesCallback,
+    ) -> None:
+        self._hass = hass
+        self._coordinator = coordinator
+        self._async_add_entities = async_add_entities
+        self._room_entities: dict[str, CozyNomicsRoomStatusSensor] = {}
+        self._boiler_entity: CozyNomicsBoilerStatusSensor | None = None
+
+    @callback
+    def sync_config(self, config: dict) -> None:
+        wanted = {room["id"]: room for room in config.get("rooms", [])}
+
+        for room_id in list(self._room_entities):
+            if room_id not in wanted:
+                entity = self._room_entities.pop(room_id)
+                self._hass.async_create_task(
+                    entity.async_remove(force_remove=True),
+                    f"cozynomics_remove_room_status_{room_id}",
+                )
+
+        new_entities: list[SensorEntity] = []
+        for room_id, room in wanted.items():
+            existing = self._room_entities.get(room_id)
+            if existing is not None:
+                existing.update_room(room.get("name", room_id))
+            else:
+                entity = CozyNomicsRoomStatusSensor(room_id, room.get("name", room_id))
+                self._room_entities[room_id] = entity
+                new_entities.append(entity)
+
+        boiler_enabled = bool(config.get("boiler", {}).get("enabled"))
+        if boiler_enabled and self._boiler_entity is None:
+            self._boiler_entity = CozyNomicsBoilerStatusSensor()
+            new_entities.append(self._boiler_entity)
+        elif not boiler_enabled and self._boiler_entity is not None:
+            stale = self._boiler_entity
+            self._boiler_entity = None
+            self._hass.async_create_task(
+                stale.async_remove(force_remove=True), "cozynomics_remove_boiler_status"
+            )
+
+        if new_entities:
+            self._async_add_entities(new_entities)
+
+        self.sync_state()
+
+    @callback
+    def sync_state(self) -> None:
+        for room_id, entity in self._room_entities.items():
+            entity.update_from_decision(self._coordinator.room_decisions.get(room_id))
+        if self._boiler_entity is not None:
+            self._boiler_entity.update_from_status(self._coordinator.boiler_status)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
+    """Set up the status sensors for every configured room, plus the boiler."""
+    store: ConfigStore = hass.data[DOMAIN]["store"]
+    coordinator: CozyNomicsCoordinator = hass.data[DOMAIN]["coordinator"]
+    manager = _StatusSensorManager(hass, coordinator, async_add_entities)
+
+    manager.sync_config(store.data)
+    store.add_listener(manager.sync_config)
+    coordinator.add_listener(manager.sync_state)
+
+    entry.async_on_unload(lambda: store.remove_listener(manager.sync_config))
+    entry.async_on_unload(lambda: coordinator.remove_listener(manager.sync_state))

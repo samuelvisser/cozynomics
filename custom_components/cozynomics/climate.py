@@ -25,6 +25,7 @@ import logging
 from typing import Any
 
 from homeassistant.components.climate import (
+    ATTR_PRESET_MODE,
     ClimateEntity,
     ClimateEntityFeature,
     HVACMode,
@@ -40,7 +41,10 @@ from homeassistant.helpers.restore_state import RestoreEntity
 
 from .const import (
     DOMAIN,
+    MODE_AUTO,
     NAME,
+    SOURCE_AC,
+    SOURCE_BOILER,
     THERMOSTAT_SOURCE_VIRTUAL,
     VIRTUAL_THERMOSTAT_DEFAULT_TARGET,
     VIRTUAL_THERMOSTAT_MAX_TEMP,
@@ -59,12 +63,31 @@ def _hvac_modes_for_room(room: dict) -> list[HVACMode]:
     Derived from what's actually wired to the room rather than a separate
     capability flag, so it keeps matching reality as radiators and AC units
     are added or removed — an AC-only room gets Cool, a radiator-only room
-    doesn't, and nothing needs to be kept in sync by hand.
+    doesn't, and nothing needs to be kept in sync by hand. Auto is always
+    offered: "let CozyNomics decide whether this room needs heat or cool
+    right now", which is meaningful even for a heat-only room (it just never
+    picks cool).
     """
-    modes = [HVACMode.OFF, HVACMode.HEAT]
+    modes = [HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO]
     if room.get("ac_unit_ids"):
         modes.append(HVACMode.COOL)
     return modes
+
+
+def _preset_modes_for_room(room: dict) -> list[str]:
+    """Which source(s) this room's thermostat can ask for directly — the
+    same off/ac/boiler/auto choice the CozyNomics panel's room mode makes,
+    but settable live from the thermostat itself (physical, via its own
+    firmware, or this virtual one) rather than only from the panel. A room
+    is only offered a source it's actually wired for; "auto" (let
+    CozyNomics pick) is always available.
+    """
+    presets = [MODE_AUTO]
+    if room.get("ac_unit_ids"):
+        presets.append(SOURCE_AC)
+    if room.get("radiator_entities"):
+        presets.append(SOURCE_BOILER)
+    return presets
 
 
 class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
@@ -80,6 +103,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         ClimateEntityFeature.TARGET_TEMPERATURE
         | ClimateEntityFeature.TURN_ON
         | ClimateEntityFeature.TURN_OFF
+        | ClimateEntityFeature.PRESET_MODE
     )
 
     def __init__(self, hass: HomeAssistant, room: dict) -> None:
@@ -89,6 +113,8 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._attr_temperature_unit = hass.config.units.temperature_unit
         self._attr_target_temperature = VIRTUAL_THERMOSTAT_DEFAULT_TARGET
         self._attr_hvac_mode = HVACMode.OFF
+        self._attr_preset_mode = MODE_AUTO
+        self._attr_preset_modes: list[str] = [MODE_AUTO]
         self._current_temp_entity: str | None = None
         self._remove_temp_tracker = None
         self.update_room(room, write_state=False)
@@ -106,6 +132,11 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._attr_hvac_modes = modes
         if self._attr_hvac_mode not in modes:
             self._attr_hvac_mode = HVACMode.OFF
+
+        presets = _preset_modes_for_room(room)
+        self._attr_preset_modes = presets
+        if self._attr_preset_mode not in presets:
+            self._attr_preset_mode = MODE_AUTO
 
         new_source = room.get("current_temp_entity")
         if new_source != self._current_temp_entity:
@@ -159,6 +190,9 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
                     self._attr_target_temperature = float(last_target)
                 except (TypeError, ValueError):
                     pass
+            last_preset = last_state.attributes.get(ATTR_PRESET_MODE)
+            if last_preset in self._attr_preset_modes:
+                self._attr_preset_mode = last_preset
 
     async def async_will_remove_from_hass(self) -> None:
         if self._remove_temp_tracker is not None:
@@ -182,6 +216,19 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
                 " is wired up in CozyNomics room settings."
             )
         self._attr_hvac_mode = hvac_mode
+        self.async_write_ha_state()
+
+    async def async_set_preset_mode(self, preset_mode: str) -> None:
+        """Which source this room should ask for — off/ac/boiler/auto's
+        ac/boiler/auto part, settable straight from the thermostat rather
+        than only from the CozyNomics panel's room mode. The coordinator
+        reads this ahead of the room's configured mode whenever it's set."""
+        if preset_mode not in self._attr_preset_modes:
+            raise ServiceValidationError(
+                f"{preset_mode} isn't available for this room — nothing capable of it"
+                " is wired up in CozyNomics room settings."
+            )
+        self._attr_preset_mode = preset_mode
         self.async_write_ha_state()
 
     async def async_turn_on(self) -> None:
