@@ -323,31 +323,45 @@ class CozyNomicsCoordinator:
             # first — it's the live, per-cycle choice; the room's
             # configured mode is only the fallback for thermostats that
             # can't express a preference (a plain number entity has none).
-            source_pref = _room_source_preference(hass, room) or mode
+            thermostat_pref = _room_source_preference(hass, room)
+            source_pref = thermostat_pref or mode
             decision.mode = source_pref  # the effective mode, for the Arbitrator and sensors
+            forced_by = "the thermostat is set to" if thermostat_pref else "this room's mode is set to"
 
             if source_pref == MODE_AC:
-                decision.source = SOURCE_AC if (has_ac and self._group_supports(
+                if has_ac and self._group_supports(
                     decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
-                )) else None
+                ):
+                    decision.source = SOURCE_AC
+                    decision.note = f"{forced_by} AC only"
+                else:
+                    decision.note = f"{forced_by} AC only, but nothing capable is wired up for this room"
             elif source_pref == MODE_BOILER:
-                decision.source = SOURCE_BOILER if (direction == DIRECTION_HEAT and has_radiator) else None
+                if direction == DIRECTION_HEAT and has_radiator:
+                    decision.source = SOURCE_BOILER
+                    decision.note = f"{forced_by} the boiler only"
+                else:
+                    decision.note = f"{forced_by} the boiler only, but it can't serve this request"
             else:  # auto — heat prefers the boiler, cool can only ever be AC
                 if direction == DIRECTION_HEAT:
                     if has_radiator:
                         decision.source = SOURCE_BOILER
+                        decision.note = "prefers the boiler for heat when a radiator is available"
                     elif has_ac and self._group_supports(
                         decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
                     ):
                         decision.source = SOURCE_AC
+                        decision.note = "no radiator wired up for this room, so heat comes from the AC instead"
+                    else:
+                        decision.note = "nothing capable is wired up for this request"
                 else:
                     if has_ac and self._group_supports(
                         decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
                     ):
                         decision.source = SOURCE_AC
-
-            if decision.source is None:
-                decision.note = "nothing capable is wired up for this request"
+                        decision.note = "cooling is always via the AC — the boiler can't cool"
+                    else:
+                        decision.note = "nothing capable is wired up for this request"
 
         return decisions
 
@@ -442,9 +456,9 @@ class CozyNomicsCoordinator:
                     and decision.mode in (MODE_AUTO, MODE_BOILER)
                 ):
                     decision.source = SOURCE_BOILER
-                    decision.note = "shares an AC unit with a room whose request conflicts — moved to the boiler instead"
+                    decision.note = "lost the shared AC unit to a room with a conflicting request"
                 else:
-                    decision.note = "shares an AC unit with a room whose request conflicts, and nothing else is wired up"
+                    decision.note = "lost the shared AC unit to a room with a conflicting request, and nothing else is wired up here"
                 _LOGGER.info(
                     "Arbitrator: room %s (group %s) %s", decision.name, group_id, decision.note
                 )

@@ -53,16 +53,21 @@ def _reason_message(data: dict[str, Any]) -> str:
 
     if source == SOURCE_BOILER:
         message = f"heating via the boiler{temps}"
+        if note:
+            message = f"{message} — {note}"
     elif source == SOURCE_AC:
         verb = "heating" if direction == DIRECTION_HEAT else "cooling"
         message = f"{verb} via the AC unit{temps}"
+        if note:
+            message = f"{message} — {note}"
     elif direction is None:
         message = "reached target — comfort satisfied, nothing running"
     else:
-        message = f"wants to {direction} but nothing capable is wired up for this room"
-
-    if source is not None and note:
-        message = f"{message} — {note}"
+        # Nothing is being commanded, but there's a specific reason why
+        # (forced to a source that isn't wired up, no capable device at
+        # all) — `note` already spells it out, so use it directly rather
+        # than a generic fallback.
+        message = note or f"wants to {direction} but nothing capable is wired up for this room"
 
     return message
 
