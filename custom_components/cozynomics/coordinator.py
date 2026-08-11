@@ -19,13 +19,14 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import (
     COORDINATOR_UPDATE_INTERVAL_SECONDS,
     DIRECTION_COOL,
     DIRECTION_HEAT,
+    EVENT_DECISION,
     MODE_AC,
     MODE_AUTO,
     MODE_BOILER,
@@ -46,6 +47,7 @@ class RoomDecision:
     room_id: str
     name: str
     mode: str
+    thermostat_entity: str | None = None
     target: float | None = None
     current: float | None = None
     window_open: bool = False
@@ -202,12 +204,59 @@ class CozyNomicsCoordinator:
 
     async def async_run_once(self) -> None:
         config = self._store.data
+        previous = self.room_decisions
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
         self.room_decisions = {d.room_id: d for d in decisions}
-        await self._drive_ac(config, decisions)
-        self.boiler_status = await self._drive_boiler(config, decisions)
+        contexts = self._fire_decision_events(previous, decisions)
+        await self._drive_ac(config, decisions, contexts)
+        self.boiler_status = await self._drive_boiler(config, decisions, contexts)
         self._notify_listeners()
+
+    # -- Logbook reasoning --------------------------------------------------
+
+    def _fire_decision_events(
+        self, previous: dict[str, RoomDecision], decisions: list[RoomDecision]
+    ) -> dict[str, Context]:
+        """Fire a `cozynomics_decision` event for every room whose decision
+        meaningfully changed since last cycle, each under its own Context.
+        The drivers below reuse that same Context for the service calls it
+        causes, which is what makes it show up as the "triggered by
+        CozyNomics" reasoning on those entities' own Logbook entries — see
+        logbook.py. Skipped when nothing changed, so this doesn't fire every
+        ~30s regardless of whether anything actually happened."""
+        contexts: dict[str, Context] = {}
+        for decision in decisions:
+            if decision.note == "no target or current temperature":
+                continue  # a data problem, not something worth explaining
+
+            key = (decision.mode, decision.source, decision.direction, decision.window_open)
+            prev = previous.get(decision.room_id)
+            prev_key = (
+                (prev.mode, prev.source, prev.direction, prev.window_open) if prev else None
+            )
+            if key == prev_key:
+                continue
+
+            ctx = Context()
+            contexts[decision.room_id] = ctx
+            self._hass.bus.async_fire(
+                EVENT_DECISION,
+                {
+                    "room_id": decision.room_id,
+                    "room_name": decision.name,
+                    "entity_id": decision.thermostat_entity,
+                    "mode": decision.mode,
+                    "source": decision.source,
+                    "direction": decision.direction,
+                    "target": decision.target,
+                    "current": decision.current,
+                    "window_open": decision.window_open,
+                    "note": decision.note,
+                },
+                context=ctx,
+            )
+        return contexts
 
     # -- Comfort Zone Filter -------------------------------------------------
 
@@ -229,6 +278,7 @@ class CozyNomicsCoordinator:
                 room_id=room_id,
                 name=room.get("name", room_id),
                 mode=mode,
+                thermostat_entity=room.get("thermostat_entity"),
                 ac_unit_ids=list(room.get("ac_unit_ids", [])),
                 radiator_entities=list(room.get("radiator_entities", [])),
             )
@@ -392,40 +442,52 @@ class CozyNomicsCoordinator:
                     and decision.mode in (MODE_AUTO, MODE_BOILER)
                 ):
                     decision.source = SOURCE_BOILER
-                    decision.note = f"lost compressor group {group_id} to the {winners_direction} side — moved to boiler"
+                    decision.note = "shares an AC unit with a room whose request conflicts — moved to the boiler instead"
                 else:
-                    decision.note = f"lost compressor group {group_id} to the {winners_direction} side — idled"
+                    decision.note = "shares an AC unit with a room whose request conflicts, and nothing else is wired up"
                 _LOGGER.info(
-                    "Arbitrator: room %s %s", decision.name, decision.note
+                    "Arbitrator: room %s (group %s) %s", decision.name, group_id, decision.note
                 )
 
     # -- Drivers ----------------------------------------------------------------
 
-    async def _drive_ac(self, config: dict, decisions: list[RoomDecision]) -> None:
+    async def _drive_ac(
+        self, config: dict, decisions: list[RoomDecision], contexts: dict[str, Context]
+    ) -> None:
+        """Command every room's AC unit(s) — on toward its target if this
+        cycle chose AC for it, off otherwise. Visiting every room's own
+        `ac_unit_ids` regardless of source (rather than only the ones
+        currently using AC) means a room switching *away* from AC still
+        gets its unit turned off under that same room's Context, so the
+        "why did this turn off" reasoning carries through too."""
         hass = self._hass
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
-        used_unit_ids: set[str] = set()
+        handled_unit_ids: set[str] = set()
 
         for decision in decisions:
-            if decision.source != SOURCE_AC:
-                continue
+            ctx = contexts.get(decision.room_id)
+            direction = decision.direction if decision.source == SOURCE_AC else None
+            target = decision.target if decision.source == SOURCE_AC else None
             for unit_id in decision.ac_unit_ids:
                 unit = ac_units_by_id.get(unit_id)
                 if not unit or not unit.get("climate_entity"):
                     continue
-                used_unit_ids.add(unit_id)
-                await _set_climate(
-                    hass, unit["climate_entity"], decision.direction, decision.target
-                )
+                handled_unit_ids.add(unit_id)
+                await _set_climate(hass, unit["climate_entity"], direction, target, ctx)
 
+        # AC units no room currently references at all (orphaned by a config
+        # change) — nothing to attribute this to, so no special Context.
         for unit in config.get("ac_units", []):
-            if unit["id"] in used_unit_ids or not unit.get("climate_entity"):
+            if unit["id"] in handled_unit_ids or not unit.get("climate_entity"):
                 continue
             await _set_climate(hass, unit["climate_entity"], None, None)
 
     async def _drive_boiler(
-        self, config: dict, decisions: list[RoomDecision]
+        self, config: dict, decisions: list[RoomDecision], contexts: dict[str, Context]
     ) -> BoilerStatus:
+        """Command every room's radiator(s) the same way — heat toward its
+        target if this cycle chose the boiler for it, off otherwise — see
+        `_drive_ac` for why every room is visited regardless of source."""
         hass = self._hass
         boiler = config.get("boiler", {})
         status = BoilerStatus(enabled=bool(boiler.get("enabled")))
@@ -435,43 +497,52 @@ class CozyNomicsCoordinator:
         status.room_ids = [d.room_id for d in serving]
         status.firing = status.enabled and bool(serving)
 
-        serving_radiators: set[str] = set()
-        for decision in serving:
+        for decision in decisions:
+            ctx = contexts.get(decision.room_id)
+            direction = DIRECTION_HEAT if decision.source == SOURCE_BOILER else None
+            target = decision.target if decision.source == SOURCE_BOILER else None
             for entity_id in decision.radiator_entities:
-                serving_radiators.add(entity_id)
-                await _set_climate(hass, entity_id, DIRECTION_HEAT, decision.target)
-
-        for room in config.get("rooms", []):
-            for entity_id in room.get("radiator_entities", []):
-                if entity_id not in serving_radiators:
-                    await _set_climate(hass, entity_id, None, None)
+                await _set_climate(hass, entity_id, direction, target, ctx)
 
         if status.enabled and boiler_climate:
             # A master switch, not a per-cycle on/off: it stays in "heat"
             # whenever CozyNomics manages the boiler at all, and the flame
             # itself is gated on whether any radiator is actually calling
             # (direct water-temperature control is a later driver upgrade).
+            # Not tied to one room, so no per-room Context here.
             await _set_hvac_mode(hass, boiler_climate, "heat")
 
         return status
 
 
-async def _set_hvac_mode(hass: HomeAssistant, entity_id: str, mode: str) -> None:
+async def _set_hvac_mode(
+    hass: HomeAssistant, entity_id: str, mode: str, context: Context | None = None
+) -> None:
     state = hass.states.get(entity_id)
     if state is not None and state.state == mode:
         return
     await hass.services.async_call(
-        "climate", "set_hvac_mode", {"entity_id": entity_id, "hvac_mode": mode}, blocking=False
+        "climate",
+        "set_hvac_mode",
+        {"entity_id": entity_id, "hvac_mode": mode},
+        blocking=False,
+        context=context,
     )
 
 
 async def _set_climate(
-    hass: HomeAssistant, entity_id: str, direction: str | None, target: float | None
+    hass: HomeAssistant,
+    entity_id: str,
+    direction: str | None,
+    target: float | None,
+    context: Context | None = None,
 ) -> None:
     """Point one radiator or AC climate entity at what it should be doing:
-    off, or heating/cooling toward `target`."""
+    off, or heating/cooling toward `target`. `context` — the room decision's
+    Context, when this is driven by one — is what links the resulting state
+    change to CozyNomics's reasoning for it in the Logbook (see logbook.py)."""
     mode = "off" if direction is None else direction
-    await _set_hvac_mode(hass, entity_id, mode)
+    await _set_hvac_mode(hass, entity_id, mode, context)
     if direction is None or target is None:
         return
     state = hass.states.get(entity_id)
@@ -482,4 +553,5 @@ async def _set_climate(
             "set_temperature",
             {"entity_id": entity_id, "temperature": target},
             blocking=False,
+            context=context,
         )

@@ -125,6 +125,11 @@ DEFAULT_CONFIG: dict = {
 # Decision loop
 COORDINATOR_UPDATE_INTERVAL_SECONDS = 30
 
+# Fired whenever a room's decision meaningfully changes, carrying the
+# reasoning behind it; described for the Logbook by logbook.py so it shows
+# up as the "triggered by" annotation on the state changes it causes.
+EVENT_DECISION = f"{DOMAIN}_decision"
+
 SOURCE_BOILER = "boiler"
 SOURCE_AC = "ac"
 

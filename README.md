@@ -242,6 +242,7 @@ websocket_api.py  admin-only WS commands used by the panel
 climate.py        virtual thermostats — a climate entity for rooms with none
 coordinator.py    the decision loop: Comfort Zone Filter, Arbitrator, drivers
 sensor.py         per-room + boiler status sensors, for monitoring
+logbook.py        gives CozyNomics's own reasoning to HA's Logbook
 panel/            the frontend (one file, no build step)
 ```
 
@@ -275,6 +276,20 @@ again right after any config save). Each cycle, per room:
 The virtual thermostat (and any physical one built the same way) exposes
 this same `auto` hvac mode and `ac`/`boiler`/`auto` preset directly, so the
 choice can be made at the thermostat without opening the CozyNomics panel.
+
+### Reasoning in the Logbook
+
+Whenever a room's decision meaningfully changes (source, direction or window
+state), the coordinator fires a `cozynomics_decision` event under a fresh
+`Context`, then reuses that same `Context` for the `climate.set_hvac_mode`/
+`set_temperature` calls it makes because of it. `logbook.py` registers a
+describer for that event (`async_describe_events`, the same mechanism core
+integrations like `automation`/`script` use for their own "triggered by"
+entries) — so instead of HA's generic "Via Climate" on e.g. a radiator's
+"→ Heat" entry, the Logbook shows "triggered by CozyNomics: heating via the
+boiler (18.2°C → 21.0°C)" on that same entry. No separate CozyNomics log —
+this rides HA's native one. Repeated cycles that don't change anything don't
+fire again, so it only speaks up when there's something to explain.
 
 ### Websocket commands
 
