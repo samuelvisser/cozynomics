@@ -22,8 +22,11 @@ from .const import (
     DEFAULT_CONFIG,
     DEFAULT_GENERAL,
     MODE_AUTO,
+    NOTIFICATION_EVENT_TYPES,
     PRICE_SOURCES,
     ROOM_MODES,
+    SCHEDULE_SLOT_MODE_AUTO,
+    SCHEDULE_SLOT_MODES,
     SOURCE_ENERGY,
     SOURCE_MANUAL,
     STORAGE_KEY,
@@ -78,6 +81,15 @@ def _as_int(value: Any, fallback: int | None) -> int | None:
         return fallback
 
 
+def _as_optional_float(raw: dict, key: str, default: float | None) -> float | None:
+    """Like `_as_float`, but distinguishes a key that's simply missing (use
+    `default`) from one that's present but empty — the user explicitly
+    cleared it, which is preserved as None rather than snapping back."""
+    if key not in raw:
+        return default
+    return _as_float(raw[key], None)
+
+
 def _as_time(value: Any) -> str | None:
     """Normalise a HH:MM string."""
     if not isinstance(value, str):
@@ -106,11 +118,15 @@ def _normalise_slot(raw: Any) -> dict | None:
     days = [d for d in raw.get("days", DAYS) if d in DAYS]
     if not days:
         days = list(DAYS)
+    mode = raw.get("mode")
+    if mode not in SCHEDULE_SLOT_MODES:
+        mode = SCHEDULE_SLOT_MODE_AUTO
     slot = {
         "id": raw.get("id") or _new_id("slot"),
         "start": start,
         "temp": round(temp, 1),
         "days": days,
+        "mode": mode,
         # Per-slot grace period; None inherits the general default.
         "grace_minutes": _as_int(raw.get("grace_minutes"), None),
     }
@@ -241,10 +257,18 @@ def _normalise_room(raw: Any, ac_unit_ids: set[str]) -> dict | None:
         "current_temp_entity": _as_entity(raw.get("current_temp_entity")),
         "window_entities": _as_entity_list(raw.get("window_entities")),
         "radiator_entities": _as_entity_list(raw.get("radiator_entities")),
+        # True when the room has a radiator CozyNomics can't control (no
+        # smart TRV/valve) — a human has to open/close it by hand. Independent
+        # of radiator_entities; the coordinator only falls back to this when
+        # that list is empty, so having both set is harmless, not ambiguous.
+        "manual_radiator": bool(raw.get("manual_radiator", False)),
         "ac_unit_ids": units,
         # None on any of these means "inherit the global default".
         "comfort_band": _as_float(raw.get("comfort_band"), None),
         "window_override_minutes": _as_int(raw.get("window_override_minutes"), None),
+        # Floor temperature for this room's own "off" slots; None inherits
+        # general.default_min_temp.
+        "min_temp": _as_float(raw.get("min_temp"), None),
         # Schedule: follow the global one, or define room-specific slots.
         "use_global_schedule": bool(raw.get("use_global_schedule", True)),
         "schedule": _normalise_schedule(raw.get("schedule")),
@@ -290,6 +314,9 @@ def _normalise_general(raw: Any) -> dict:
         raw.get("default_window_override_minutes"),
         DEFAULT_GENERAL["default_window_override_minutes"],
     )
+    general["default_min_temp"] = _as_optional_float(
+        raw, "default_min_temp", DEFAULT_GENERAL["default_min_temp"]
+    )
     return general
 
 
@@ -327,6 +354,22 @@ def _normalise_boiler(raw: Any) -> dict:
     return boiler
 
 
+def _normalise_notification_rule(raw: Any) -> dict | None:
+    """One 'notify this person about this kind of event' rule."""
+    if not isinstance(raw, dict):
+        return None
+    person = _as_entity(raw.get("person_entity_id"))
+    event_type = raw.get("event_type")
+    if not person or event_type not in NOTIFICATION_EVENT_TYPES:
+        return None
+    return {
+        "id": raw.get("id") or _new_id("notif"),
+        "person_entity_id": person,
+        "event_type": event_type,
+        "enabled": bool(raw.get("enabled", True)),
+    }
+
+
 def normalise_config(raw: Any) -> dict:
     """Coerce arbitrary incoming data into a valid, self-consistent config."""
     if not isinstance(raw, dict):
@@ -354,6 +397,14 @@ def normalise_config(raw: Any) -> dict:
 
     rooms = [r for r in (_normalise_room(r, ac_unit_ids) for r in raw.get("rooms", [])) if r]
 
+    notification_rules = [
+        r
+        for r in (
+            _normalise_notification_rule(r) for r in raw.get("notification_rules", [])
+        )
+        if r
+    ]
+
     return {
         "version": STORAGE_VERSION,
         "general": _normalise_general(raw.get("general")),
@@ -362,6 +413,7 @@ def normalise_config(raw: Any) -> dict:
         "ac_units": ac_units,
         "boiler": _normalise_boiler(raw.get("boiler")),
         "rooms": rooms,
+        "notification_rules": notification_rules,
     }
 
 

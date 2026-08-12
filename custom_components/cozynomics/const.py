@@ -20,7 +20,7 @@ STORAGE_KEY = f"{DOMAIN}.config"
 STORAGE_VERSION = 1
 
 # Entity platforms this integration provides
-PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR]
+PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR, Platform.BINARY_SENSOR]
 
 # Room modes
 MODE_OFF = "off"
@@ -91,6 +91,13 @@ PRICE_SOURCES = [PRICE_SOURCE_NONE, PRICE_SOURCE_ENTITY, PRICE_SOURCE_STATIC]
 
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
+# A schedule slot either asks for a normal target temperature, or switches
+# climate control off for its window (e.g. while the home is expected to be
+# empty). Adding a new slot behaviour later is adding an id here.
+SCHEDULE_SLOT_MODE_AUTO = "auto"
+SCHEDULE_SLOT_MODE_OFF = "off"
+SCHEDULE_SLOT_MODES = [SCHEDULE_SLOT_MODE_AUTO, SCHEDULE_SLOT_MODE_OFF]
+
 DEFAULT_GENERAL: dict = {
     # Gas
     "gas_usage_source": SOURCE_ENERGY,
@@ -110,6 +117,10 @@ DEFAULT_GENERAL: dict = {
     "default_comfort_band": 0.4,
     "default_grace_minutes": 120,
     "default_window_override_minutes": 120,
+    # Floor temperature kept while a schedule slot is set to "off" — guards
+    # against frozen pipes and against the home getting so cold that heating
+    # it back up is expensive. None disables the floor entirely.
+    "default_min_temp": 5.0,
 }
 
 DEFAULT_CONFIG: dict = {
@@ -120,6 +131,7 @@ DEFAULT_CONFIG: dict = {
     "ac_units": [],
     "boiler": dict(DEFAULT_BOILER),
     "rooms": [],
+    "notification_rules": [],
 }
 
 # Decision loop
@@ -150,9 +162,24 @@ BOILER_STATUS_IDLE = "idle"
 BOILER_STATUS_FIRING = "firing"
 BOILER_STATUS_OPTIONS = [BOILER_STATUS_DISABLED, BOILER_STATUS_IDLE, BOILER_STATUS_FIRING]
 
+# A manual radiator's urgency: the room's only heat source (primary,
+# essential) vs alongside already-commanded smart radiators (supplemental,
+# optional extra heat).
+MANUAL_RADIATOR_PRIMARY = "primary"
+MANUAL_RADIATOR_SUPPLEMENTAL = "supplemental"
+
+# Notification event types — a room's mode/source doesn't change how a
+# person is told about it, so this list is deliberately separate from
+# ROOM_MODES/STATUS_*; adding a new kind of thing to notify about is adding
+# an id here, not a new delivery path.
+NOTIFY_EVENT_MANUAL_RADIATOR = "manual_radiator_action"
+NOTIFY_EVENT_ROOM_BLOCKED = "room_blocked"
+NOTIFICATION_EVENT_TYPES = [NOTIFY_EVENT_MANUAL_RADIATOR, NOTIFY_EVENT_ROOM_BLOCKED]
+
 # Websocket command names
 WS_GET_CONFIG = f"{DOMAIN}/config/get"
 WS_SAVE_CONFIG = f"{DOMAIN}/config/save"
 WS_SUGGESTIONS = f"{DOMAIN}/suggestions"
 WS_BOILER_SUGGESTIONS = f"{DOMAIN}/boiler_suggestions"
 WS_META = f"{DOMAIN}/meta"
+WS_STATUS = f"{DOMAIN}/status"

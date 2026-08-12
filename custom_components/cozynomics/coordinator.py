@@ -22,15 +22,20 @@ from datetime import datetime, timedelta
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 
+from . import notifications, reasoning
 from .const import (
     COORDINATOR_UPDATE_INTERVAL_SECONDS,
     DIRECTION_COOL,
     DIRECTION_HEAT,
     EVENT_DECISION,
+    MANUAL_RADIATOR_PRIMARY,
+    MANUAL_RADIATOR_SUPPLEMENTAL,
     MODE_AC,
     MODE_AUTO,
     MODE_BOILER,
     MODE_OFF,
+    NOTIFY_EVENT_MANUAL_RADIATOR,
+    NOTIFY_EVENT_ROOM_BLOCKED,
     SOURCE_AC,
     SOURCE_BOILER,
 )
@@ -55,7 +60,19 @@ class RoomDecision:
     source: str | None = None  # boiler | ac | None, after arbitration
     ac_unit_ids: list[str] = field(default_factory=list)
     radiator_entities: list[str] = field(default_factory=list)
+    manual_radiator: bool = False  # room has a radiator CozyNomics can't control
+    manual_radiator_needed: bool = False  # true this cycle: someone should open it by hand
+    # "primary": the manual radiator is this room's only heat source this
+    # cycle (radiator_entities is empty) — essential. "supplemental": the
+    # room also has smart radiator_entities already being commanded, and the
+    # manual one is just extra/optional heat — worth mentioning, lower
+    # priority. None when manual_radiator_needed is False.
+    manual_radiator_priority: str | None = None
     note: str = ""
+    # The two fields below are derived from everything above, filled in by
+    # `_compute_reasoning` once arbitration has had its say — see reasoning.py.
+    reason: str = ""  # the human sentence explaining `source`/`note` above
+    blocked: bool = False  # room wants a direction but nothing is serving it
 
 
 @dataclass
@@ -207,11 +224,35 @@ class CozyNomicsCoordinator:
         previous = self.room_decisions
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
+        self._compute_reasoning(decisions)
         self.room_decisions = {d.room_id: d for d in decisions}
         contexts = self._fire_decision_events(previous, decisions)
         await self._drive_ac(config, decisions, contexts)
         self.boiler_status = await self._drive_boiler(config, decisions, contexts)
         self._notify_listeners()
+
+    # -- Reasoning ------------------------------------------------------------
+
+    def _compute_reasoning(self, decisions: list[RoomDecision]) -> None:
+        """Fill in `reason`/`blocked` for every room now that arbitration has
+        had its say — this is what the Reasoning and Attention-needed
+        entities (sensor.py/binary_sensor.py) read every cycle, steady
+        state, independent of whether anything changed since last time (see
+        `_fire_decision_events` below for the edge-triggered Logbook/
+        notification side of the same facts)."""
+        for decision in decisions:
+            decision.blocked = reasoning.is_blocked(decision.direction, decision.source)
+            decision.reason = reasoning.describe(
+                mode=decision.mode,
+                window_open=decision.window_open,
+                source=decision.source,
+                direction=decision.direction,
+                target=decision.target,
+                current=decision.current,
+                note=decision.note,
+                manual_radiator_needed=decision.manual_radiator_needed,
+                manual_radiator_priority=decision.manual_radiator_priority,
+            )
 
     # -- Logbook reasoning --------------------------------------------------
 
@@ -235,8 +276,52 @@ class CozyNomicsCoordinator:
             prev_key = (
                 (prev.mode, prev.source, prev.direction, prev.window_open) if prev else None
             )
+            prev_manual_needed = prev.manual_radiator_needed if prev else False
+            prev_blocked = prev.blocked if prev else False
             if key == prev_key:
                 continue
+
+            if decision.blocked != prev_blocked:
+                if decision.blocked:
+                    message = f"{decision.name} can't reach its target right now — {decision.reason}."
+                    title = "CozyNomics (blocked)"
+                else:
+                    message = f"{decision.name} is back on track: {decision.reason}."
+                    title = "CozyNomics"
+                self._hass.async_create_task(
+                    notifications.async_dispatch(
+                        self._hass,
+                        self._store,
+                        NOTIFY_EVENT_ROOM_BLOCKED,
+                        message,
+                        title=title,
+                        key=decision.room_id,
+                    ),
+                    f"cozynomics_notify_blocked_{decision.room_id}",
+                )
+
+            if decision.manual_radiator_needed != prev_manual_needed:
+                supplemental = decision.manual_radiator_priority == MANUAL_RADIATOR_SUPPLEMENTAL
+                if decision.manual_radiator_needed:
+                    message = (
+                        f"{decision.name} could use extra heat from its manual radiator too, if you'd like."
+                        if supplemental
+                        else f"Open the radiator in {decision.name} by hand — CozyNomics can't control it."
+                    )
+                else:
+                    message = f"You can close the radiator in {decision.name} now."
+                title = "CozyNomics (optional)" if supplemental else "CozyNomics"
+                self._hass.async_create_task(
+                    notifications.async_dispatch(
+                        self._hass,
+                        self._store,
+                        NOTIFY_EVENT_MANUAL_RADIATOR,
+                        message,
+                        title=title,
+                        key=decision.room_id,
+                    ),
+                    f"cozynomics_notify_{decision.room_id}",
+                )
 
             ctx = Context()
             contexts[decision.room_id] = ctx
@@ -253,6 +338,9 @@ class CozyNomicsCoordinator:
                     "current": decision.current,
                     "window_open": decision.window_open,
                     "note": decision.note,
+                    "manual_radiator_needed": decision.manual_radiator_needed,
+                    "manual_radiator_needed_prev": prev_manual_needed,
+                    "manual_radiator_priority": decision.manual_radiator_priority,
                 },
                 context=ctx,
             )
@@ -281,6 +369,7 @@ class CozyNomicsCoordinator:
                 thermostat_entity=room.get("thermostat_entity"),
                 ac_unit_ids=list(room.get("ac_unit_ids", [])),
                 radiator_entities=list(room.get("radiator_entities", [])),
+                manual_radiator=bool(room.get("manual_radiator", False)),
             )
             decisions.append(decision)
 
@@ -316,7 +405,15 @@ class CozyNomicsCoordinator:
                 )
                 continue
 
-            has_radiator = bool(decision.radiator_entities) and boiler_available
+            # A manual radiator can still receive heat from the boiler — it
+            # just needs a person to open the valve, rather than a service
+            # call — so it counts as "has a radiator" the same as a smart one
+            # for every routing decision below; only the driver step (which
+            # only ever touches radiator_entities) and manual_radiator_needed
+            # below know the difference.
+            has_radiator = (
+                bool(decision.radiator_entities) or decision.manual_radiator
+            ) and boiler_available
             has_ac = bool(decision.ac_unit_ids)
 
             # The thermostat's own preset (physical or virtual) speaks
@@ -362,6 +459,14 @@ class CozyNomicsCoordinator:
                         decision.note = "cooling is always via the AC — the boiler can't cool"
                     else:
                         decision.note = "nothing capable is wired up for this request"
+
+            if decision.source == SOURCE_BOILER and decision.manual_radiator:
+                decision.manual_radiator_needed = True
+                decision.manual_radiator_priority = (
+                    MANUAL_RADIATOR_SUPPLEMENTAL
+                    if decision.radiator_entities
+                    else MANUAL_RADIATOR_PRIMARY
+                )
 
         return decisions
 
@@ -451,12 +556,19 @@ class CozyNomicsCoordinator:
                 decision.source = None
                 if (
                     decision.direction == DIRECTION_HEAT
-                    and decision.radiator_entities
+                    and (decision.radiator_entities or decision.manual_radiator)
                     and boiler_available
                     and decision.mode in (MODE_AUTO, MODE_BOILER)
                 ):
                     decision.source = SOURCE_BOILER
                     decision.note = "lost the shared AC unit to a room with a conflicting request"
+                    if decision.manual_radiator:
+                        decision.manual_radiator_needed = True
+                        decision.manual_radiator_priority = (
+                            MANUAL_RADIATOR_SUPPLEMENTAL
+                            if decision.radiator_entities
+                            else MANUAL_RADIATOR_PRIMARY
+                        )
                 else:
                     decision.note = "lost the shared AC unit to a room with a conflicting request, and nothing else is wired up here"
                 _LOGGER.info(

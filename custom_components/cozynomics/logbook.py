@@ -23,53 +23,27 @@ from homeassistant.components.logbook import (
 )
 from homeassistant.core import HomeAssistant, callback
 
-from .const import DIRECTION_HEAT, DOMAIN, EVENT_DECISION, MODE_OFF, SOURCE_AC, SOURCE_BOILER
+from . import reasoning
+from .const import DOMAIN, EVENT_DECISION
 
 
 def _reason_message(data: dict[str, Any]) -> str:
-    """Turn the raw facts a decision was fired with into a sentence.
-
-    Deliberately built from raw facts (source/direction/target/current/note)
-    rather than a pre-formatted string from the coordinator, so richer
-    reasoning — the cost estimator's projected €/hour comparison, once it
-    exists — can extend this one place without changing what gets fired.
-    """
-    if data.get("mode") == MODE_OFF:
-        return "turned off"
-    if data.get("window_open"):
-        return "paused — a window is open"
-
-    source = data.get("source")
-    direction = data.get("direction")
-    target = data.get("target")
-    current = data.get("current")
-    note = data.get("note") or ""
-
-    temps = (
-        f" ({current:.1f}°C → {target:.1f}°C)"
-        if isinstance(target, (int, float)) and isinstance(current, (int, float))
-        else ""
+    """Turn the raw facts a decision was fired with into a sentence — the
+    Logbook replays this from stored event data (hence keyword args, not a
+    live RoomDecision), so the sentence-building itself lives in
+    reasoning.py where the room Reasoning sensor can share it."""
+    return reasoning.describe(
+        mode=data.get("mode"),
+        window_open=bool(data.get("window_open")),
+        source=data.get("source"),
+        direction=data.get("direction"),
+        target=data.get("target"),
+        current=data.get("current"),
+        note=data.get("note"),
+        manual_radiator_needed=bool(data.get("manual_radiator_needed")),
+        manual_radiator_priority=data.get("manual_radiator_priority"),
+        manual_radiator_needed_prev=bool(data.get("manual_radiator_needed_prev")),
     )
-
-    if source == SOURCE_BOILER:
-        message = f"heating via the boiler{temps}"
-        if note:
-            message = f"{message} — {note}"
-    elif source == SOURCE_AC:
-        verb = "heating" if direction == DIRECTION_HEAT else "cooling"
-        message = f"{verb} via the AC unit{temps}"
-        if note:
-            message = f"{message} — {note}"
-    elif direction is None:
-        message = "reached target — comfort satisfied, nothing running"
-    else:
-        # Nothing is being commanded, but there's a specific reason why
-        # (forced to a source that isn't wired up, no capable device at
-        # all) — `note` already spells it out, so use it directly rather
-        # than a generic fallback.
-        message = note or f"wants to {direction} but nothing capable is wired up for this room"
-
-    return message
 
 
 @callback

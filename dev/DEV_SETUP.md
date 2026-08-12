@@ -57,6 +57,9 @@ First run only, in the browser:
 1. Open <http://localhost:8123> and finish onboarding (create a local
    account — name and location don't matter, the simulated house has its
    own).
+2. Login
+user: climonomics
+pass: admin
 2. **Settings → Devices & services → Add integration → MQTT.** Broker:
    `mosquitto`, port `1883`, leave username/password empty. Home Assistant
    dropped YAML configuration for the broker connection itself a while ago,

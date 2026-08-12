@@ -40,6 +40,17 @@ from .store import ConfigStore
 
 _LOGGER = logging.getLogger(__name__)
 
+# HA rejects a sensor state longer than this; reasoning sentences are
+# normally well under it, but nothing stops a very verbose `note` (or, once
+# it exists, a cost-estimator comparison) from crossing it one day.
+_MAX_STATE_LENGTH = 255
+
+
+def _truncated(message: str) -> str:
+    if len(message) <= _MAX_STATE_LENGTH:
+        return message
+    return message[: _MAX_STATE_LENGTH - 1] + "…"
+
 
 def _room_status(decision: RoomDecision | None) -> str:
     if decision is None:
@@ -90,7 +101,93 @@ class CozyNomicsRoomStatusSensor(SensorEntity):
             "direction": decision.direction if decision else None,
             "window_open": decision.window_open if decision else False,
             "note": decision.note if decision else "",
+            "manual_radiator_needed": decision.manual_radiator_needed if decision else False,
+            "manual_radiator_priority": decision.manual_radiator_priority if decision else None,
         }
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+
+class CozyNomicsRoomReasoningSensor(SensorEntity):
+    """The latest human-readable explanation for what this room's decision
+    is and why — the same sentence the Logbook shows (see reasoning.py), but
+    always reflecting what's true right now rather than a point-in-time
+    event a person has to go dig up. Meant to be dropped straight onto a
+    dashboard, and later read by an ESP32-based thermostat over the same
+    state it already exposes to everything else."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Reasoning"
+    _attr_should_poll = False
+    _attr_icon = "mdi:message-text-outline"
+
+    def __init__(self, room_id: str, room_name: str) -> None:
+        self._room_id = room_id
+        self._attr_unique_id = f"{DOMAIN}_room_reasoning_{room_id}"
+        self._attr_native_value: str | None = None
+        self._attr_extra_state_attributes: dict = {}
+        self.update_room(room_name, write_state=False)
+
+    def update_room(self, room_name: str, *, write_state: bool = True) -> None:
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"room_{self._room_id}")},
+            name=room_name or "Room",
+            manufacturer=NAME,
+            model="Room",
+        )
+        if write_state and self.hass is not None:
+            self.async_write_ha_state()
+
+    @callback
+    def update_from_decision(self, decision: RoomDecision | None) -> None:
+        self._attr_native_value = _truncated(decision.reason if decision else "unavailable")
+        self._attr_extra_state_attributes = {
+            # High priority: this room can't do anything about its requested
+            # setpoint right now — see `binary_sensor.*_attention_needed`
+            # for the same fact as a colour-coded HA entity.
+            "priority": "high" if decision and decision.blocked else "normal",
+            "blocked": decision.blocked if decision else False,
+            "source": decision.source if decision else None,
+            "direction": decision.direction if decision else None,
+        }
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+
+class CozyNomicsSystemReasoningSensor(SensorEntity):
+    """One place to see whether anything in the house needs a person's
+    attention, without opening every room individually — the equivalent of
+    the per-room Reasoning sensor above, but for whatever's true across all
+    of them at once (see `binary_sensor.cozynomics_system_attention_needed`
+    for the colour-coded version)."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Reasoning"
+    _attr_should_poll = False
+    _attr_icon = "mdi:home-alert-outline"
+    _attr_unique_id = f"{DOMAIN}_system_reasoning"
+    _attr_device_info = DeviceInfo(
+        identifiers={(DOMAIN, "system")}, name=NAME, manufacturer=NAME, model="System"
+    )
+
+    def __init__(self) -> None:
+        self._attr_native_value = "Starting up…"
+        self._attr_extra_state_attributes: dict = {"blocked_room_ids": []}
+
+    @callback
+    def update_from_decisions(self, decisions: list[RoomDecision]) -> None:
+        blocked = [d for d in decisions if d.blocked]
+        if not decisions:
+            message = "No rooms configured yet."
+        elif not blocked:
+            message = "All rooms are being served as requested."
+        elif len(blocked) == 1:
+            message = f"{blocked[0].name} needs attention — {blocked[0].reason}."
+        else:
+            names = ", ".join(d.name for d in blocked)
+            message = f"{len(blocked)} rooms need attention: {names}."
+        self._attr_native_value = _truncated(message)
+        self._attr_extra_state_attributes = {"blocked_room_ids": [d.room_id for d in blocked]}
         if self.hass is not None:
             self.async_write_ha_state()
 
@@ -138,7 +235,9 @@ class _StatusSensorManager:
         self._coordinator = coordinator
         self._async_add_entities = async_add_entities
         self._room_entities: dict[str, CozyNomicsRoomStatusSensor] = {}
+        self._room_reasoning_entities: dict[str, CozyNomicsRoomReasoningSensor] = {}
         self._boiler_entity: CozyNomicsBoilerStatusSensor | None = None
+        self._system_reasoning_entity: CozyNomicsSystemReasoningSensor | None = None
 
     @callback
     def sync_config(self, config: dict) -> None:
@@ -151,16 +250,25 @@ class _StatusSensorManager:
                     entity.async_remove(force_remove=True),
                     f"cozynomics_remove_room_status_{room_id}",
                 )
+                reasoning_entity = self._room_reasoning_entities.pop(room_id)
+                self._hass.async_create_task(
+                    reasoning_entity.async_remove(force_remove=True),
+                    f"cozynomics_remove_room_reasoning_{room_id}",
+                )
 
         new_entities: list[SensorEntity] = []
         for room_id, room in wanted.items():
             existing = self._room_entities.get(room_id)
             if existing is not None:
                 existing.update_room(room.get("name", room_id))
+                self._room_reasoning_entities[room_id].update_room(room.get("name", room_id))
             else:
                 entity = CozyNomicsRoomStatusSensor(room_id, room.get("name", room_id))
                 self._room_entities[room_id] = entity
                 new_entities.append(entity)
+                reasoning_entity = CozyNomicsRoomReasoningSensor(room_id, room.get("name", room_id))
+                self._room_reasoning_entities[room_id] = reasoning_entity
+                new_entities.append(reasoning_entity)
 
         boiler_enabled = bool(config.get("boiler", {}).get("enabled"))
         if boiler_enabled and self._boiler_entity is None:
@@ -173,6 +281,10 @@ class _StatusSensorManager:
                 stale.async_remove(force_remove=True), "cozynomics_remove_boiler_status"
             )
 
+        if self._system_reasoning_entity is None:
+            self._system_reasoning_entity = CozyNomicsSystemReasoningSensor()
+            new_entities.append(self._system_reasoning_entity)
+
         if new_entities:
             self._async_add_entities(new_entities)
 
@@ -181,9 +293,15 @@ class _StatusSensorManager:
     @callback
     def sync_state(self) -> None:
         for room_id, entity in self._room_entities.items():
-            entity.update_from_decision(self._coordinator.room_decisions.get(room_id))
+            decision = self._coordinator.room_decisions.get(room_id)
+            entity.update_from_decision(decision)
+            self._room_reasoning_entities[room_id].update_from_decision(decision)
         if self._boiler_entity is not None:
             self._boiler_entity.update_from_status(self._coordinator.boiler_status)
+        if self._system_reasoning_entity is not None:
+            self._system_reasoning_entity.update_from_decisions(
+                list(self._coordinator.room_decisions.values())
+            )
 
 
 async def async_setup_entry(

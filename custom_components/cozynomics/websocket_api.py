@@ -17,6 +17,7 @@ from .const import (
     WS_GET_CONFIG,
     WS_META,
     WS_SAVE_CONFIG,
+    WS_STATUS,
     WS_SUGGESTIONS,
 )
 from .discovery import (
@@ -25,6 +26,7 @@ from .discovery import (
     boiler_suggestions,
     build_suggestions,
     entity_index,
+    person_list,
 )
 
 
@@ -90,8 +92,40 @@ async def ws_meta(hass: HomeAssistant, connection, msg) -> None:
             "areas": area_list(hass),
             "entities": entity_index(hass),
             "energy": await async_energy_defaults(hass),
+            "persons": person_list(hass),
         },
     )
+
+
+@websocket_api.websocket_command({vol.Required("type"): WS_STATUS})
+@websocket_api.require_admin
+@callback
+def ws_status(hass: HomeAssistant, connection, msg) -> None:
+    """What the coordinator decided, live — for the panel's dashboard and
+    action-needed banners. Read-only, purely observational."""
+    coordinator = hass.data.get(DOMAIN, {}).get("coordinator")
+    if coordinator is None:
+        connection.send_result(msg["id"], {"rooms": {}, "boiler": None})
+        return
+
+    rooms = {
+        room_id: {
+            "source": d.source,
+            "direction": d.direction,
+            "target": d.target,
+            "current": d.current,
+            "window_open": d.window_open,
+            "note": d.note,
+            "manual_radiator_needed": d.manual_radiator_needed,
+            "manual_radiator_priority": d.manual_radiator_priority,
+        }
+        for room_id, d in coordinator.room_decisions.items()
+    }
+    boiler = None
+    status = coordinator.boiler_status
+    if status is not None:
+        boiler = {"enabled": status.enabled, "firing": status.firing, "room_ids": status.room_ids}
+    connection.send_result(msg["id"], {"rooms": rooms, "boiler": boiler})
 
 
 @callback
@@ -101,3 +135,4 @@ def async_register(hass: HomeAssistant) -> None:
     websocket_api.async_register_command(hass, ws_suggestions)
     websocket_api.async_register_command(hass, ws_boiler_suggestions)
     websocket_api.async_register_command(hass, ws_meta)
+    websocket_api.async_register_command(hass, ws_status)

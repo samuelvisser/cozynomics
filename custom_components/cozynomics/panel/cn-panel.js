@@ -16,6 +16,12 @@ const MODES = [
   { id: "auto", label: "Auto", hint: "Pick whichever is cheaper right now" },
 ];
 
+// Mirrors SCHEDULE_SLOT_MODES in const.py.
+const SLOT_MODES = [
+  { id: "auto", label: "Auto" },
+  { id: "off", label: "Off" },
+];
+
 // Mirrors const.py: a room's thermostat is either an entity the user already
 // has, or one CozyNomics generates and manages itself.
 const THERMOSTAT_SOURCE_EXISTING = "existing";
@@ -39,6 +45,22 @@ const BOILER_PROTOCOLS = [
     id: "generic",
     label: "Generic",
     hint: "A plain on/off boiler behind a switch or basic thermostat, with no extra telemetry.",
+  },
+];
+
+// Mirrors NOTIFICATION_EVENT_TYPES in const.py. Adding a new kind of thing to
+// notify about is adding an entry here plus in const.py — the delivery
+// mechanism (notifications.py) and this page's layout don't change.
+const NOTIFICATION_EVENT_TYPES = [
+  {
+    id: "manual_radiator_action",
+    label: "Open/close a manual radiator",
+    hint: "A room's radiator isn't smart and needs a person to open or close it by hand.",
+  },
+  {
+    id: "room_blocked",
+    label: "Room blocked",
+    hint: "A room can't do anything about its requested setpoint right now — e.g. it lost a shared AC unit to another room and has no radiator to fall back on.",
   },
 ];
 
@@ -495,6 +517,7 @@ const EMPTY_CONFIG = {
   ac_units: [],
   boiler: {},
   rooms: [],
+  notification_rules: [],
 };
 
 /* --------------------------------------------------------------- element */
@@ -514,7 +537,12 @@ class CnPanel extends HTMLElement {
 
     this.config = clone(EMPTY_CONFIG);
     this.saved = clone(EMPTY_CONFIG);
-    this.meta = { areas: [], entities: [], energy: { available: false } };
+    this.meta = { areas: [], entities: [], energy: { available: false }, persons: [] };
+    // Live coordinator output — refreshed on a timer, not part of the saved
+    // config. Used only to show what's happening right now (e.g. "open this
+    // room's radiator by hand"), never written back.
+    this.status = { rooms: {}, boiler: null };
+    this._statusTimer = null;
 
     this.view = "dashboard";
     this.openRoom = null;
@@ -542,6 +570,12 @@ class CnPanel extends HTMLElement {
     this.shadowRoot.addEventListener("input", (e) => this._onInput(e));
     this.shadowRoot.addEventListener("change", (e) => this._onInput(e));
     this.render();
+    this._statusTimer = setInterval(() => this._loadStatus(), 30000);
+  }
+
+  disconnectedCallback() {
+    if (this._statusTimer) clearInterval(this._statusTimer);
+    this._statusTimer = null;
   }
 
   /* ------------------------------------------------------------ data io */
@@ -569,6 +603,25 @@ class CnPanel extends HTMLElement {
     } finally {
       this._loading = false;
       this.render();
+    }
+    this._loadStatus();
+  }
+
+  /** Live coordinator output, polled on a timer — never blocks or shows an
+   *  error state; a stale/missing status just means the banners don't
+   *  update, not that the panel is broken. */
+  async _loadStatus() {
+    try {
+      const next = await this._ws({ type: "cozynomics/status" });
+      const changed = JSON.stringify(next) !== JSON.stringify(this.status);
+      this.status = next;
+      // Skip the re-render when nothing changed — this runs on a timer, and
+      // a full innerHTML re-render mid-poll would otherwise interrupt
+      // whatever the user's doing (typing, an open dropdown) every ~30s for
+      // no reason.
+      if (changed) this.render();
+    } catch (err) {
+      // best-effort; keep whatever status we last had
     }
   }
 
@@ -805,6 +858,7 @@ class CnPanel extends HTMLElement {
         ${item("ac", "AC units", (c.ac_units || []).length)}
         ${item("boiler", "Boiler")}
         ${item("schedule", "Schedule", (c.global_schedule || []).length)}
+        ${item("notifications", "Notifications", (c.notification_rules || []).length)}
       </div>
     </nav>`;
   }
@@ -838,6 +892,8 @@ class CnPanel extends HTMLElement {
         return this._pageBoiler();
       case "schedule":
         return this._pageSchedule();
+      case "notifications":
+        return this._pageNotifications();
       default:
         return this._pageDashboard();
     }
@@ -955,6 +1011,15 @@ class CnPanel extends HTMLElement {
         </td>
       </tr>`;
 
+    const needsManualRadiator = rooms
+      .map((r) => ({ room: r, status: this.status.rooms[r.id] || {} }))
+      .filter((x) => x.status.manual_radiator_needed)
+      // Primary (this room's only heat source) before supplemental (extra,
+      // optional heat) — the urgent ones shouldn't get buried below FYIs.
+      .sort((a, b) => (a.status.manual_radiator_priority === "primary" ? -1 : 1)
+        - (b.status.manual_radiator_priority === "primary" ? -1 : 1));
+    const anyPrimary = needsManualRadiator.some((x) => x.status.manual_radiator_priority === "primary");
+
     return `
       <div class="pagehead">
         <div class="eyebrow">Overview</div>
@@ -963,6 +1028,40 @@ class CnPanel extends HTMLElement {
         what you spent, what the cheaper option would have cost, and which rooms
         drove the difference.</p>
       </div>
+
+      ${
+        needsManualRadiator.length
+          ? `<div class="card" style="border-color:${anyPrimary ? "var(--ember)" : "var(--rule)"}">
+              <header><h3>${anyPrimary ? "Action needed" : "Optional — extra heat available"}</h3>
+                <span class="sub" style="color:var(--ember)">${needsManualRadiator.length}</span></header>
+              <div class="body">
+                <table class="ledger"><tbody>
+                  ${needsManualRadiator
+                    .map(({ room: r, status: s }) => {
+                      const supplemental = s.manual_radiator_priority !== "primary";
+                      return `<tr>
+                        <td class="num" style="width:1%;color:var(--ember)">${supplemental ? "·" : "⚠"}</td>
+                        <td><strong style="font-weight:600">${
+                          supplemental
+                            ? `${esc(r.name)} could use extra heat from its manual radiator too`
+                            : `Be sure to open the radiator in ${esc(r.name)}`
+                        }</strong>
+                          <div class="help" style="margin:0">${
+                            supplemental
+                              ? "Optional — this room's smart radiators are already handling it."
+                              : "It isn't smart — CozyNomics can't open it for you."
+                          }</div></td>
+                        <td style="width:1%;text-align:right">
+                          <button class="btn tiny" data-nav="rooms">Review</button>
+                        </td>
+                      </tr>`;
+                    })
+                    .join("")}
+                </tbody></table>
+              </div>
+            </div>`
+          : ""
+      }
 
       <div class="card">
         <header><h3>Cost savings</h3><span class="sub">not yet available</span></header>
@@ -1299,10 +1398,21 @@ class CnPanel extends HTMLElement {
       ? `${room.areas.length} area${room.areas.length === 1 ? "" : "s"}`
       : "no areas";
 
+    const roomStatus = this.status.rooms[room.id] || {};
+    const needsManualRadiator = !!roomStatus.manual_radiator_needed;
+    const manualIsSupplemental = roomStatus.manual_radiator_priority !== "primary";
+
     return `<div class="card">
       <button class="roomhead" data-toggle-room="${esc(room.id)}">
         <span class="rname">${esc(room.name || "Untitled room")}</span>
         <span class="rmeta">
+          ${
+            needsManualRadiator
+              ? manualIsSupplemental
+                ? `<span class="modetag" title="Optional extra heat — this room's smart radiators are already running">· extra radiator</span>`
+                : `<span class="modetag boiler" title="Open this room's radiator by hand">⚠ open radiator</span>`
+              : ""
+          }
           <span class="modetag ${esc(room.mode)}">${esc(room.mode)}</span>
           <span>${esc(areaNote)}</span>
           <span>${assigned} linked</span>
@@ -1424,11 +1534,33 @@ class CnPanel extends HTMLElement {
       <div class="slot">
         <div class="slothead"><strong>Radiators</strong>
           <span class="tag">boiler side</span></div>
-        <div class="help">Leave empty if this room has no radiators — an AC-only room
-        is a perfectly valid setup.</div>
+        <div class="help">Smart radiators/TRVs CozyNomics can turn on and off directly.
+        Leave empty if this room has none of those — an AC-only room is a perfectly
+        valid setup.</div>
         ${this._multiEntityField(room, "radiator_entities", "climate.living_room_radiator", {
           role: "radiator",
         })}
+        <div class="chips" style="margin-top:8px">
+          <button class="chip" aria-pressed="${!!room.manual_radiator}"
+            data-boolpath="rooms.${room.id}.manual_radiator">
+            ${
+              (room.radiator_entities || []).length
+                ? "This room also has a plain, non-smart radiator"
+                : "This room has a radiator, but it isn't smart — I'll open/close it by hand"
+            }
+          </button>
+        </div>
+        ${
+          room.manual_radiator
+            ? `<div class="help">No entity needed for this one. When the boiler is heating this
+              room, CozyNomics will tell you to open it — on the Dashboard and in the Logbook —
+              since it can't do that for you.${
+                (room.radiator_entities || []).length
+                  ? " Since this room already has smart radiators doing the main work, that'll show up as a lower-priority, optional suggestion rather than something urgent."
+                  : ""
+              }</div>`
+            : ""
+        }
       </div>
 
       <div class="slot">
@@ -1878,14 +2010,26 @@ class CnPanel extends HTMLElement {
   }
 
   _slotTable(slots, { scope }) {
+    const isGlobal = scope === "global";
+    const room = isGlobal ? null : (this.config.rooms || []).find((r) => r.id === scope);
+    const hasOffSlot = slots.some((s) => s.mode === "off");
+    const globalMinTemp = this.config.general?.default_min_temp;
+    const effectiveMinTemp = isGlobal ? globalMinTemp : (room?.min_temp ?? globalMinTemp);
+
     const rows = slots
       .map(
         (s) => `<tr>
           <td class="num"><input type="time" data-slot="${esc(s.id)}" data-scope="${esc(scope)}"
             data-field="start" value="${esc(s.start)}"></td>
-          <td class="num"><input type="number" step="0.5" min="5" max="35"
-            data-slot="${esc(s.id)}" data-scope="${esc(scope)}" data-field="temp"
-            value="${esc(s.temp)}"></td>
+          <td class="num">${
+            s.mode === "off"
+              ? `<input type="number" value="${effectiveMinTemp != null ? esc(effectiveMinTemp) : ""}"
+                  disabled title="Minimum temp while off — this slot's own target
+                  stays saved but is ignored while off" style="opacity:0.5">`
+              : `<input type="number" step="0.5" min="5" max="35"
+                  data-slot="${esc(s.id)}" data-scope="${esc(scope)}" data-field="temp"
+                  value="${esc(s.temp)}">`
+          }</td>
           <td><div class="daybar">
             ${DAYS.map(
               (d) => `<button class="daybtn" aria-pressed="${(s.days || []).includes(d)}"
@@ -1893,6 +2037,13 @@ class CnPanel extends HTMLElement {
                 title="${esc(d)}">${DAY_LABEL[d]}</button>`
             ).join("")}
           </div></td>
+          <td><select data-slot="${esc(s.id)}" data-scope="${esc(scope)}" data-field="mode"
+              data-rerender="1">
+            ${SLOT_MODES.map(
+              (m) => `<option value="${m.id}" ${(s.mode || "auto") === m.id ? "selected" : ""}>
+                ${m.label}</option>`
+            ).join("")}
+          </select></td>
           <td class="num"><input type="number" step="5" min="0"
             placeholder="${esc(this.config.general?.default_grace_minutes ?? 120)}"
             data-slot="${esc(s.id)}" data-scope="${esc(scope)}" data-field="grace_minutes"
@@ -1905,10 +2056,30 @@ class CnPanel extends HTMLElement {
 
     return `
       ${
+        hasOffSlot
+          ? `<div class="field" style="max-width:240px">
+              <label>Min temp while off (°C)</label>
+              <div class="help">Keeps the ${isGlobal ? "home" : "room"} from dropping
+              below this even in an "off" slot — protects pipes and avoids an
+              expensive reheat. Leave blank for no floor.</div>
+              ${
+                isGlobal
+                  ? `<input type="number" step="0.5" min="0" max="15"
+                      placeholder="5" data-path="general.default_min_temp"
+                      value="${esc(globalMinTemp ?? "")}">`
+                  : `<input type="number" step="0.5" min="0" max="15"
+                      placeholder="${globalMinTemp != null ? esc(globalMinTemp) : "none"}"
+                      data-room="${esc(scope)}" data-field="min_temp"
+                      value="${esc(room?.min_temp ?? "")}">`
+              }
+            </div>`
+          : ""
+      }
+      ${
         slots.length
           ? `<table class="ledger">
               <thead><tr>
-                <th>From</th><th>Target °C</th><th>Days</th>
+                <th>From</th><th>Target °C</th><th>Days</th><th>Mode</th>
                 <th title="Blank uses the default">Grace</th><th></th>
               </tr></thead>
               <tbody>${rows}</tbody>
@@ -1918,6 +2089,70 @@ class CnPanel extends HTMLElement {
       }
       <button class="btn ghost" data-act="add-slot" data-scope="${esc(scope)}"
         style="width:100%;margin-top:14px">+ Add a time slot</button>`;
+  }
+
+  /* ------------------------------------------------------- notifications */
+
+  _pageNotifications() {
+    const persons = this.meta.persons || [];
+    const rules = this.config.notification_rules || [];
+    const ruleFor = (personId, eventId) =>
+      rules.find((r) => r.person_entity_id === personId && r.event_type === eventId);
+
+    const rows = persons
+      .map((p) => {
+        const cells = NOTIFICATION_EVENT_TYPES.map((evt) => {
+          const rule = ruleFor(p.entity_id, evt.id);
+          const on = !!(rule && rule.enabled !== false);
+          return `<td style="width:1%;text-align:center">
+            <button class="chip ${on ? "assigned" : ""}" aria-pressed="${on}"
+              data-notify-person="${esc(p.entity_id)}" data-notify-event="${esc(evt.id)}"
+              title="${esc(evt.hint)}">${esc(evt.label)}</button>
+          </td>`;
+        }).join("");
+        return `<tr>
+          <td><strong style="font-weight:600">${esc(p.name)}</strong>
+            ${
+              !p.has_user_id
+                ? `<div class="help" style="margin:0">No Home Assistant user linked — always falls back to an in-app notification</div>`
+                : ""
+            }
+          </td>
+          ${cells}
+        </tr>`;
+      })
+      .join("");
+
+    return `
+      <div class="pagehead">
+        <div class="eyebrow">Settings</div>
+        <h2>Notifications</h2>
+        <p>Pick who hears about what. A person needs the Home Assistant mobile app
+        installed and signed in to get a push notification — anyone without one still
+        gets an in-app notification instead, so nothing opted into is ever silently
+        lost.</p>
+      </div>
+
+      <div class="card">
+        <header><h3>People</h3><span class="sub">${persons.length}</span></header>
+        <div class="body">
+          ${
+            persons.length
+              ? `<table class="ledger">
+                  <thead><tr>
+                    <th>Person</th>
+                    ${NOTIFICATION_EVENT_TYPES.map((e) => `<th>${esc(e.label)}</th>`).join("")}
+                  </tr></thead>
+                  <tbody>${rows}</tbody>
+                </table>`
+              : `<div class="empty">
+                  <strong>No people found</strong>
+                  <p>Add a Person under Home Assistant's own Settings → People first,
+                  then come back here to choose what they get notified about.</p>
+                </div>`
+          }
+        </div>
+      </div>`;
   }
 
   /* ------------------------------------------------------- mutation */
@@ -2024,7 +2259,7 @@ class CnPanel extends HTMLElement {
       const slot = this._slotList(d.scope).find((s) => s.id === d.slot);
       if (!slot) return;
       slot[d.field] = el.type === "number" ? num() : raw;
-      this._touch();
+      this._touch(d.rerender === "1");
     }
   }
 
@@ -2052,12 +2287,36 @@ class CnPanel extends HTMLElement {
       return;
     }
 
-    // ---- chip that flips a boolean at a dotted path (e.g. "boiler.enabled")
+    // ---- chip that flips a boolean at a dotted path (e.g. "boiler.enabled"
+    // or "rooms.<id>.manual_radiator")
     if (d.boolpath) {
       const parts = d.boolpath.split(".");
       if (parts[0] === "boiler") {
         const b = this.config.boiler || (this.config.boiler = {});
         b[parts[1]] = b[parts[1]] !== true;
+      } else if (parts[0] === "rooms") {
+        const room = (this.config.rooms || []).find((r) => r.id === parts[1]);
+        if (room) room[parts[2]] = room[parts[2]] !== true;
+      }
+      this._touch(true);
+      return;
+    }
+
+    // ---- notification preferences: person x event-type toggle matrix
+    if (d.notifyPerson && d.notifyEvent) {
+      const rules = this.config.notification_rules || (this.config.notification_rules = []);
+      const existing = rules.find(
+        (r) => r.person_entity_id === d.notifyPerson && r.event_type === d.notifyEvent
+      );
+      if (existing) {
+        existing.enabled = existing.enabled !== true;
+      } else {
+        rules.push({
+          id: uid("notif"),
+          person_entity_id: d.notifyPerson,
+          event_type: d.notifyEvent,
+          enabled: true,
+        });
       }
       this._touch(true);
       return;
@@ -2080,6 +2339,7 @@ class CnPanel extends HTMLElement {
         current_temp_entity: null,
         window_entities: [],
         radiator_entities: [],
+        manual_radiator: false,
         ac_unit_ids: [],
         comfort_band: null,
         window_override_minutes: null,
@@ -2234,6 +2494,7 @@ class CnPanel extends HTMLElement {
         start: list.length ? "18:00" : "07:00",
         temp: 20,
         days: [...DAYS],
+        mode: "auto",
         grace_minutes: null,
       });
       this._touch(true);

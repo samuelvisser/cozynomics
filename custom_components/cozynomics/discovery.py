@@ -412,6 +412,26 @@ def area_list(hass: HomeAssistant) -> list[dict]:
     return out
 
 
+def person_list(hass: HomeAssistant) -> list[dict]:
+    """Every `person` entity, for the notification preferences picker.
+
+    `has_user_id` flags people with no linked HA user — CozyNomics can never
+    resolve those to a device to notify, only ever the persistent-notification
+    fallback, which is worth surfacing in the UI rather than a silent no-op.
+    """
+    out = []
+    for state in hass.states.async_all("person"):
+        out.append(
+            {
+                "entity_id": state.entity_id,
+                "name": state.attributes.get(ATTR_FRIENDLY_NAME) or state.entity_id,
+                "has_user_id": bool(state.attributes.get("user_id")),
+            }
+        )
+    out.sort(key=lambda p: p["name"].lower())
+    return out
+
+
 def entity_index(hass: HomeAssistant) -> list[dict]:
     """A lightweight index of every entity, for manual entity pickers."""
     ent_reg = er.async_get(hass)

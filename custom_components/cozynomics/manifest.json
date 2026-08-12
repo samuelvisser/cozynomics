@@ -7,7 +7,7 @@
   "codeowners": [],
   "config_flow": true,
   "dependencies": ["http", "frontend", "panel_custom", "websocket_api"],
-  "after_dependencies": ["energy"],
+  "after_dependencies": ["energy", "person", "mobile_app"],
   "integration_type": "hub",
   "iot_class": "local_polling",
   "requirements": []
