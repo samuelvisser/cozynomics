@@ -18,7 +18,6 @@ from typing import Any
 
 from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_FRIENDLY_NAME, ATTR_UNIT_OF_MEASUREMENT
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 
@@ -394,60 +393,3 @@ async def async_energy_defaults(hass: HomeAssistant) -> dict[str, Any]:
                 )
 
     return result
-
-
-def area_list(hass: HomeAssistant) -> list[dict]:
-    """All HA areas, with their floor, for the room composer."""
-    area_reg = ar.async_get(hass)
-    out = []
-    for area in area_reg.async_list_areas():
-        out.append(
-            {
-                "area_id": area.id,
-                "name": area.name,
-                "floor_id": getattr(area, "floor_id", None),
-            }
-        )
-    out.sort(key=lambda a: a["name"].lower())
-    return out
-
-
-def person_list(hass: HomeAssistant) -> list[dict]:
-    """Every `person` entity, for the notification preferences picker.
-
-    `has_user_id` flags people with no linked HA user — CozyNomics can never
-    resolve those to a device to notify, only ever the persistent-notification
-    fallback, which is worth surfacing in the UI rather than a silent no-op.
-    """
-    out = []
-    for state in hass.states.async_all("person"):
-        out.append(
-            {
-                "entity_id": state.entity_id,
-                "name": state.attributes.get(ATTR_FRIENDLY_NAME) or state.entity_id,
-                "has_user_id": bool(state.attributes.get("user_id")),
-            }
-        )
-    out.sort(key=lambda p: p["name"].lower())
-    return out
-
-
-def entity_index(hass: HomeAssistant) -> list[dict]:
-    """A lightweight index of every entity, for manual entity pickers."""
-    ent_reg = er.async_get(hass)
-    out = []
-    for state in hass.states.async_all():
-        entry = ent_reg.async_get(state.entity_id)
-        if entry is not None and entry.disabled_by is not None:
-            continue
-        out.append(
-            {
-                "entity_id": state.entity_id,
-                "name": _name_of(hass, state.entity_id, entry),
-                "domain": state.entity_id.split(".", 1)[0],
-                "device_class": state.attributes.get(ATTR_DEVICE_CLASS),
-                "unit": state.attributes.get(ATTR_UNIT_OF_MEASUREMENT),
-            }
-        )
-    out.sort(key=lambda e: e["entity_id"])
-    return out

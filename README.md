@@ -2,323 +2,195 @@
 
 **Smart comfort without stupid energy bills.**
 
-A Home Assistant custom integration that decides, per room, whether heat should
-come from the boiler or from the AC units — based on what each actually costs to
-run right now.
+A Home Assistant custom integration that decides, per room, where heat should
+come from (the boiler, the AC units, or both) based on what each costs to run
+right now.
 
-This is **v0.1: the configuration foundation**. It ships the data model, the
-entity discovery, and the panel. The decision loop, the thermal model learner and
-the cost estimator build on top of it.
+CozyNomics is built to feel like the rest of Home Assistant:
+
+- **It owns the heating plan.** Each room gets a thermostat, and CozyNomics
+  works out which source serves it and drives the devices.
+- **Home Assistant owns the rest.** *When* and *how warm* (schedules, presence,
+  holidays) and *who gets told what* (notifications) are ordinary automations,
+  helpers and blueprints, the same tools you use for everything else.
+
+The architecture behind this, and the steps still to come, are in
+[the architecture proposal](https://claude.ai/artifact/TN6Xr9PzgQWKtRwHbG1WUb).
 
 ---
 
-## What's in this version
+## Status (0.2)
 
 | Area | Status |
 |---|---|
-| Sidebar panel with full setup UI | ✅ |
-| Gas & electricity pulled from the Energy dashboard, with manual override | ✅ |
-| Outside temperature (manual pick) | ✅ |
-| Rooms, optionally spanning several HA areas | ✅ |
-| Per-room wiring: thermostat, current temp, windows, radiators, AC | ✅ |
-| Virtual thermostats — a real `climate` entity CozyNomics generates for rooms with no physical one | ✅ |
-| Quick-fill entity suggestions per room | ✅ |
-| AC units as first-class objects with power metering | ✅ |
-| Compressor groups (arbitrary, not one shared unit) | ✅ |
-| House schedule + per-room schedule override | ✅ |
-| Grace period, comfort band, window override timeout | ✅ (stored) |
-| Boiler config — protocol-agnostic, OpenTherm today | ✅ |
-| Decision loop: Comfort Zone Filter, Arbitrator, AC + boiler/radiator drivers | ✅ |
-| Status sensors per room + boiler, for monitoring | ✅ |
-| Thermostat-side source preference (ac/boiler/auto), physical or virtual | ✅ |
-| Cost estimator (currently a simple heat-prefers-boiler / cool-needs-ac rule) | ⏳ next |
-| Thermal model learner | ⏳ next |
-| Grace period + window override timeout runtime (window pause itself works; the timed override doesn't yet) | ⏳ next |
-
-Nothing is hardcoded. Every entity ID, room composition, compressor grouping and
-schedule lives in config. An AC-only home and a radiators-only home are both
-valid setups.
+| Setup through a normal config flow; no custom panel | ✅ |
+| Rooms and compressor groups as subentries, added under the integration's page | ✅ |
+| Room devices pre-filled from the room's areas | ✅ |
+| Energy, prices, weather and boiler in the integration's options | ✅ |
+| Old panel configuration imported automatically on upgrade | ✅ |
+| Virtual thermostat per room (`climate.cozynomics_<room>`) | ✅ |
+| Status, reasoning and attention sensors per room and for the house | ✅ |
+| Window sensors pause a room | ✅ |
+| Decision loop: comfort band, source routing, compressor arbitration, drivers | ✅ |
+| Logbook "triggered by CozyNomics" reasoning | ✅ |
+| Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
+| Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
+| Per-device control mode: direct, advisory, none | ⏳ step 4 |
+| Cost model and combined boiler base + AC top-up plan | ⏳ step 5 |
+| Learning boiler efficiency and AC COP from history | ⏳ step 6 |
+| Blueprints (room schedule, presence, radiator notifications) and an ESPHome thermostat example | ⏳ step 7 |
 
 ---
 
 ## Install
 
 1. Copy `custom_components/cozynomics/` into your Home Assistant
-   `config/custom_components/` directory.
-2. Restart Home Assistant.
-3. **Settings → Devices & services → Add integration → CozyNomics.**
-4. **CozyNomics** appears in the sidebar.
+   `config/custom_components/` directory and restart Home Assistant.
+2. **Settings → Devices & services → Add integration → CozyNomics.** The
+   first form asks for the outside temperature, the weather forecast and your
+   gas and electricity prices. Meters and prices are pre-filled from the
+   Energy dashboard when it is set up.
+3. On the CozyNomics integration page, use **Add room** for each room, and
+   **Add compressor group** for AC indoor units that share an outdoor unit.
+4. **Configure** on the integration page edits the house-wide settings and
+   the boiler.
 
-Requires an admin account — the panel and all its websocket commands are
-admin-only.
+### Adding a room
 
-For local development — a dockerized HA instance with a simulated house
-(radiators, AC, an OpenTherm-style boiler, temp/window sensors) to test
-against — see [dev/DEV_SETUP.md](dev/DEV_SETUP.md).
+A room is one space CozyNomics keeps comfortable. It can span several HA
+areas (an open-plan kitchen and living room), or none.
 
-## Preview the UI without installing
+1. Give it a name and pick its areas.
+2. The next form lists its devices, pre-filled from what's in those areas:
+   temperature sensor, window and door sensors, AC units and smart radiators.
+   Check them, add what's missing, remove what doesn't belong.
+3. Choose its thermostat. By default CozyNomics creates one
+   (`climate.cozynomics_<room>`); you can also point it at an existing
+   `climate`, `number` or `input_number` entity, such as an ESP32 display.
+4. Tick **Has a radiator that must be opened by hand** for a radiator that
+   isn't smart yet.
 
-Open `preview.html` from a local web server (module imports won't load over
-`file://`):
+To change a room later, open it from the integration page and choose
+**Reconfigure**. Changes apply right away, without a restart.
 
-```bash
-cd cozynomics
-python3 -m http.server 8000
-# then open http://localhost:8000/preview.html
-```
+### Upgrading from 0.1
 
-It runs the real panel against a mock Home Assistant with four areas and a
-couple dozen entities, so you can click through every screen. Nothing persists.
+The old sidebar panel stored its configuration in `.storage/cozynomics.config`.
+On the first start of 0.2 it is imported into the config entry (house-wide
+settings into the options, rooms and compressor groups into subentries) and
+the old file is removed. Rooms keep their ids, so their entities keep their
+entity ids.
 
----
+A few settings no longer exist and are dropped, with a warning in the log:
 
-## How entity suggestions work
-
-When you open a room, the backend gathers candidate entities and sorts them into
-the roles the coordinator needs:
-
-- **If the room has areas assigned** — every entity in those areas, including
-  entities that inherit their area from their device.
-- **If it has none** — every entity whose entity ID or friendly name shares a
-  word with the room name.
-
-Each candidate is then classified by domain, device class, unit and name hints
-into `thermostat`, `current_temp`, `window`, `radiator`, `ac`, `power`, `gas`,
-`energy` or `outside_temp`, and scored. The panel shows the top matches as
-one-click chips; you can always type an entity ID by hand instead.
-
-Rooms are a coordinator concept, not a Home Assistant one. HA has *areas*
-(one space) and *floors* (a group of areas), but nothing that merges two areas
-into one logical space — so an open-plan kitchen and living room needs this
-integration's own Room object, which can hold several area IDs.
+- **Schedules and "off" slots.** Use a `schedule` helper or an automation that
+  sets the room's thermostat. Blueprints for this come in step 7.
+- **Notification rules.** Use an automation that triggers on the
+  `cozynomics_decision` event or on a room's attention binary sensor, and
+  notifies whoever you like.
+- **Per-indoor-unit power sensors.** They return with the learning step.
 
 ---
 
-## Data model
+## How it's configured
 
-Stored in `.storage/cozynomics.config`.
+| Where | What |
+|---|---|
+| Entry options, `general` | Outside temperature, weather entity, gas and electricity meters and prices, default comfort band and window timeout |
+| Entry options, `boiler` | Whether CozyNomics manages the boiler, its protocol, its climate entity and optional telemetry |
+| Subentry `room` | Name, areas, thermostat, temperature sensor, windows, AC units, smart radiators, manual radiator, source mode, overrides |
+| Subentry `compressor_group` | Indoor units sharing one outdoor unit, its power sensor, whether it can heat and cool |
 
-```jsonc
-{
-  "general": {
-    "gas_usage_source": "energy",        // "energy" | "manual"
-    "gas_usage_entity": "sensor.gas",
-    "gas_price_entity": null,
-    "electricity_usage_source": "energy",
-    "electricity_usage_entity": "sensor.power",
-    "electricity_price_entity": null,
-    "outside_temp_entity": "sensor.outside_temperature",
-    "default_comfort_band": 0.4,          // °C dead-band
-    "default_grace_minutes": 120,         // manual change carries into next slot
-    "default_window_override_minutes": 120
-  },
+`config_model.build_config()` flattens all of this into the one dict the
+decision loop reads. AC units are identified by their climate entity, so the
+same unit can be referenced from a room and from a compressor group. A unit
+no group claims gets a private "own outdoor unit" group, so heat and cool
+capability always lives in exactly one place.
 
-  "global_schedule": [
-    { "id": "...", "start": "07:00", "temp": 20.0,
-      "days": ["mon","tue","wed","thu","fri"], "grace_minutes": null }
-  ],
+Adding a setting is adding one `Field` in `config_flow.py` and its label in
+`strings.json`; the same list builds the form and reads it back
+(`flow_fields.py`). Adding a kind of subentry is adding a flow and a builder
+in `config_model._SUBENTRY_BUILDERS`.
 
-  // Every AC unit belongs to a compressor group. Units that share an outdoor
-  // unit get an explicit group here; a unit with its own outdoor unit gets a
-  // private "implicit" group generated automatically (see below), so
-  // heat/cool capability and outdoor power metering always live on the
-  // group, never conditionally on the unit itself.
-  "compressor_groups": [
-    { "id": "grp_a", "name": "Group A", "power_entity": "sensor.outdoor_a",
-      "notes": "", "can_heat": true, "can_cool": true, "implicit": false },
-    { "id": "grp_b2f1", "name": "Bedroom AC — own unit",
-      "power_entity": "sensor.outdoor_b", "notes": "",
-      "can_heat": true, "can_cool": true, "implicit": true }
-  ],
+## How suggestions work
 
-  "ac_units": [
-    { "id": "ac_1", "name": "Living AC",
-      "climate_entity": "climate.living_ac",
-      "power_entity": "sensor.living_ac_power",
-      "group_id": "grp_a" },
-    { "id": "ac_2", "name": "Bedroom AC",
-      "climate_entity": "climate.bedroom_ac",
-      "power_entity": "sensor.bedroom_ac_power",
-      "group_id": "grp_b2f1" }             // its own implicit group
-  ],
+When a room is added, `discovery.py` gathers candidate entities: every entity
+in the room's areas, or, without areas, every entity whose id or name shares a
+word with the room's name. Each is classified by domain, device class, unit
+and name into roles (temperature sensor, window, AC, radiator) and scored.
+Only confident matches are pre-filled; the form always has the final say.
 
-  // A single, house-wide appliance — the boiler and its radiators are one
-  // shared piece of equipment, unlike AC units there's nothing to group.
-  // `protocol` decides which of the optional telemetry fields below are
-  // worth asking for; every protocol shares this same shape, so adding one
-  // is adding an id in const.py, not a new code path here.
-  "boiler": {
-    "enabled": true,
-    "protocol": "opentherm",              // "opentherm" | "generic"
-    "name": "Boiler",
-    "climate_entity": "climate.opentherm_gateway",  // on/off + setpoint
-    "flame_entity": "binary_sensor.boiler_flame",   // optional telemetry —
-    "water_temp_entity": "sensor.boiler_water_temperature",  // populated
-    "return_temp_entity": "sensor.boiler_return_temperature", // only when
-    "modulation_entity": "sensor.boiler_modulation",          // the
-    "dhw_entity": "water_heater.boiler_dhw"                   // protocol has it
-  },
-
-  "rooms": [
-    { "id": "room_1", "name": "Living",
-      "areas": ["living_room", "kitchen"], // optional, any number
-      "mode": "auto",                      // off | ac | boiler | auto
-      "thermostat_source": "existing",     // "existing" | "virtual"
-      "thermostat_entity": "number.living_setpoint",
-      "current_temp_entity": "sensor.living_temperature",
-      "window_entities": ["binary_sensor.living_window"],
-      "radiator_entities": ["climate.living_trv"],
-      "ac_unit_ids": ["ac_1"],
-      "comfort_band": null,                // null = inherit the default
-      "window_override_minutes": null,
-      "use_global_schedule": true,
-      "schedule": [] },
-    { "id": "room_2", "name": "Study",
-      "areas": ["study"],
-      "mode": "boiler",
-      "thermostat_source": "virtual",      // no physical thermostat yet
-      "thermostat_entity": "climate.cozynomics_room_2", // generated, read-only
-      "current_temp_entity": "sensor.study_temperature",
-      "window_entities": [], "radiator_entities": ["climate.study_trv"],
-      "ac_unit_ids": [], "comfort_band": null, "window_override_minutes": null,
-      "use_global_schedule": true, "schedule": [] }
-  ]
-}
-```
-
-### Virtual thermostats
-
-Not every room has a dial, an input_number, or a smart radiator display —
-setting `thermostat_source: "virtual"` instead of pointing at an existing
-entity tells CozyNomics to generate one. It creates a normal `climate` entity
-at `climate.cozynomics_<room id>` (the `climate.py` platform), which shows up
-like any other thermostat: on a dashboard, or exposed to Apple Home through
-the HomeKit Bridge integration or Homebridge's Home Assistant plugin.
-
-A few things worth knowing:
-
-- **`thermostat_entity` is derived, not user-set**, once a room is virtual —
-  it's always `climate.cozynomics_<room id>`, computed by
-  `store.normalise_config()` so nothing downstream has to special-case it.
-- **Available HVAC modes follow what's actually wired to the room.** Off,
-  Heat and Auto (let CozyNomics pick heat or cool) are always offered; Cool
-  is added once the room has an AC unit in `ac_unit_ids`. There's no
-  separate capability flag to keep in sync — add a radiator or an AC unit
-  and the thermostat picks it up on the next save.
-- **Its preset (`ac` / `boiler` / `auto`) is the live source preference** —
-  the same choice as a room's configured `mode`, but settable straight from
-  the thermostat (physical, via its own firmware, or this virtual one)
-  rather than only from the panel. The decision loop uses it ahead of the
-  room's configured mode whenever it's set to something other than the
-  default `auto`; offered options follow the same wiring as the hvac modes.
-- **The decision loop drives it.** The target temperature and mode a person
-  sets here is read every cycle by `coordinator.py`, which decides whether
-  the boiler or an AC unit should serve the room and commands it — see "The
-  decision loop" below.
-- **Entities appear and disappear with the config**, no restart needed —
-  switching a room's `thermostat_source` away from `"virtual"`, or deleting
-  the room, removes the generated entity (and its registry entry) on the next
-  save.
-
-`null` on any per-room setting means *inherit the global default*. The panel
-shows the inherited value as the input's placeholder.
-
-Everything written through the websocket API is passed through
-`store.normalise_config()` first, which coerces types, drops invalid time slots,
-de-duplicates entity lists, and clears references to AC units or compressor
-groups that no longer exist. A malformed save can't corrupt the config.
+The boiler form does the same house-wide, looking for OpenTherm gateways,
+Plugwise and anything named like a boiler or cv-ketel.
 
 ---
 
 ## Architecture
 
 ```
-__init__.py       config entry setup, static assets, panel registration
-config_flow.py    single-instance setup flow
-const.py          domain constants and default config
-store.py          load / validate / persist  ← the contract everything else uses
-discovery.py      entity suggestions + Energy dashboard detection
-websocket_api.py  admin-only WS commands used by the panel
-climate.py        virtual thermostats — a climate entity for rooms with none
-coordinator.py    the decision loop: Comfort Zone Filter, Arbitrator, drivers
-sensor.py         per-room + boiler status sensors, for monitoring
-logbook.py        gives CozyNomics's own reasoning to HA's Logbook
-panel/            the frontend (one file, no build step)
+__init__.py       entry setup; runtime data (config + coordinator)
+config_flow.py    config flow, options flow, room and compressor-group subentry flows
+flow_fields.py    declarative form fields shared by every flow
+config_model.py   entry options + subentries -> the decision loop's config
+migration.py      one-time import of the 0.1 panel configuration
+discovery.py      entity suggestions for rooms and the boiler
+coordinator.py    the decision loop
+climate.py        virtual thermostats
+sensor.py         room status and reasoning, boiler status, house reasoning
+binary_sensor.py  attention needed, per room and for the house
+reasoning.py      the sentences that explain a decision
+logbook.py        "triggered by CozyNomics" entries in the Logbook
 ```
 
 ### The decision loop
 
-`coordinator.py` runs on a timer (`COORDINATOR_UPDATE_INTERVAL_SECONDS`, and
-again right after any config save). Each cycle, per room:
+`coordinator.py` runs every 30 seconds and right after any configuration
+change. Each cycle, per room:
 
-1. **Comfort Zone Filter** — compares the thermostat's target against the
-   room's current temperature with hysteresis around the comfort band, so a
-   room doesn't chatter on and off right at the edge.
-2. **Window pause** — any open window pauses the room outright, independent
-   of everything else.
-3. **Source routing** — decides boiler vs. AC. A room's thermostat can state
-   a live preference itself (its `preset_mode`: `ac` / `boiler` / `auto` —
-   settable from a physical thermostat's own firmware exactly like the
-   virtual one, see below) which wins; otherwise the room's configured mode
-   is the fallback. In `auto`, heat prefers the boiler when the room has a
-   radiator, cool is always AC — the cost estimator will replace this
-   heuristic once it lands, without changing anything downstream of it.
-4. **Arbitrator** — resolves conflicts *within each compressor group*: if
-   rooms sharing an outdoor unit disagree on heat vs. cool, the side with
-   fewer rooms loses, and each losing room is pushed to the boiler if it can
-   (has a radiator, and isn't forced AC-only) or idled otherwise.
-5. **Drivers** — command the actual `climate` entities: AC units on/off and
-   to a mode + temperature, radiators the same way, and the boiler's own
-   climate entity kept in `heat` whenever CozyNomics manages it at all (the
-   simulator's — and OpenTherm's — flame is gated on whether anything is
-   actually calling, not on this master switch).
+1. **Comfort band.** Compares the thermostat's target with the room's
+   temperature, with hysteresis so a room doesn't chatter at the band's edge.
+2. **Window pause.** Any open window pauses the room.
+3. **Source routing.** Boiler or AC. The thermostat's preset (`ac`, `boiler`,
+   `auto`) wins; otherwise the room's configured mode decides. In `auto`, heat
+   prefers the boiler when the room has a radiator and cooling is always AC.
+   The cost model (step 5) replaces this rule without changing anything after it.
+4. **Arbitration.** Rooms sharing a compressor group can't heat and cool at
+   once; the side with fewer rooms loses and falls back to the boiler if it can.
+5. **Drivers.** Command the AC units, radiators and the boiler's climate entity.
 
-The virtual thermostat (and any physical one built the same way) exposes
-this same `auto` hvac mode and `ac`/`boiler`/`auto` preset directly, so the
-choice can be made at the thermostat without opening the CozyNomics panel.
+### Reasoning and automations
 
-### Reasoning in the Logbook
+Whenever a room's decision changes, CozyNomics fires a `cozynomics_decision`
+event under a fresh context, and reuses that context for the device commands
+it causes. The Logbook shows those as "triggered by CozyNomics" with the
+reason. The event carries the room, source, direction, target, current
+temperature, window state, whether a manual radiator should be opened, and
+whether the room is blocked, so automations can react to it.
 
-Whenever a room's decision meaningfully changes (source, direction or window
-state), the coordinator fires a `cozynomics_decision` event under a fresh
-`Context`, then reuses that same `Context` for the `climate.set_hvac_mode`/
-`set_temperature` calls it makes because of it. `logbook.py` registers a
-describer for that event (`async_describe_events`, the same mechanism core
-integrations like `automation`/`script` use for their own "triggered by"
-entries) — so instead of HA's generic "Via Climate" on e.g. a radiator's
-"→ Heat" entry, the Logbook shows "triggered by CozyNomics: heating via the
-boiler (18.2°C → 21.0°C)" on that same entry. No separate CozyNomics log —
-this rides HA's native one. Repeated cycles that don't change anything don't
-fire again, so it only speaks up when there's something to explain.
+Example: tell everyone when a manual radiator should be opened.
 
-### Websocket commands
-
-| Command | Returns |
-|---|---|
-| `cozynomics/config/get` | the saved config |
-| `cozynomics/config/save` | the normalised config, after persisting |
-| `cozynomics/meta` | areas, entity index, Energy dashboard detection |
-| `cozynomics/suggestions` | role-bucketed candidates for one room |
-| `cozynomics/boiler_suggestions` | role-bucketed candidates for the boiler (house-wide) |
-
-All are `require_admin`. The panel talks over the authenticated HA websocket
-connection, so there are no tokens to manage in the frontend.
+```yaml
+triggers:
+  - trigger: event
+    event_type: cozynomics_decision
+    event_data:
+      manual_radiator_needed: true
+actions:
+  - action: notify.notify
+    data:
+      message: "Open the radiator in {{ trigger.event.data.room_name }}."
+```
 
 ---
 
-## What comes next
+## Development
 
-The pieces this foundation was shaped for:
+A dockerized Home Assistant with a simulated house is described in
+[dev/DEV_SETUP.md](dev/DEV_SETUP.md).
 
-1. **Thermal model learner** — per room, fit how fast radiator heat decays into
-   the room as a function of the inside/outside delta, on a rolling window so it
-   adapts as insulation or habits change.
-2. **Cost estimator** — simulate forward using the learned decay plus live
-   prices, to compare boiler vs AC per room in currency, replacing the decision
-   loop's current heat-prefers-boiler / cool-needs-ac heuristic.
-3. **Grace period + window override runtime** — the config already exists and
-   a window pauses a room outright; the timed override button (and grace
-   period holding a manual change into the next schedule slot) don't act yet.
-4. **Direct boiler water-temperature control** — today the boiler climate
-   entity is just kept in `heat`/`off`; OpenTherm (and Plugwise Emma/Anna in
-   external-control mode) can take a direct setpoint instead.
+Tests use `pytest-homeassistant-custom-component` (in the `dev` dependency
+group, which `uv` installs by default):
+
+```bash
+uv run pytest
+```

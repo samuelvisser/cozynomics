@@ -3,11 +3,286 @@
     "step": {
       "user": {
         "title": "CozyNomics",
-        "description": "Smart comfort without stupid energy bills. Adds the CozyNomics panel to your sidebar. Rooms, AC units and schedules are all set up from there."
+        "description": "Smart comfort without stupid energy bills. Start with the house-wide basics; add rooms afterwards from this integration's page.",
+        "data": {
+          "outside_temp_entity": "Outside temperature",
+          "weather_entity": "Weather forecast"
+        },
+        "data_description": {
+          "outside_temp_entity": "A sensor measuring the outdoor temperature.",
+          "weather_entity": "The forecast CozyNomics will use for solar and heat-pump planning."
+        },
+        "sections": {
+          "gas": {
+            "name": "Gas",
+            "data": {
+              "gas_usage_entity": "Gas meter",
+              "gas_price_source": "Gas price",
+              "gas_price_entity": "Gas price sensor",
+              "gas_static_price": "Fixed gas price"
+            },
+            "data_description": {
+              "gas_usage_entity": "Leave empty to use the gas meter from the Energy dashboard.",
+              "gas_price_source": "Where the current price comes from.",
+              "gas_price_entity": "Used when the price comes from a sensor.",
+              "gas_static_price": "Used when the price is fixed, in your currency per m³."
+            }
+          },
+          "electricity": {
+            "name": "Electricity",
+            "data": {
+              "electricity_usage_entity": "Electricity meter",
+              "electricity_price_source": "Electricity price",
+              "electricity_price_entity": "Electricity price sensor",
+              "electricity_static_price": "Fixed electricity price"
+            },
+            "data_description": {
+              "electricity_usage_entity": "Leave empty to use the electricity meter from the Energy dashboard.",
+              "electricity_price_source": "Where the current price comes from.",
+              "electricity_price_entity": "Used when the price comes from a sensor.",
+              "electricity_static_price": "Used when the price is fixed, in your currency per kWh."
+            }
+          },
+          "defaults": {
+            "name": "Room defaults",
+            "data": {
+              "default_comfort_band": "Comfort band",
+              "default_window_override_minutes": "Window override timeout"
+            },
+            "data_description": {
+              "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
+              "default_window_override_minutes": "How long climate may be forced on while a window is open."
+            }
+          }
+        }
       }
     },
+    "error": {
+      "price_entity_required": "Pick a price sensor, or choose a different price source.",
+      "price_value_required": "Enter a fixed price, or choose a different price source."
+    },
     "abort": {
-      "already_configured": "CozyNomics is already set up."
+      "already_configured": "CozyNomics is already set up.",
+      "single_instance_allowed": "CozyNomics is already set up."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "CozyNomics settings",
+        "menu_options": {
+          "general": "Energy, prices and defaults",
+          "boiler": "Boiler"
+        }
+      },
+      "general": {
+        "title": "Energy, prices and defaults",
+        "data": {
+          "outside_temp_entity": "Outside temperature",
+          "weather_entity": "Weather forecast"
+        },
+        "data_description": {
+          "outside_temp_entity": "A sensor measuring the outdoor temperature.",
+          "weather_entity": "The forecast CozyNomics will use for solar and heat-pump planning."
+        },
+        "sections": {
+          "gas": {
+            "name": "Gas",
+            "data": {
+              "gas_usage_entity": "Gas meter",
+              "gas_price_source": "Gas price",
+              "gas_price_entity": "Gas price sensor",
+              "gas_static_price": "Fixed gas price"
+            },
+            "data_description": {
+              "gas_usage_entity": "Leave empty to use the gas meter from the Energy dashboard.",
+              "gas_price_source": "Where the current price comes from.",
+              "gas_price_entity": "Used when the price comes from a sensor.",
+              "gas_static_price": "Used when the price is fixed, in your currency per m³."
+            }
+          },
+          "electricity": {
+            "name": "Electricity",
+            "data": {
+              "electricity_usage_entity": "Electricity meter",
+              "electricity_price_source": "Electricity price",
+              "electricity_price_entity": "Electricity price sensor",
+              "electricity_static_price": "Fixed electricity price"
+            },
+            "data_description": {
+              "electricity_usage_entity": "Leave empty to use the electricity meter from the Energy dashboard.",
+              "electricity_price_source": "Where the current price comes from.",
+              "electricity_price_entity": "Used when the price comes from a sensor.",
+              "electricity_static_price": "Used when the price is fixed, in your currency per kWh."
+            }
+          },
+          "defaults": {
+            "name": "Room defaults",
+            "data": {
+              "default_comfort_band": "Comfort band",
+              "default_window_override_minutes": "Window override timeout"
+            },
+            "data_description": {
+              "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
+              "default_window_override_minutes": "How long climate may be forced on while a window is open."
+            }
+          }
+        }
+      },
+      "boiler": {
+        "title": "Boiler",
+        "description": "The central-heating boiler (cv-ketel) that feeds the radiators.",
+        "data": {
+          "enabled": "Manage the boiler",
+          "name": "Name",
+          "protocol": "Protocol",
+          "climate_entity": "Boiler control"
+        },
+        "data_description": {
+          "enabled": "Off for a home without a boiler, or while it can't be controlled yet.",
+          "protocol": "How CozyNomics talks to it. Decides which telemetry is worth adding.",
+          "climate_entity": "The climate entity that switches the boiler (OpenTherm gateway, smart thermostat)."
+        },
+        "sections": {
+          "telemetry": {
+            "name": "Telemetry (optional)",
+            "data": {
+              "flame_entity": "Flame on",
+              "water_temp_entity": "Flow temperature",
+              "return_temp_entity": "Return temperature",
+              "modulation_entity": "Modulation",
+              "dhw_entity": "Hot water"
+            }
+          }
+        }
+      }
+    },
+    "error": {
+      "price_entity_required": "Pick a price sensor, or choose a different price source.",
+      "price_value_required": "Enter a fixed price, or choose a different price source.",
+      "boiler_entity_required": "Pick the boiler's climate entity, or turn off boiler management."
+    }
+  },
+  "config_subentries": {
+    "room": {
+      "initiate_flow": {
+        "user": "Add room",
+        "reconfigure": "Edit room"
+      },
+      "entry_type": "Room",
+      "step": {
+        "room": {
+          "title": "Room",
+          "description": "A room is one space CozyNomics keeps comfortable. It can span several areas, for example an open-plan kitchen and living room.",
+          "data": {
+            "name": "Name",
+            "areas": "Areas"
+          },
+          "data_description": {
+            "areas": "Devices in these areas are suggested on the next step."
+          }
+        },
+        "devices": {
+          "title": "Devices in {room}",
+          "description": "Suggestions come from the room's areas. Check them, then add or remove what belongs here.",
+          "data": {
+            "thermostat_source": "Thermostat",
+            "thermostat_entity": "Existing thermostat",
+            "current_temp_entity": "Room temperature sensor",
+            "window_entities": "Window and door sensors",
+            "ac_entities": "AC units",
+            "radiator_entities": "Smart radiators",
+            "manual_radiator": "Has a radiator that must be opened by hand",
+            "mode": "Heat source"
+          },
+          "data_description": {
+            "thermostat_source": "Let CozyNomics create a thermostat for this room, or use one you already have.",
+            "thermostat_entity": "Only used when the thermostat is an existing one.",
+            "current_temp_entity": "Leave empty to use the thermostat's own temperature.",
+            "window_entities": "Climate pauses while any of these is open.",
+            "manual_radiator": "CozyNomics then tells you when to open or close it.",
+            "mode": "Auto lets CozyNomics pick the cheapest source."
+          },
+          "sections": {
+            "advanced": {
+              "name": "Advanced",
+              "data": {
+                "comfort_band": "Comfort band",
+                "window_override_minutes": "Window override timeout"
+              },
+              "data_description": {
+                "comfort_band": "Leave empty to use the house default.",
+                "window_override_minutes": "Leave empty to use the house default."
+              }
+            }
+          }
+        }
+      },
+      "error": {
+        "name_required": "Give the room a name.",
+        "name_taken": "There is already a room with this name.",
+        "thermostat_required": "Pick the existing thermostat, or let CozyNomics create one."
+      },
+      "abort": {
+        "reconfigure_successful": "Room updated."
+      }
+    },
+    "compressor_group": {
+      "initiate_flow": {
+        "user": "Add compressor group",
+        "reconfigure": "Edit compressor group"
+      },
+      "entry_type": "Compressor group",
+      "step": {
+        "group": {
+          "title": "Compressor group",
+          "description": "AC indoor units that share one outdoor unit (a multi-split). They can't heat and cool at the same time.",
+          "data": {
+            "name": "Name",
+            "ac_entities": "Indoor units",
+            "power_entity": "Outdoor unit power sensor",
+            "can_heat": "Can heat",
+            "can_cool": "Can cool"
+          }
+        }
+      },
+      "error": {
+        "name_required": "Give the group a name.",
+        "ac_required": "Pick at least one indoor unit.",
+        "ac_in_other_group": "{entity} is already in another compressor group."
+      },
+      "abort": {
+        "reconfigure_successful": "Compressor group updated."
+      }
+    }
+  },
+  "selector": {
+    "price_source": {
+      "options": {
+        "none": "Not set",
+        "entity": "From a sensor",
+        "static": "Fixed price"
+      }
+    },
+    "boiler_protocol": {
+      "options": {
+        "opentherm": "OpenTherm",
+        "generic": "Generic on/off"
+      }
+    },
+    "thermostat_source": {
+      "options": {
+        "virtual": "Created by CozyNomics",
+        "existing": "One I already have"
+      }
+    },
+    "room_mode": {
+      "options": {
+        "auto": "Auto (cheapest)",
+        "ac": "AC only",
+        "boiler": "Boiler only",
+        "off": "Off"
+      }
     }
   }
 }

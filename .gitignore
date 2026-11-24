@@ -140,3 +140,4 @@ dev/*.tar.gz
 
 # macOS Finder metadata
 .DS_Store
+.ruff_cache/

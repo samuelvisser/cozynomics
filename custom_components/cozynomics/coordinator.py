@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 
-from . import notifications, reasoning
+from . import reasoning
 from .const import (
     COORDINATOR_UPDATE_INTERVAL_SECONDS,
     DIRECTION_COOL,
@@ -34,12 +34,10 @@ from .const import (
     MODE_AUTO,
     MODE_BOILER,
     MODE_OFF,
-    NOTIFY_EVENT_MANUAL_RADIATOR,
-    NOTIFY_EVENT_ROOM_BLOCKED,
     SOURCE_AC,
     SOURCE_BOILER,
 )
-from .store import ConfigStore
+from .config_model import RuntimeConfig
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -176,9 +174,9 @@ def _window_open(hass: HomeAssistant, room: dict) -> bool:
 class CozyNomicsCoordinator:
     """Owns the room-calling hysteresis state and runs the decision loop."""
 
-    def __init__(self, hass: HomeAssistant, store: ConfigStore) -> None:
+    def __init__(self, hass: HomeAssistant, config: RuntimeConfig) -> None:
         self._hass = hass
-        self._store = store
+        self._config = config
         self._unsub_timer = None
         self._calling: dict[str, str | None] = {}
         self._listeners: list = []
@@ -220,7 +218,7 @@ class CozyNomicsCoordinator:
         await self.async_run_once()
 
     async def async_run_once(self) -> None:
-        config = self._store.data
+        config = self._config.data
         previous = self.room_decisions
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
@@ -265,7 +263,11 @@ class CozyNomicsCoordinator:
         causes, which is what makes it show up as the "triggered by
         CozyNomics" reasoning on those entities' own Logbook entries — see
         logbook.py. Skipped when nothing changed, so this doesn't fire every
-        ~30s regardless of whether anything actually happened."""
+        ~30s regardless of whether anything actually happened.
+
+        CozyNomics doesn't send notifications itself: automations trigger on
+        this event (or on the room's attention binary_sensor) and notify
+        whoever should know, the same way as any other HA alert."""
         contexts: dict[str, Context] = {}
         for decision in decisions:
             if decision.note == "no target or current temperature":
@@ -277,51 +279,8 @@ class CozyNomicsCoordinator:
                 (prev.mode, prev.source, prev.direction, prev.window_open) if prev else None
             )
             prev_manual_needed = prev.manual_radiator_needed if prev else False
-            prev_blocked = prev.blocked if prev else False
             if key == prev_key:
                 continue
-
-            if decision.blocked != prev_blocked:
-                if decision.blocked:
-                    message = f"{decision.name} can't reach its target right now — {decision.reason}."
-                    title = "CozyNomics (blocked)"
-                else:
-                    message = f"{decision.name} is back on track: {decision.reason}."
-                    title = "CozyNomics"
-                self._hass.async_create_task(
-                    notifications.async_dispatch(
-                        self._hass,
-                        self._store,
-                        NOTIFY_EVENT_ROOM_BLOCKED,
-                        message,
-                        title=title,
-                        key=decision.room_id,
-                    ),
-                    f"cozynomics_notify_blocked_{decision.room_id}",
-                )
-
-            if decision.manual_radiator_needed != prev_manual_needed:
-                supplemental = decision.manual_radiator_priority == MANUAL_RADIATOR_SUPPLEMENTAL
-                if decision.manual_radiator_needed:
-                    message = (
-                        f"{decision.name} could use extra heat from its manual radiator too, if you'd like."
-                        if supplemental
-                        else f"Open the radiator in {decision.name} by hand — CozyNomics can't control it."
-                    )
-                else:
-                    message = f"You can close the radiator in {decision.name} now."
-                title = "CozyNomics (optional)" if supplemental else "CozyNomics"
-                self._hass.async_create_task(
-                    notifications.async_dispatch(
-                        self._hass,
-                        self._store,
-                        NOTIFY_EVENT_MANUAL_RADIATOR,
-                        message,
-                        title=title,
-                        key=decision.room_id,
-                    ),
-                    f"cozynomics_notify_{decision.room_id}",
-                )
 
             ctx = Context()
             contexts[decision.room_id] = ctx
@@ -341,6 +300,8 @@ class CozyNomicsCoordinator:
                     "manual_radiator_needed": decision.manual_radiator_needed,
                     "manual_radiator_needed_prev": prev_manual_needed,
                     "manual_radiator_priority": decision.manual_radiator_priority,
+                    "blocked": decision.blocked,
+                    "reason": decision.reason,
                 },
                 context=ctx,
             )

@@ -13,14 +13,13 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from . import CozyNomicsConfigEntry
 from .const import DOMAIN, NAME
 from .coordinator import CozyNomicsCoordinator, RoomDecision
-from .store import ConfigStore
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -88,7 +87,7 @@ class CozyNomicsSystemAttentionBinarySensor(BinarySensorEntity):
 
 
 class _AttentionSensorManager:
-    """Keeps attention-needed binary_sensor entities in sync with the store,
+    """Keeps attention-needed binary_sensor entities in sync with the config,
     and their state in sync with the coordinator's latest decisions."""
 
     def __init__(
@@ -143,17 +142,19 @@ class _AttentionSensorManager:
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant,
+    entry: CozyNomicsConfigEntry,
+    async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the attention-needed sensors for every configured room, plus
     the house-wide one."""
-    store: ConfigStore = hass.data[DOMAIN]["store"]
-    coordinator: CozyNomicsCoordinator = hass.data[DOMAIN]["coordinator"]
+    config = entry.runtime_data.config
+    coordinator = entry.runtime_data.coordinator
     manager = _AttentionSensorManager(hass, coordinator, async_add_entities)
 
-    manager.sync_config(store.data)
-    store.add_listener(manager.sync_config)
+    manager.sync_config(config.data)
+    config.add_listener(manager.sync_config)
     coordinator.add_listener(manager.sync_state)
 
-    entry.async_on_unload(lambda: store.remove_listener(manager.sync_config))
+    entry.async_on_unload(lambda: config.remove_listener(manager.sync_config))
     entry.async_on_unload(lambda: coordinator.remove_listener(manager.sync_state))

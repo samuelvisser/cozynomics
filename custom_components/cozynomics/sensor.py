@@ -17,11 +17,11 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from . import CozyNomicsConfigEntry
 from .const import (
     BOILER_STATUS_DISABLED,
     BOILER_STATUS_FIRING,
@@ -36,7 +36,6 @@ from .const import (
     STATUS_WINDOW_OPEN,
 )
 from .coordinator import BoilerStatus, CozyNomicsCoordinator, RoomDecision
-from .store import ConfigStore
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -222,7 +221,7 @@ class CozyNomicsBoilerStatusSensor(SensorEntity):
 
 
 class _StatusSensorManager:
-    """Keeps status-sensor entities in sync with the store, and their state
+    """Keeps status-sensor entities in sync with the config, and their state
     in sync with the coordinator's latest decisions."""
 
     def __init__(
@@ -305,16 +304,18 @@ class _StatusSensorManager:
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant,
+    entry: CozyNomicsConfigEntry,
+    async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up the status sensors for every configured room, plus the boiler."""
-    store: ConfigStore = hass.data[DOMAIN]["store"]
-    coordinator: CozyNomicsCoordinator = hass.data[DOMAIN]["coordinator"]
+    config = entry.runtime_data.config
+    coordinator = entry.runtime_data.coordinator
     manager = _StatusSensorManager(hass, coordinator, async_add_entities)
 
-    manager.sync_config(store.data)
-    store.add_listener(manager.sync_config)
+    manager.sync_config(config.data)
+    config.add_listener(manager.sync_config)
     coordinator.add_listener(manager.sync_state)
 
-    entry.async_on_unload(lambda: store.remove_listener(manager.sync_config))
+    entry.async_on_unload(lambda: config.remove_listener(manager.sync_config))
     entry.async_on_unload(lambda: coordinator.remove_listener(manager.sync_state))

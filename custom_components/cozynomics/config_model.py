@@ -1,0 +1,333 @@
+"""The configuration model: from a config entry to the dict the coordinator reads.
+
+Configuration lives where Home Assistant keeps it for every other integration:
+
+  * `entry.options` holds the house-wide settings, split into a `general`
+    section (prices, outside temperature, defaults) and a `boiler` section.
+  * Each room is a config subentry of type `room`.
+  * Each group of AC indoor units that share one outdoor unit is a config
+    subentry of type `compressor_group`.
+
+`build_config` flattens all of that into one normalised, self-consistent dict
+(the same shape the decision loop has always consumed), and `RuntimeConfig`
+holds the latest copy and tells listeners when it changes. Adding a new kind
+of subentry is adding a builder to `_SUBENTRY_BUILDERS` below; nothing else in
+the integration has to know where the config came from.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable, Mapping
+from typing import Any
+
+from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.util import slugify
+
+from .const import (
+    BOILER_PROTOCOLS,
+    DEFAULT_BOILER,
+    DEFAULT_GENERAL,
+    MODE_AUTO,
+    OPT_BOILER,
+    OPT_GENERAL,
+    PRICE_SOURCES,
+    ROOM_MODES,
+    SOURCE_ENERGY,
+    SOURCE_MANUAL,
+    SUBENTRY_COMPRESSOR_GROUP,
+    SUBENTRY_ROOM,
+    THERMOSTAT_SOURCE_VIRTUAL,
+    THERMOSTAT_SOURCES,
+    virtual_thermostat_entity_id,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+type ConfigListener = Callable[[dict[str, Any]], None]
+
+
+# -- Value coercion ---------------------------------------------------------
+
+
+def as_entity(value: Any) -> str | None:
+    """Normalise an entity id field. An empty string means 'not configured'."""
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
+
+
+def as_entity_list(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, Iterable):
+        return []
+    out: list[str] = []
+    for item in value:
+        if (entity := as_entity(item)) and entity not in out:
+            out.append(entity)
+    return out
+
+
+def as_float(value: Any, fallback: float | None = None) -> float | None:
+    if value is None or value == "":
+        return fallback
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def as_int(value: Any, fallback: int | None = None) -> int | None:
+    if value is None or value == "":
+        return fallback
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return fallback
+
+
+def ac_unit_id(climate_entity: str) -> str:
+    """AC units are identified by their climate entity, so the same unit
+    referenced from a room and from a compressor group is the same object."""
+    return f"ac_{slugify(climate_entity)}"
+
+
+def room_id_for(subentry: ConfigSubentry) -> str:
+    """A room keeps the id it was created with (rooms imported from the old
+    panel keep their old id, so their entities keep their entity ids)."""
+    return subentry.data.get("room_id") or subentry.subentry_id
+
+
+# -- Sections ---------------------------------------------------------------
+
+
+def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
+    general = dict(DEFAULT_GENERAL)
+    raw = raw or {}
+
+    for fuel in ("gas", "electricity"):
+        usage_entity = as_entity(raw.get(f"{fuel}_usage_entity"))
+        general[f"{fuel}_usage_entity"] = usage_entity
+        # No explicit meter means: read it from the Energy dashboard.
+        general[f"{fuel}_usage_source"] = SOURCE_MANUAL if usage_entity else SOURCE_ENERGY
+        price_source = raw.get(f"{fuel}_price_source")
+        general[f"{fuel}_price_source"] = (
+            price_source if price_source in PRICE_SOURCES else DEFAULT_GENERAL[f"{fuel}_price_source"]
+        )
+        general[f"{fuel}_price_entity"] = as_entity(raw.get(f"{fuel}_price_entity"))
+        general[f"{fuel}_static_price"] = as_float(raw.get(f"{fuel}_static_price"))
+
+    general["outside_temp_entity"] = as_entity(raw.get("outside_temp_entity"))
+    general["weather_entity"] = as_entity(raw.get("weather_entity"))
+    general["default_comfort_band"] = as_float(
+        raw.get("default_comfort_band"), DEFAULT_GENERAL["default_comfort_band"]
+    )
+    general["default_window_override_minutes"] = as_int(
+        raw.get("default_window_override_minutes"),
+        DEFAULT_GENERAL["default_window_override_minutes"],
+    )
+    return general
+
+
+def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The house's boiler: a single appliance, protocol-agnostic.
+
+    Every protocol stores the same shape (one control entity plus optional
+    telemetry); `protocol` only decides which optional fields are worth
+    asking for. A boiler-less (AC-only) home is valid: `enabled` stays False.
+    """
+    boiler = dict(DEFAULT_BOILER)
+    raw = raw or {}
+    boiler["enabled"] = bool(raw.get("enabled", False))
+    protocol = raw.get("protocol")
+    boiler["protocol"] = protocol if protocol in BOILER_PROTOCOLS else DEFAULT_BOILER["protocol"]
+    boiler["name"] = (raw.get("name") or "").strip() or DEFAULT_BOILER["name"]
+    for key in (
+        "climate_entity",
+        "flame_entity",
+        "water_temp_entity",
+        "return_temp_entity",
+        "modulation_entity",
+        "dhw_entity",
+    ):
+        boiler[key] = as_entity(raw.get(key))
+    return boiler
+
+
+# -- Subentries -------------------------------------------------------------
+
+
+def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | None:
+    """One room, as stored in a `room` subentry. AC units are referenced by
+    their climate entity; `build_config` resolves those to unit ids."""
+    name = (raw.get("name") or "").strip()
+    if not name:
+        return None
+
+    mode = raw.get("mode")
+    if mode not in ROOM_MODES:
+        mode = MODE_AUTO
+
+    # A room's thermostat is an entity the user already has, or one
+    # CozyNomics generates itself. Either way `thermostat_entity` ends up
+    # holding the entity_id the rest of the integration reads.
+    thermostat_source = raw.get("thermostat_source")
+    if thermostat_source not in THERMOSTAT_SOURCES:
+        thermostat_source = THERMOSTAT_SOURCE_VIRTUAL
+    thermostat_entity = (
+        virtual_thermostat_entity_id(room_id)
+        if thermostat_source == THERMOSTAT_SOURCE_VIRTUAL
+        else as_entity(raw.get("thermostat_entity"))
+    )
+
+    return {
+        "id": room_id,
+        "name": name,
+        # A room may span several HA areas (open-plan kitchen/living), or none.
+        "areas": [a for a in raw.get("areas", []) if isinstance(a, str) and a],
+        "mode": mode,
+        "thermostat_source": thermostat_source,
+        "thermostat_entity": thermostat_entity,
+        "current_temp_entity": as_entity(raw.get("current_temp_entity")),
+        "window_entities": as_entity_list(raw.get("window_entities")),
+        "radiator_entities": as_entity_list(raw.get("radiator_entities")),
+        # A radiator CozyNomics can't control: a person opens it by hand.
+        "manual_radiator": bool(raw.get("manual_radiator", False)),
+        "ac_entities": as_entity_list(raw.get("ac_entities")),
+        # None means "inherit the house-wide default".
+        "comfort_band": as_float(raw.get("comfort_band")),
+        "window_override_minutes": as_int(raw.get("window_override_minutes")),
+    }
+
+
+def normalise_group(group_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | None:
+    """AC indoor units that physically share one outdoor unit. Heat/cool
+    capability and outdoor power metering belong to the group."""
+    name = (raw.get("name") or "").strip()
+    if not name:
+        return None
+    return {
+        "id": group_id,
+        "name": name,
+        "ac_entities": as_entity_list(raw.get("ac_entities")),
+        "power_entity": as_entity(raw.get("power_entity")),
+        "can_heat": bool(raw.get("can_heat", True)),
+        "can_cool": bool(raw.get("can_cool", True)),
+        "implicit": False,
+    }
+
+
+def _room_builder(subentry: ConfigSubentry, config: dict[str, Any]) -> None:
+    if room := normalise_room(room_id_for(subentry), subentry.data):
+        config["rooms"].append(room)
+
+
+def _group_builder(subentry: ConfigSubentry, config: dict[str, Any]) -> None:
+    if group := normalise_group(subentry.subentry_id, subentry.data):
+        config["compressor_groups"].append(group)
+
+
+_SUBENTRY_BUILDERS: dict[str, Callable[[ConfigSubentry, dict[str, Any]], None]] = {
+    SUBENTRY_ROOM: _room_builder,
+    SUBENTRY_COMPRESSOR_GROUP: _group_builder,
+}
+
+
+def _resolve_ac_units(config: dict[str, Any]) -> None:
+    """Derive the AC unit list from the climate entities rooms and groups
+    reference. Every unit belongs to exactly one compressor group; a unit no
+    group claims gets a private ("implicit") one, so capability always lives
+    in one place and nothing downstream has to special-case "no group"."""
+    groups: list[dict[str, Any]] = config["compressor_groups"]
+    group_for_entity: dict[str, str] = {}
+    for group in groups:
+        for entity_id in group["ac_entities"]:
+            if entity_id in group_for_entity:
+                _LOGGER.warning(
+                    "%s is in more than one compressor group; using the first", entity_id
+                )
+                continue
+            group_for_entity[entity_id] = group["id"]
+
+    units: dict[str, dict[str, Any]] = {}
+    referenced = [e for room in config["rooms"] for e in room["ac_entities"]]
+    referenced += [e for group in groups for e in group["ac_entities"]]
+    for entity_id in referenced:
+        unit_id = ac_unit_id(entity_id)
+        if unit_id in units:
+            continue
+        group_id = group_for_entity.get(entity_id)
+        if group_id is None:
+            group_id = f"{unit_id}_own"
+            groups.append(
+                {
+                    "id": group_id,
+                    "name": f"{entity_id} (own outdoor unit)",
+                    "ac_entities": [entity_id],
+                    "power_entity": None,
+                    "can_heat": True,
+                    "can_cool": True,
+                    "implicit": True,
+                }
+            )
+        units[unit_id] = {
+            "id": unit_id,
+            "name": entity_id,
+            "climate_entity": entity_id,
+            "group_id": group_id,
+        }
+
+    config["ac_units"] = list(units.values())
+    for room in config["rooms"]:
+        room["ac_unit_ids"] = [ac_unit_id(e) for e in room["ac_entities"]]
+
+
+def build_config(entry: ConfigEntry) -> dict[str, Any]:
+    """Flatten a config entry and its subentries into the coordinator's config."""
+    config: dict[str, Any] = {
+        "general": normalise_general(entry.options.get(OPT_GENERAL)),
+        "boiler": normalise_boiler(entry.options.get(OPT_BOILER)),
+        "rooms": [],
+        "compressor_groups": [],
+        "ac_units": [],
+    }
+    for subentry in entry.subentries.values():
+        if builder := _SUBENTRY_BUILDERS.get(subentry.subentry_type):
+            builder(subentry, config)
+        else:
+            _LOGGER.debug("Ignoring unknown subentry type %s", subentry.subentry_type)
+    _resolve_ac_units(config)
+    return config
+
+
+class RuntimeConfig:
+    """Holds the latest built config and notifies listeners when it changes."""
+
+    def __init__(self, entry: ConfigEntry) -> None:
+        self._data = build_config(entry)
+        self._listeners: list[ConfigListener] = []
+
+    @property
+    def data(self) -> dict[str, Any]:
+        return self._data
+
+    def refresh(self, entry: ConfigEntry) -> None:
+        new = build_config(entry)
+        if new == self._data:
+            return
+        self._data = new
+        for listener in list(self._listeners):
+            try:
+                listener(self._data)
+            except Exception:  # a bad listener must not block the others
+                _LOGGER.exception("Config listener raised")
+
+    def add_listener(self, listener: ConfigListener) -> Callable[[], None]:
+        self._listeners.append(listener)
+        return lambda: self.remove_listener(listener)
+
+    def remove_listener(self, listener: ConfigListener) -> None:
+        if listener in self._listeners:
+            self._listeners.remove(listener)
+

@@ -1,22 +1,463 @@
-"""Config flow. There is only ever one coordinator per Home Assistant."""
+"""Config, options and subentry flows.
+
+  * The config flow adds CozyNomics once and asks for the house-wide basics.
+  * The options flow edits house-wide settings: energy and prices, and the boiler.
+  * Rooms and compressor groups are config subentries, added and edited from
+    the integration's page under Settings > Devices & services.
+"""
 
 from __future__ import annotations
 
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from collections.abc import Mapping
+from typing import Any
 
-from .const import DOMAIN, NAME
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    ConfigSubentryFlow,
+    OptionsFlow,
+    SubentryFlowResult,
+)
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.util import slugify
+
+from . import discovery
+from .config_model import room_id_for
+from .const import (
+    BOILER_PROTOCOLS,
+    DEFAULT_BOILER,
+    DEFAULT_GENERAL,
+    DOMAIN,
+    MODE_AUTO,
+    NAME,
+    OPT_BOILER,
+    OPT_GENERAL,
+    PRICE_SOURCE_ENTITY,
+    PRICE_SOURCE_NONE,
+    PRICE_SOURCE_STATIC,
+    PRICE_SOURCES,
+    ROOM_MODES,
+    SUBENTRY_COMPRESSOR_GROUP,
+    SUBENTRY_ROOM,
+    THERMOSTAT_SOURCE_EXISTING,
+    THERMOSTAT_SOURCE_VIRTUAL,
+    THERMOSTAT_SOURCES,
+)
+from .flow_fields import (
+    AREAS,
+    POWER_SENSOR,
+    TEMPERATURE_SENSOR,
+    TEXT,
+    TOGGLE,
+    WINDOW_SENSORS,
+    Field,
+    Section,
+    build_schema,
+    choice,
+    entity,
+    number,
+    read_input,
+)
+from .migration import CONFIG_ENTRY_VERSION
+
+# Suggestions below this score are too much of a guess to pre-fill.
+_SUGGESTION_MIN_SCORE = 80
+
+# -- House-wide settings ----------------------------------------------------
+
+_FUELS = ("gas", "electricity")
+_FUEL_USAGE_SELECTORS = {
+    "gas": entity("sensor", device_class="gas"),
+    "electricity": entity("sensor", device_class="energy"),
+}
+
+GENERAL_SECTIONS = (
+    Section("gas", collapsed=False),
+    Section("electricity", collapsed=False),
+    Section("defaults"),
+)
+GENERAL_FIELDS: tuple[Field, ...] = (
+    Field("outside_temp_entity", TEMPERATURE_SENSOR),
+    Field("weather_entity", entity("weather")),
+    *(
+        field
+        for fuel in _FUELS
+        for field in (
+            Field(f"{fuel}_usage_entity", _FUEL_USAGE_SELECTORS[fuel], section=fuel),
+            Field(
+                f"{fuel}_price_source",
+                choice(PRICE_SOURCES, "price_source"),
+                section=fuel,
+                required=True,
+                default=PRICE_SOURCE_NONE,
+            ),
+            Field(f"{fuel}_price_entity", entity(["sensor", "input_number", "number"]), section=fuel),
+            Field(f"{fuel}_static_price", number(0, 100, "any"), section=fuel),
+        )
+    ),
+    Field("default_comfort_band", number(0.1, 3, 0.1, "°C"), section="defaults",
+          default=DEFAULT_GENERAL["default_comfort_band"]),
+    Field("default_window_override_minutes", number(0, 1440, 1, "min"), section="defaults",
+          default=DEFAULT_GENERAL["default_window_override_minutes"]),
+)
+
+BOILER_SECTIONS = (Section("telemetry"),)
+BOILER_FIELDS: tuple[Field, ...] = (
+    Field("enabled", TOGGLE, required=True, default=False),
+    Field("name", TEXT, default=DEFAULT_BOILER["name"]),
+    Field("protocol", choice(BOILER_PROTOCOLS, "boiler_protocol"), required=True,
+          default=DEFAULT_BOILER["protocol"]),
+    Field("climate_entity", entity("climate")),
+    Field("flame_entity", entity("binary_sensor"), section="telemetry"),
+    Field("water_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
+    Field("return_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
+    Field("modulation_entity", entity(["sensor", "number"]), section="telemetry"),
+    Field("dhw_entity", entity(["water_heater", "sensor", "binary_sensor"]), section="telemetry"),
+)
+
+_BOILER_SUGGESTION_ROLES = {
+    "climate_entity": discovery.ROLE_BOILER_CLIMATE,
+    "flame_entity": discovery.ROLE_BOILER_FLAME,
+    "water_temp_entity": discovery.ROLE_BOILER_WATER_TEMP,
+    "return_temp_entity": discovery.ROLE_BOILER_RETURN_TEMP,
+    "modulation_entity": discovery.ROLE_BOILER_MODULATION,
+    "dhw_entity": discovery.ROLE_BOILER_DHW,
+}
+
+
+def _validate_general(values: Mapping[str, Any]) -> dict[str, str]:
+    errors: dict[str, str] = {}
+    for fuel in _FUELS:
+        source = values.get(f"{fuel}_price_source")
+        if source == PRICE_SOURCE_ENTITY and not values.get(f"{fuel}_price_entity"):
+            errors[fuel] = "price_entity_required"
+        elif source == PRICE_SOURCE_STATIC and values.get(f"{fuel}_static_price") is None:
+            errors[fuel] = "price_value_required"
+    return errors
+
+
+def _validate_boiler(values: Mapping[str, Any]) -> dict[str, str]:
+    if values.get("enabled") and not values.get("climate_entity"):
+        return {"climate_entity": "boiler_entity_required"}
+    return {}
+
+
+async def _general_suggestions(hass: HomeAssistant) -> dict[str, Any]:
+    """Pre-fill a fresh install from the Energy dashboard and the first weather entity."""
+    energy = await discovery.async_energy_defaults(hass)
+    values: dict[str, Any] = {}
+    for fuel in _FUELS:
+        if energy.get(fuel):
+            values[f"{fuel}_usage_entity"] = energy[fuel][0]
+        if energy.get(f"{fuel}_price_entity"):
+            values[f"{fuel}_price_source"] = PRICE_SOURCE_ENTITY
+            values[f"{fuel}_price_entity"] = energy[f"{fuel}_price_entity"][0]
+        elif energy.get(f"{fuel}_static_price") is not None:
+            values[f"{fuel}_price_source"] = PRICE_SOURCE_STATIC
+            values[f"{fuel}_static_price"] = energy[f"{fuel}_static_price"]
+    if weather := hass.states.async_entity_ids("weather"):
+        values["weather_entity"] = sorted(weather)[0]
+    return values
+
+
+def _boiler_suggestions(hass: HomeAssistant) -> dict[str, Any]:
+    found = discovery.boiler_suggestions(hass)
+    return {
+        key: candidates[0]["entity_id"]
+        for key, role in _BOILER_SUGGESTION_ROLES.items()
+        if (candidates := found.get(role)) and candidates[0]["score"] >= _SUGGESTION_MIN_SCORE
+    }
 
 
 class CozyNomicsConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Add CozyNomics. All real configuration happens in the panel."""
+    """Add CozyNomics. There is one per Home Assistant."""
 
-    VERSION = 1
+    VERSION = CONFIG_ENTRY_VERSION
 
-    async def async_step_user(self, user_input=None) -> ConfigFlowResult:
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
 
-        if user_input is None:
-            return self.async_show_form(step_id="user")
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            values = read_input(GENERAL_FIELDS, user_input)
+            if not (errors := _validate_general(values)):
+                return self.async_create_entry(
+                    title=NAME,
+                    data={},
+                    options={OPT_GENERAL: values, OPT_BOILER: dict(DEFAULT_BOILER)},
+                )
+        else:
+            values = await _general_suggestions(self.hass)
 
-        return self.async_create_entry(title=NAME, data={})
+        return self.async_show_form(
+            step_id="user",
+            data_schema=build_schema(GENERAL_FIELDS, values, GENERAL_SECTIONS),
+            errors=errors,
+        )
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return CozyNomicsOptionsFlow()
+
+    @classmethod
+    @callback
+    def async_get_supported_subentry_types(
+        cls, config_entry: ConfigEntry
+    ) -> dict[str, type[ConfigSubentryFlow]]:
+        return {
+            SUBENTRY_ROOM: RoomSubentryFlow,
+            SUBENTRY_COMPRESSOR_GROUP: CompressorGroupSubentryFlow,
+        }
+
+
+class CozyNomicsOptionsFlow(OptionsFlow):
+    """House-wide settings, one menu item per options section."""
+
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return self.async_show_menu(step_id="init", menu_options=[OPT_GENERAL, OPT_BOILER])
+
+    async def async_step_general(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return await self._async_section_step(
+            OPT_GENERAL, GENERAL_FIELDS, GENERAL_SECTIONS, _validate_general, user_input
+        )
+
+    async def async_step_boiler(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return await self._async_section_step(
+            OPT_BOILER, BOILER_FIELDS, BOILER_SECTIONS, _validate_boiler, user_input
+        )
+
+    async def _async_section_step(
+        self,
+        key: str,
+        fields: tuple[Field, ...],
+        sections: tuple[Section, ...],
+        validate,
+        user_input: dict[str, Any] | None,
+    ) -> ConfigFlowResult:
+        current = dict(self.config_entry.options.get(key) or {})
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            values = read_input(fields, user_input)
+            if not (errors := validate(values)):
+                return self.async_create_entry(data={**self.config_entry.options, key: values})
+        else:
+            values = current
+            if key == OPT_BOILER and not current.get("climate_entity"):
+                values = {**_boiler_suggestions(self.hass), **current}
+
+        return self.async_show_form(
+            step_id=key, data_schema=build_schema(fields, values, sections), errors=errors
+        )
+
+
+# -- Subentries -------------------------------------------------------------
+
+
+class _SubentryFlow(ConfigSubentryFlow):
+    """Shared plumbing: one create path and one reconfigure path, both
+    collecting into `self._data` over one or more steps."""
+
+    def __init__(self) -> None:
+        self._data: dict[str, Any] = {}
+
+    @property
+    def _is_reconfigure(self) -> bool:
+        return self.source == "reconfigure"
+
+    def _siblings(self) -> list[Any]:
+        """Other subentries of the same type (not the one being edited)."""
+        own = self._get_reconfigure_subentry().subentry_id if self._is_reconfigure else None
+        return [
+            sub
+            for sub in self._get_entry().subentries.values()
+            if sub.subentry_type == self._subentry_type and sub.subentry_id != own
+        ]
+
+    def _finish(self, title: str, unique_id: str | None = None) -> SubentryFlowResult:
+        data = {key: value for key, value in self._data.items() if value not in (None, "", [])}
+        if self._is_reconfigure:
+            return self.async_update_and_abort(
+                self._get_entry(), self._get_reconfigure_subentry(), title=title, data=data
+            )
+        return self.async_create_entry(title=title, data=data, unique_id=unique_id)
+
+
+ROOM_FIELDS: tuple[Field, ...] = (
+    Field("name", TEXT, required=True),
+    Field("areas", AREAS),
+)
+ROOM_DEVICE_SECTIONS = (Section("advanced"),)
+ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
+    Field("thermostat_source", choice(THERMOSTAT_SOURCES, "thermostat_source"), required=True,
+          default=THERMOSTAT_SOURCE_VIRTUAL),
+    Field("thermostat_entity", entity(["climate", "number", "input_number"])),
+    Field("current_temp_entity", TEMPERATURE_SENSOR),
+    Field("window_entities", WINDOW_SENSORS),
+    Field("ac_entities", entity("climate", multiple=True)),
+    Field("radiator_entities", entity("climate", multiple=True)),
+    Field("manual_radiator", TOGGLE, required=True, default=False),
+    Field("mode", choice(ROOM_MODES, "room_mode"), required=True, default=MODE_AUTO),
+    Field("comfort_band", number(0.1, 3, 0.1, "°C"), section="advanced"),
+    Field("window_override_minutes", number(0, 1440, 1, "min"), section="advanced"),
+)
+
+# Which discovery role pre-fills which room field, and whether it takes
+# every confident match or only the best one.
+_ROOM_SUGGESTION_ROLES: dict[str, tuple[str, bool]] = {
+    "current_temp_entity": (discovery.ROLE_CURRENT_TEMP, False),
+    "window_entities": (discovery.ROLE_WINDOW, True),
+    "ac_entities": (discovery.ROLE_AC, True),
+    "radiator_entities": (discovery.ROLE_RADIATOR, True),
+}
+
+
+def _room_suggestions(hass: HomeAssistant, name: str, areas: list[str]) -> dict[str, Any]:
+    found = discovery.build_suggestions(hass, name, areas)
+    values: dict[str, Any] = {}
+    for key, (role, multiple) in _ROOM_SUGGESTION_ROLES.items():
+        confident = [
+            c["entity_id"]
+            for c in found.get(role, [])
+            if isinstance(c, dict) and c["score"] >= _SUGGESTION_MIN_SCORE
+        ]
+        if confident:
+            values[key] = confident if multiple else confident[0]
+    # An AC is a heat source, not a radiator, even when its name says "heater".
+    if values.get("radiator_entities") and values.get("ac_entities"):
+        values["radiator_entities"] = [
+            e for e in values["radiator_entities"] if e not in values["ac_entities"]
+        ]
+    return values
+
+
+class RoomSubentryFlow(_SubentryFlow):
+    """Add or edit a room: name and areas first, then its devices (pre-filled
+    from what's in those areas)."""
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        return await self.async_step_room(user_input)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        if not self._data:
+            subentry = self._get_reconfigure_subentry()
+            self._data = {**subentry.data, "room_id": room_id_for(subentry)}
+        return await self.async_step_room(user_input)
+
+    async def async_step_room(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            values = read_input(ROOM_FIELDS, user_input)
+            values["name"] = (values.get("name") or "").strip()
+            taken = {sub.title.casefold() for sub in self._siblings()}
+            if not values["name"]:
+                errors["name"] = "name_required"
+            elif values["name"].casefold() in taken:
+                errors["name"] = "name_taken"
+            else:
+                areas_changed = values.get("areas") != self._data.get("areas")
+                self._data.update(values)
+                if not self._is_reconfigure or areas_changed:
+                    suggestions = _room_suggestions(
+                        self.hass, values["name"], values.get("areas") or []
+                    )
+                    # Never overwrite what the user already picked.
+                    for key, value in suggestions.items():
+                        self._data.setdefault(key, value)
+                return await self.async_step_devices()
+
+        return self.async_show_form(
+            step_id="room",
+            data_schema=build_schema(ROOM_FIELDS, user_input or self._data),
+            errors=errors,
+        )
+
+    async def async_step_devices(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            values = read_input(ROOM_DEVICE_FIELDS, user_input)
+            if values["thermostat_source"] == THERMOSTAT_SOURCE_EXISTING and not values.get(
+                "thermostat_entity"
+            ):
+                errors["thermostat_entity"] = "thermostat_required"
+            else:
+                self._data.update(values)
+                if not self._data.get("room_id"):
+                    self._data["room_id"] = self._new_room_id(self._data["name"])
+                return self._finish(self._data["name"], unique_id=self._data["room_id"])
+
+        return self.async_show_form(
+            step_id="devices",
+            data_schema=build_schema(ROOM_DEVICE_FIELDS, self._data, ROOM_DEVICE_SECTIONS),
+            errors=errors,
+            description_placeholders={"room": self._data.get("name", "")},
+        )
+
+    def _new_room_id(self, name: str) -> str:
+        """A readable, stable id (it becomes part of the room's entity ids)."""
+        taken = {room_id_for(sub) for sub in self._get_entry().subentries.values()}
+        base = slugify(name) or "room"
+        room_id, n = base, 2
+        while room_id in taken:
+            room_id, n = f"{base}_{n}", n + 1
+        return room_id
+
+
+GROUP_FIELDS: tuple[Field, ...] = (
+    Field("name", TEXT, required=True),
+    Field("ac_entities", entity("climate", multiple=True), required=True),
+    Field("power_entity", POWER_SENSOR),
+    Field("can_heat", TOGGLE, required=True, default=True),
+    Field("can_cool", TOGGLE, required=True, default=True),
+)
+
+
+class CompressorGroupSubentryFlow(_SubentryFlow):
+    """AC indoor units that share one outdoor unit (a multi-split)."""
+
+    async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        return await self.async_step_group(user_input)
+
+    async def async_step_reconfigure(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        if not self._data:
+            self._data = dict(self._get_reconfigure_subentry().data)
+        return await self.async_step_group(user_input)
+
+    async def async_step_group(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
+        errors: dict[str, str] = {}
+        placeholders = {"entity": ""}
+        if user_input is not None:
+            values = read_input(GROUP_FIELDS, user_input)
+            values["name"] = (values.get("name") or "").strip()
+            claimed = {
+                e: sub.title
+                for sub in self._siblings()
+                for e in sub.data.get("ac_entities", [])
+            }
+            clash = next((e for e in values.get("ac_entities") or [] if e in claimed), None)
+            if not values["name"]:
+                errors["name"] = "name_required"
+            elif not values.get("ac_entities"):
+                errors["ac_entities"] = "ac_required"
+            elif clash:
+                errors["ac_entities"] = "ac_in_other_group"
+                placeholders = {"entity": f"{clash} ({claimed[clash]})"}
+            else:
+                self._data.update(values)
+                return self._finish(values["name"])
+
+        return self.async_show_form(
+            step_id="group",
+            data_schema=build_schema(GROUP_FIELDS, user_input or self._data),
+            errors=errors,
+            description_placeholders=placeholders,
+        )
+
