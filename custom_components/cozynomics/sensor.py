@@ -215,7 +215,11 @@ class CozyNomicsBoilerStatusSensor(SensorEntity):
             self._attr_native_value = BOILER_STATUS_DISABLED
         else:
             self._attr_native_value = BOILER_STATUS_FIRING if status.firing else BOILER_STATUS_IDLE
-        self._attr_extra_state_attributes = {"room_ids": status.room_ids}
+        self._attr_extra_state_attributes = {
+            "room_ids": status.room_ids,
+            "valve_entities": status.valve_entities,
+            "setpoint": status.setpoint,
+        }
         if self.hass is not None:
             self.async_write_ha_state()
 

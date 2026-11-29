@@ -5,7 +5,8 @@ temperature, decides whether the room needs heat or cool, works out which
 source should serve that (boiler radiators or an AC unit — following the
 room's own mode, or a simple heat-prefers-boiler / cool-needs-ac rule in
 "auto" until the cost estimator lands), resolves conflicts between rooms
-that share a compressor group, and finally commands the real entities.
+that share a compressor group, and finally hands the result to the drivers
+(drivers.py), which command the real entities.
 
 No cost estimator yet — see the README's "what comes next". This is the
 plumbing it will plug into: the Arbitrator and drivers don't change shape
@@ -15,14 +16,15 @@ the "which source wins" step does.
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
 from homeassistant.core import Context, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_time_interval
 
 from . import reasoning
+from .config_model import RuntimeConfig
 from .const import (
     COORDINATOR_UPDATE_INTERVAL_SECONDS,
     DIRECTION_COOL,
@@ -37,59 +39,10 @@ from .const import (
     SOURCE_AC,
     SOURCE_BOILER,
 )
-from .config_model import RuntimeConfig
+from .decision import BoilerStatus, RoomDecision, float_state
+from .drivers import Drivers, boiler_available
 
 _LOGGER = logging.getLogger(__name__)
-
-
-@dataclass
-class RoomDecision:
-    """What the coordinator decided for one room this cycle, and why —
-    also the shape the status sensors read from."""
-
-    room_id: str
-    name: str
-    mode: str
-    thermostat_entity: str | None = None
-    target: float | None = None
-    current: float | None = None
-    window_open: bool = False
-    direction: str | None = None  # heat | cool | None, before arbitration
-    source: str | None = None  # boiler | ac | None, after arbitration
-    ac_unit_ids: list[str] = field(default_factory=list)
-    radiator_entities: list[str] = field(default_factory=list)
-    manual_radiator: bool = False  # room has a radiator CozyNomics can't control
-    manual_radiator_needed: bool = False  # true this cycle: someone should open it by hand
-    # "primary": the manual radiator is this room's only heat source this
-    # cycle (radiator_entities is empty) — essential. "supplemental": the
-    # room also has smart radiator_entities already being commanded, and the
-    # manual one is just extra/optional heat — worth mentioning, lower
-    # priority. None when manual_radiator_needed is False.
-    manual_radiator_priority: str | None = None
-    note: str = ""
-    # The two fields below are derived from everything above, filled in by
-    # `_compute_reasoning` once arbitration has had its say — see reasoning.py.
-    reason: str = ""  # the human sentence explaining `source`/`note` above
-    blocked: bool = False  # room wants a direction but nothing is serving it
-
-
-@dataclass
-class BoilerStatus:
-    enabled: bool = False
-    firing: bool = False
-    room_ids: list[str] = field(default_factory=list)
-
-
-def _float_state(hass: HomeAssistant, entity_id: str | None) -> float | None:
-    if not entity_id:
-        return None
-    state = hass.states.get(entity_id)
-    if state is None or state.state in (None, "unknown", "unavailable"):
-        return None
-    try:
-        return float(state.state)
-    except (TypeError, ValueError):
-        return None
 
 
 def _room_target(hass: HomeAssistant, room: dict) -> float | None:
@@ -110,13 +63,13 @@ def _room_target(hass: HomeAssistant, room: dict) -> float | None:
             return float(temp) if temp is not None else None
         except (TypeError, ValueError):
             return None
-    return _float_state(hass, entity_id)
+    return float_state(hass, entity_id)
 
 
 def _room_current(hass: HomeAssistant, room: dict) -> float | None:
     current_entity = room.get("current_temp_entity")
     if current_entity:
-        temp = _float_state(hass, current_entity)
+        temp = float_state(hass, current_entity)
         if temp is not None:
             return temp
     thermostat_entity = room.get("thermostat_entity") or ""
@@ -179,9 +132,19 @@ class CozyNomicsCoordinator:
         self._config = config
         self._unsub_timer = None
         self._calling: dict[str, str | None] = {}
+        # Which source served each room last cycle; an AC keeps its room
+        # until the room overshoots (see `_hysteresis_direction`).
+        self._served_by: dict[str, str | None] = {}
         self._listeners: list = []
+        self._drivers = Drivers(hass)
+        # A thermostat change can ask for a cycle while the timer runs one.
+        self._run_lock = asyncio.Lock()
         self.room_decisions: dict[str, RoomDecision] = {}
         self.boiler_status = BoilerStatus()
+
+    async def async_setup(self) -> None:
+        """Load what the drivers remember across restarts."""
+        await self._drivers.async_load()
 
     def add_listener(self, callback_fn) -> None:
         self._listeners.append(callback_fn)
@@ -218,15 +181,19 @@ class CozyNomicsCoordinator:
         await self.async_run_once()
 
     async def async_run_once(self) -> None:
+        async with self._run_lock:
+            await self._async_run_cycle()
+
+    async def _async_run_cycle(self) -> None:
         config = self._config.data
         previous = self.room_decisions
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
+        self._served_by = {d.room_id: d.source for d in decisions}
         self._compute_reasoning(decisions)
         self.room_decisions = {d.room_id: d for d in decisions}
         contexts = self._fire_decision_events(previous, decisions)
-        await self._drive_ac(config, decisions, contexts)
-        self.boiler_status = await self._drive_boiler(config, decisions, contexts)
+        self.boiler_status = await self._drivers.async_drive(config, decisions, contexts)
         self._notify_listeners()
 
     # -- Reasoning ------------------------------------------------------------
@@ -314,7 +281,7 @@ class CozyNomicsCoordinator:
         general = config.get("general", {})
         default_band = general.get("default_comfort_band") or 0.4
         boiler = config.get("boiler", {})
-        boiler_available = bool(boiler.get("enabled") and boiler.get("climate_entity"))
+        can_use_boiler = boiler_available(hass, boiler)
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
         groups_by_id = {g["id"]: g for g in config.get("compressor_groups", [])}
@@ -356,7 +323,14 @@ class CozyNomicsCoordinator:
 
             band = room.get("comfort_band") or default_band
             direction_limit = _room_direction_limit(hass, room)
-            direction = self._hysteresis_direction(room_id, target, current, band, direction_limit)
+            direction = self._hysteresis_direction(
+                room_id,
+                target,
+                current,
+                band,
+                direction_limit,
+                hold=self._served_by.get(room_id) == SOURCE_AC,
+            )
             decision.direction = direction
             if direction is None:
                 decision.note = (
@@ -374,7 +348,7 @@ class CozyNomicsCoordinator:
             # below know the difference.
             has_radiator = (
                 bool(decision.radiator_entities) or decision.manual_radiator
-            ) and boiler_available
+            ) and can_use_boiler
             has_ac = bool(decision.ac_unit_ids)
 
             # The thermostat's own preset (physical or virtual) speaks
@@ -438,20 +412,28 @@ class CozyNomicsCoordinator:
         current: float,
         band: float,
         direction_limit: str | None = None,
+        *,
+        hold: bool = False,
     ) -> str | None:
         """A dead-band with hysteresis: start calling once outside the band,
         keep calling until back at target, so a room doesn't chatter on and
         off right at the band's edge. `direction_limit` — the thermostat's
         own heat/cool selector, if it has one — rules out the other
-        direction entirely rather than just being ignored."""
+        direction entirely rather than just being ignored.
+
+        `hold` is for a room an AC is serving. An inverter AC holds a room
+        at its setpoint by modulating, and its heat is gone the moment it
+        switches off, so it keeps calling across the whole band and only
+        lets go once the room overshoots to the band's far edge."""
         previous = self._calling.get(room_id)
-        if current <= target - band:
+        release = band if hold else 0.0
+        if current <= target - band and not (hold and previous == DIRECTION_COOL):
             direction = DIRECTION_HEAT
-        elif current >= target + band:
+        elif current >= target + band and not (hold and previous == DIRECTION_HEAT):
             direction = DIRECTION_COOL
-        elif previous == DIRECTION_HEAT and current < target:
+        elif previous == DIRECTION_HEAT and current < target + release:
             direction = DIRECTION_HEAT
-        elif previous == DIRECTION_COOL and current > target:
+        elif previous == DIRECTION_COOL and current > target - release:
             direction = DIRECTION_COOL
         else:
             direction = None
@@ -488,8 +470,7 @@ class CozyNomicsCoordinator:
         fewer rooms behind it loses, and each losing room is pushed to the
         boiler instead — or, if it has no radiator to fall back on, idled."""
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
-        boiler = config.get("boiler", {})
-        boiler_available = bool(boiler.get("enabled") and boiler.get("climate_entity"))
+        can_use_boiler = boiler_available(self._hass, config.get("boiler", {}))
 
         by_group: dict[str, dict[str, list[RoomDecision]]] = {}
         for decision in decisions:
@@ -518,7 +499,7 @@ class CozyNomicsCoordinator:
                 if (
                     decision.direction == DIRECTION_HEAT
                     and (decision.radiator_entities or decision.manual_radiator)
-                    and boiler_available
+                    and can_use_boiler
                     and decision.mode in (MODE_AUTO, MODE_BOILER)
                 ):
                     decision.source = SOURCE_BOILER
@@ -535,110 +516,3 @@ class CozyNomicsCoordinator:
                 _LOGGER.info(
                     "Arbitrator: room %s (group %s) %s", decision.name, group_id, decision.note
                 )
-
-    # -- Drivers ----------------------------------------------------------------
-
-    async def _drive_ac(
-        self, config: dict, decisions: list[RoomDecision], contexts: dict[str, Context]
-    ) -> None:
-        """Command every room's AC unit(s) — on toward its target if this
-        cycle chose AC for it, off otherwise. Visiting every room's own
-        `ac_unit_ids` regardless of source (rather than only the ones
-        currently using AC) means a room switching *away* from AC still
-        gets its unit turned off under that same room's Context, so the
-        "why did this turn off" reasoning carries through too."""
-        hass = self._hass
-        ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
-        handled_unit_ids: set[str] = set()
-
-        for decision in decisions:
-            ctx = contexts.get(decision.room_id)
-            direction = decision.direction if decision.source == SOURCE_AC else None
-            target = decision.target if decision.source == SOURCE_AC else None
-            for unit_id in decision.ac_unit_ids:
-                unit = ac_units_by_id.get(unit_id)
-                if not unit or not unit.get("climate_entity"):
-                    continue
-                handled_unit_ids.add(unit_id)
-                await _set_climate(hass, unit["climate_entity"], direction, target, ctx)
-
-        # AC units no room currently references at all (orphaned by a config
-        # change) — nothing to attribute this to, so no special Context.
-        for unit in config.get("ac_units", []):
-            if unit["id"] in handled_unit_ids or not unit.get("climate_entity"):
-                continue
-            await _set_climate(hass, unit["climate_entity"], None, None)
-
-    async def _drive_boiler(
-        self, config: dict, decisions: list[RoomDecision], contexts: dict[str, Context]
-    ) -> BoilerStatus:
-        """Command every room's radiator(s) the same way — heat toward its
-        target if this cycle chose the boiler for it, off otherwise — see
-        `_drive_ac` for why every room is visited regardless of source."""
-        hass = self._hass
-        boiler = config.get("boiler", {})
-        status = BoilerStatus(enabled=bool(boiler.get("enabled")))
-        boiler_climate = boiler.get("climate_entity")
-
-        serving = [d for d in decisions if d.source == SOURCE_BOILER]
-        status.room_ids = [d.room_id for d in serving]
-        status.firing = status.enabled and bool(serving)
-
-        for decision in decisions:
-            ctx = contexts.get(decision.room_id)
-            direction = DIRECTION_HEAT if decision.source == SOURCE_BOILER else None
-            target = decision.target if decision.source == SOURCE_BOILER else None
-            for entity_id in decision.radiator_entities:
-                await _set_climate(hass, entity_id, direction, target, ctx)
-
-        if status.enabled and boiler_climate:
-            # A master switch, not a per-cycle on/off: it stays in "heat"
-            # whenever CozyNomics manages the boiler at all, and the flame
-            # itself is gated on whether any radiator is actually calling
-            # (direct water-temperature control is a later driver upgrade).
-            # Not tied to one room, so no per-room Context here.
-            await _set_hvac_mode(hass, boiler_climate, "heat")
-
-        return status
-
-
-async def _set_hvac_mode(
-    hass: HomeAssistant, entity_id: str, mode: str, context: Context | None = None
-) -> None:
-    state = hass.states.get(entity_id)
-    if state is not None and state.state == mode:
-        return
-    await hass.services.async_call(
-        "climate",
-        "set_hvac_mode",
-        {"entity_id": entity_id, "hvac_mode": mode},
-        blocking=False,
-        context=context,
-    )
-
-
-async def _set_climate(
-    hass: HomeAssistant,
-    entity_id: str,
-    direction: str | None,
-    target: float | None,
-    context: Context | None = None,
-) -> None:
-    """Point one radiator or AC climate entity at what it should be doing:
-    off, or heating/cooling toward `target`. `context` — the room decision's
-    Context, when this is driven by one — is what links the resulting state
-    change to CozyNomics's reasoning for it in the Logbook (see logbook.py)."""
-    mode = "off" if direction is None else direction
-    await _set_hvac_mode(hass, entity_id, mode, context)
-    if direction is None or target is None:
-        return
-    state = hass.states.get(entity_id)
-    current_target = state.attributes.get("temperature") if state else None
-    if current_target is None or abs(float(current_target) - target) >= 0.05:
-        await hass.services.async_call(
-            "climate",
-            "set_temperature",
-            {"entity_id": entity_id, "temperature": target},
-            blocking=False,
-            context=context,
-        )

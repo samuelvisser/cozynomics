@@ -83,8 +83,12 @@ in between — that's what CozyNomics's `thermostat_entity` should point to.
 
 | Room | Radiator | AC | Entities |
 |---|---|---|---|
-| Living Room | ✅ | ✅ | `sensor.living_room_temperature`, `binary_sensor.living_room_window`, `number.living_room_setpoint`, `climate.living_room_radiator`, `climate.living_room_ac`, `sensor.living_room_ac_power` |
-| Bedroom | ✅ | — | `sensor.bedroom_temperature`, `binary_sensor.bedroom_window`, `number.bedroom_setpoint`, `climate.bedroom_radiator` |
+| Living Room | ✅ | ✅ | `sensor.living_room_temperature`, `binary_sensor.living_room_window`, `number.living_room_setpoint`, `climate.living_room_radiator`, `number.living_room_radiator_external_temperature_input`, `climate.living_room_ac`, `sensor.living_room_ac_power` |
+| Bedroom | ✅ | — | `sensor.bedroom_temperature`, `binary_sensor.bedroom_window`, `number.bedroom_setpoint`, `climate.bedroom_radiator`, `number.bedroom_radiator_external_temperature_input` |
+
+Each radiator is a valve on its own device, shaped like a SONOFF TRVZB: its
+own sensor reads `thermal.valve_sensor_bias_c` warmer than the room until
+something writes the room's temperature to its external temperature input.
 | Office | — | ✅ | `sensor.office_temperature`, `binary_sensor.office_window`, `number.office_setpoint`, `climate.office_ac`, `sensor.office_ac_power` |
 
 Plus house-wide entities:
@@ -92,7 +96,7 @@ Plus house-wide entities:
 | Entity | What it is |
 |---|---|
 | `sensor.outside_temperature` | Slow day/night cycle (default 30 min per "day", adjustable) |
-| `climate.boiler` | Central heating call (`off`/`heat`) — this is what actually enables the radiators |
+| `climate.boiler` | With `boiler.thermostat_room` set (the default, `living_room`): a wall thermostat in that room that fires the boiler while the room is below its setpoint, like a Plugwise Emma. Without it: a central heating call (`off`/`heat`) that fires whenever a valve calls |
 | `binary_sensor.boiler_flame` | On while the boiler is firing |
 | `sensor.boiler_water_temperature`, `sensor.boiler_return_temperature`, `sensor.boiler_modulation` | OpenTherm-gateway-shaped boiler telemetry |
 | `water_heater.boiler_dhw` | Domestic hot water (`off`/`eco`/`performance`) |
@@ -123,10 +127,12 @@ as grid export, then add `sensor.solar_energy` as a solar production source.
 
 Every 5 seconds (`simulation.tick_seconds` in `dev/simulator/config.yaml`) each room
 loses or gains heat: it drifts toward the outside temperature (faster with a
-window open), a radiator only warms the room while `climate.boiler` is in
-`heat` mode *and* actually calling for heat, and an AC unit heats or cools
-toward its setpoint while drawing simulated power. The boiler's flame,
-modulation, and gas use follow whether any radiator is calling. All of this
+window open), a radiator only warms the room while its valve calls for heat
+*and* the boiler is firing, and an AC unit heats or cools toward its setpoint
+while drawing simulated power. The boiler fires while `climate.boiler` is in
+`heat` and its thermostat room is below its setpoint (or, without a
+thermostat room, while any valve calls); flame, modulation and gas use follow
+from that. All of this
 responds to real commands — set a radiator's target temperature or flip the
 boiler to `heat` from the HA UI (or from the component under test) and the
 room will actually warm up over the next few minutes.

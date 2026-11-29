@@ -1,0 +1,78 @@
+"""What the decision loop decides each cycle, shared by the loop, the drivers
+that act on it and the entities that show it."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from homeassistant.core import HomeAssistant
+
+
+@dataclass
+class RoomDecision:
+    """What the coordinator decided for one room this cycle, and why —
+    also the shape the status sensors read from."""
+
+    room_id: str
+    name: str
+    mode: str
+    thermostat_entity: str | None = None
+    target: float | None = None
+    current: float | None = None
+    window_open: bool = False
+    direction: str | None = None  # heat | cool | None, before arbitration
+    source: str | None = None  # boiler | ac | None, after arbitration
+    ac_unit_ids: list[str] = field(default_factory=list)
+    radiator_entities: list[str] = field(default_factory=list)
+    manual_radiator: bool = False  # room has a radiator CozyNomics can't control
+    manual_radiator_needed: bool = False  # true this cycle: someone should open it by hand
+    # "primary": the manual radiator is this room's only heat source this
+    # cycle (radiator_entities is empty) — essential. "supplemental": the
+    # room also has smart radiator_entities already being commanded, and the
+    # manual one is just extra/optional heat — worth mentioning, lower
+    # priority. None when manual_radiator_needed is False.
+    manual_radiator_priority: str | None = None
+    note: str = ""
+    # The two fields below are derived from everything above, filled in by
+    # `_compute_reasoning` once arbitration has had its say — see reasoning.py.
+    reason: str = ""  # the human sentence explaining `source`/`note` above
+    blocked: bool = False  # room wants a direction but nothing is serving it
+
+
+@dataclass
+class BoilerStatus:
+    enabled: bool = False
+    # True while CozyNomics is asking the boiler for heat.
+    firing: bool = False
+    # Rooms CozyNomics routed to the boiler this cycle.
+    room_ids: list[str] = field(default_factory=list)
+    # Valves heating on their own (below their standby setpoint, say), which
+    # also count as demand.
+    valve_entities: list[str] = field(default_factory=list)
+    # The setpoint a thermostat_setpoint strategy gave the boiler's thermostat.
+    setpoint: float | None = None
+
+
+def float_state(hass: HomeAssistant, entity_id: str | None) -> float | None:
+    if not entity_id:
+        return None
+    state = hass.states.get(entity_id)
+    if state is None or state.state in (None, "unknown", "unavailable"):
+        return None
+    try:
+        return float(state.state)
+    except (TypeError, ValueError):
+        return None
+
+
+def float_attr(hass: HomeAssistant, entity_id: str | None, attribute: str) -> float | None:
+    if not entity_id:
+        return None
+    state = hass.states.get(entity_id)
+    if state is None:
+        return None
+    try:
+        value = state.attributes.get(attribute)
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None

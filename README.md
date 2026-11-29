@@ -19,7 +19,7 @@ The architecture behind this, and the steps still to come, are in
 
 ---
 
-## Status (0.2)
+## Status (0.3)
 
 | Area | Status |
 |---|---|
@@ -33,6 +33,11 @@ The architecture behind this, and the steps still to come, are in
 | Window sensors pause a room | ✅ |
 | Decision loop: comfort band, source routing, compressor arbitration, drivers | ✅ |
 | Logbook "triggered by CozyNomics" reasoning | ✅ |
+| HomeKit-safe room thermostats: mode and target only, no fan, live `hvac_action` | ✅ 0.3 |
+| AC held at target while it serves a room; released once, then left alone | ✅ 0.3 |
+| Smart radiator valves, fed the room's temperature (SONOFF TRVZB and others) | ✅ 0.3 |
+| Boiler demand through a wall thermostat's setpoint (Plugwise Emma) | ✅ 0.3 |
+| Decision-loop tests | ✅ 0.3 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
@@ -90,6 +95,49 @@ A few settings no longer exist and are dropped, with a warning in the log:
   notifies whoever you like.
 - **Per-indoor-unit power sensors.** They return with the learning step.
 
+### Sharing rooms with HomeKit
+
+The room thermostat (`climate.cozynomics_<room>`) has a mode (off, heat, cool,
+auto) and a target temperature, and nothing else. It has no fan mode or swing,
+so the Home app has no fan to switch on by accident. Its `hvac_action` shows
+whether CozyNomics is heating or cooling the room right now.
+
+In the HomeKit Bridge options, include the room thermostats and leave out the
+AC units' own climate entities. Keep the AC units' fan, vane and night mode
+entities in the bridge if you want those in the Home app.
+
+### Boilers fired by a wall thermostat (Plugwise Emma)
+
+A Plugwise Emma or Anna without External Control fires the boiler whenever its
+own room is below its setpoint. Choose **Raise the thermostat's setpoint** as
+the boiler's demand strategy:
+
+- While any room needs boiler heat, CozyNomics sets the thermostat to its own
+  temperature plus **Raise by** (1.5 °C by default), never above **Highest
+  thermostat setpoint** (23 °C). Raise by must exceed the thermostat's own
+  switching margin.
+- Otherwise it sets the **standby setpoint** (15 °C).
+- It never changes the thermostat's mode. Turning it off (or to cool) by hand
+  takes the boiler out of play, and rooms fall back to their AC.
+- If Home Assistant or CozyNomics stops, the thermostat keeps its last
+  setpoint and keeps heating on its own.
+
+The thermostat's own room is heated whenever the boiler fires, so give that
+room a radiator valve too, or the highest setpoint is what bounds it.
+
+### Radiator valves
+
+Add a room's valves under **Smart radiators**. While the room needs boiler heat
+a valve gets the room's target; otherwise it gets the **valve standby
+temperature** (12 °C), never off, so it still protects the room if CozyNomics
+stops. A valve heating on its own also makes the boiler fire.
+
+A valve's own sensor sits next to the radiator and reads warm. Valves that
+accept an external reading get the room's temperature sensor instead (turn
+this off per room under Advanced). Supported today: SONOFF TRVZB in
+Zigbee2MQTT. Adding another valve family is one entry in
+`valves.EXTERNAL_SENSOR_PROFILES`.
+
 ---
 
 ## How it's configured
@@ -135,6 +183,9 @@ config_model.py   entry options + subentries -> the decision loop's config
 migration.py      one-time import of the 0.1 panel configuration
 discovery.py      entity suggestions for rooms and the boiler
 coordinator.py    the decision loop
+decision.py       what a cycle decides, shared by the loop, drivers and entities
+drivers.py        AC, radiator valve and boiler drivers; boiler demand strategies
+valves.py         external temperature inputs on radiator valves
 climate.py        virtual thermostats
 sensor.py         room status and reasoning, boiler status, house reasoning
 binary_sensor.py  attention needed, per room and for the house
@@ -156,7 +207,10 @@ change. Each cycle, per room:
    The cost model (step 5) replaces this rule without changing anything after it.
 4. **Arbitration.** Rooms sharing a compressor group can't heat and cool at
    once; the side with fewer rooms loses and falls back to the boiler if it can.
-5. **Drivers.** Command the AC units, radiators and the boiler's climate entity.
+5. **Drivers.** Command the AC units, radiator valves and the boiler
+   (`drivers.py`). An AC serving a room keeps calling across the whole comfort
+   band and is only released once the room overshoots to its far edge,
+   because an inverter AC modulates and its heat is gone once it's off.
 
 ### Reasoning and automations
 

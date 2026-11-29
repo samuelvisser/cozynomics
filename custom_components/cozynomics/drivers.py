@@ -1,0 +1,382 @@
+"""Drivers: turn each cycle's room decisions into commands for real devices.
+
+There is one driver per kind of device:
+
+  * AC units are held at the room's target while they serve a room, and the
+    inverter modulates. They are switched off once, when CozyNomics stops
+    using them, and then left alone, so a unit you run by hand keeps running.
+    Fan speed and vanes are never touched.
+  * Radiator valves get the room's target while the room needs boiler heat
+    and a standby setpoint otherwise (never "off", so a valve keeps
+    protecting its room if CozyNomics stops). Valves that accept an external
+    temperature reading are fed the room's own sensor (see valves.py).
+  * The boiler gets the house's demand through a demand strategy
+    (`BOILER_DEMAND_DRIVERS`), chosen in the boiler options.
+
+Every command carries the Context of the room decision that caused it, which
+is what links it to CozyNomics's reasoning in the Logbook (see logbook.py).
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections.abc import Callable
+from datetime import datetime
+from typing import Any, Protocol
+
+from homeassistant.core import Context, HomeAssistant
+from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    BOILER_DEMAND_HVAC_MODE,
+    BOILER_DEMAND_THERMOSTAT_SETPOINT,
+    DIRECTION_COOL,
+    DIRECTION_HEAT,
+    DOMAIN,
+    SOURCE_AC,
+    SOURCE_BOILER,
+)
+from .decision import BoilerStatus, RoomDecision, float_attr, float_state
+from .valves import find_external_sensor
+
+_LOGGER = logging.getLogger(__name__)
+
+_STORAGE_KEY = f"{DOMAIN}.drivers"
+_STORAGE_VERSION = 1
+_UNAVAILABLE = (None, "unknown", "unavailable")
+
+# A thermostat_setpoint boiler only fires in these modes. Any other mode (off,
+# or cool in summer) is the user's own choice, so CozyNomics leaves it alone
+# and treats the boiler as unavailable.
+_THERMOSTAT_HEATING_MODES = ("heat", "auto", "heat_cool")
+
+
+# -- Service helpers ----------------------------------------------------------
+
+
+async def set_hvac_mode(
+    hass: HomeAssistant, entity_id: str, mode: str, context: Context | None = None
+) -> None:
+    state = hass.states.get(entity_id)
+    if state is not None and state.state == mode:
+        return
+    await hass.services.async_call(
+        "climate",
+        "set_hvac_mode",
+        {"entity_id": entity_id, "hvac_mode": mode},
+        blocking=False,
+        context=context,
+    )
+
+
+async def set_target(
+    hass: HomeAssistant, entity_id: str, target: float, context: Context | None = None
+) -> None:
+    current = float_attr(hass, entity_id, "temperature")
+    if current is not None and abs(current - target) < 0.05:
+        return
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {"entity_id": entity_id, "temperature": target},
+        blocking=False,
+        context=context,
+    )
+
+
+async def set_climate(
+    hass: HomeAssistant,
+    entity_id: str,
+    direction: str | None,
+    target: float | None,
+    context: Context | None = None,
+) -> None:
+    """Point a climate entity at what it should be doing: off, or heating or
+    cooling toward `target`. Only sends what differs from its current state."""
+    await set_hvac_mode(hass, entity_id, direction or "off", context)
+    if direction is not None and target is not None:
+        await set_target(hass, entity_id, target, context)
+
+
+def fit_to_device(
+    hass: HomeAssistant, entity_id: str, value: float, direction: str | None = None
+) -> float:
+    """`value` as the device can take it: within its min and max, and on its
+    step. Heating rounds up and cooling rounds down, so a unit with whole
+    degrees never undershoots the room's target."""
+    step = float_attr(hass, entity_id, "target_temp_step")
+    if step:
+        units = value / step
+        if direction == DIRECTION_COOL:
+            units = math.floor(units + 1e-9)
+        elif direction == DIRECTION_HEAT:
+            units = math.ceil(units - 1e-9)
+        else:
+            units = round(units)
+        value = round(units * step, 2)
+    if (low := float_attr(hass, entity_id, "min_temp")) is not None:
+        value = max(value, low)
+    if (high := float_attr(hass, entity_id, "max_temp")) is not None:
+        value = min(value, high)
+    return value
+
+
+def boiler_available(hass: HomeAssistant, boiler: dict[str, Any]) -> bool:
+    """Whether rooms can be routed to the boiler right now."""
+    entity_id = boiler.get("climate_entity")
+    if not (boiler.get("enabled") and entity_id):
+        return False
+    state = hass.states.get(entity_id)
+    if state is None or state.state in _UNAVAILABLE:
+        return False
+    if boiler.get("demand_strategy") == BOILER_DEMAND_THERMOSTAT_SETPOINT:
+        return state.state in _THERMOSTAT_HEATING_MODES
+    return True
+
+
+# -- Boiler demand strategies ---------------------------------------------------
+
+
+class BoilerDemandDriver(Protocol):
+    async def async_apply(
+        self, hass: HomeAssistant, boiler: dict[str, Any], status: BoilerStatus
+    ) -> None: ...
+
+
+class HvacModeDemand:
+    """The boiler's climate entity is a master switch, kept in heat; whatever
+    aggregates the radiator valves decides when the flame fires."""
+
+    async def async_apply(
+        self, hass: HomeAssistant, boiler: dict[str, Any], status: BoilerStatus
+    ) -> None:
+        await set_hvac_mode(hass, boiler["climate_entity"], "heat")
+
+
+class ThermostatSetpointDemand:
+    """The boiler's climate entity is a wall thermostat that fires the boiler
+    while its own room is below its setpoint (a Plugwise Emma without
+    External Control).
+
+    While any room needs boiler heat, its setpoint is raised to
+    `demand_offset` above the thermostat's own temperature, so it fires. The
+    setpoint only goes up while demand lasts (no Zigbee chatter as the
+    temperature wobbles) and never past `max_setpoint`, which bounds how warm
+    the thermostat's own room can get. Without demand it drops to
+    `standby_setpoint`.
+
+    CozyNomics never changes the thermostat's mode. If CozyNomics stops, the
+    thermostat keeps the last setpoint and keeps heating on its own.
+    """
+
+    def __init__(self) -> None:
+        self._held: float | None = None
+
+    async def async_apply(
+        self, hass: HomeAssistant, boiler: dict[str, Any], status: BoilerStatus
+    ) -> None:
+        entity_id = boiler["climate_entity"]
+        if not boiler_available(hass, boiler):
+            self._held = None
+            return
+
+        standby = boiler["standby_setpoint"]
+        if status.firing:
+            own = float_attr(hass, entity_id, "current_temperature")
+            wanted = (own + boiler["demand_offset"]) if own is not None else boiler["max_setpoint"]
+            wanted = max(wanted, self._held or wanted, standby)
+            wanted = min(wanted, boiler["max_setpoint"])
+            wanted = fit_to_device(hass, entity_id, wanted, DIRECTION_HEAT)
+            self._held = wanted
+        else:
+            wanted = fit_to_device(hass, entity_id, standby)
+            self._held = None
+
+        status.setpoint = wanted
+        await set_target(hass, entity_id, wanted)
+
+
+BOILER_DEMAND_DRIVERS: dict[str, Callable[[], BoilerDemandDriver]] = {
+    BOILER_DEMAND_HVAC_MODE: HvacModeDemand,
+    BOILER_DEMAND_THERMOSTAT_SETPOINT: ThermostatSetpointDemand,
+}
+
+
+# -- The drivers ----------------------------------------------------------------
+
+
+class Drivers:
+    """Applies a cycle's decisions to the AC units, valves and boiler."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self._hass = hass
+        self._store: Store[dict[str, Any]] = Store(hass, _STORAGE_VERSION, _STORAGE_KEY)
+        # AC units CozyNomics switched on and hasn't released yet. Persisted,
+        # so a restart still releases a unit it turned on before.
+        self._driven_ac: set[str] = set()
+        self._boiler_demand: dict[str, BoilerDemandDriver] = {}
+        self._fed: dict[str, tuple[float, datetime]] = {}
+
+    async def async_load(self) -> None:
+        data = await self._store.async_load() or {}
+        self._driven_ac = set(data.get("driven_ac", []))
+
+    def _save(self) -> None:
+        self._store.async_delay_save(lambda: {"driven_ac": sorted(self._driven_ac)}, 5)
+
+    async def async_drive(
+        self,
+        config: dict[str, Any],
+        decisions: list[RoomDecision],
+        contexts: dict[str, Context],
+    ) -> BoilerStatus:
+        await self._drive_ac(config, decisions, contexts)
+        await self._drive_valves(config, decisions, contexts)
+        return await self._drive_boiler(config, decisions)
+
+    # -- AC ---------------------------------------------------------------------
+
+    async def _drive_ac(
+        self,
+        config: dict[str, Any],
+        decisions: list[RoomDecision],
+        contexts: dict[str, Context],
+    ) -> None:
+        hass = self._hass
+        serving: dict[str, RoomDecision] = {}
+        owner: dict[str, RoomDecision] = {}
+        for decision in decisions:
+            for unit_id in decision.ac_unit_ids:
+                owner.setdefault(unit_id, decision)
+                if decision.source == SOURCE_AC and decision.direction is not None:
+                    serving.setdefault(unit_id, decision)
+
+        before = set(self._driven_ac)
+        for unit in config.get("ac_units", []):
+            entity_id = unit.get("climate_entity")
+            if not entity_id:
+                continue
+            if decision := serving.get(unit["id"]):
+                target = (
+                    fit_to_device(hass, entity_id, decision.target, decision.direction)
+                    if decision.target is not None
+                    else None
+                )
+                await set_climate(
+                    hass, entity_id, decision.direction, target, contexts.get(decision.room_id)
+                )
+                self._driven_ac.add(entity_id)
+            elif entity_id in self._driven_ac:
+                room = owner.get(unit["id"])
+                await set_climate(
+                    hass, entity_id, None, None, contexts.get(room.room_id) if room else None
+                )
+                self._driven_ac.discard(entity_id)
+
+        # Units no longer in the config at all are released too.
+        configured = {u.get("climate_entity") for u in config.get("ac_units", [])}
+        for entity_id in self._driven_ac - configured:
+            await set_climate(hass, entity_id, None, None)
+        self._driven_ac &= configured
+        if self._driven_ac != before:
+            self._save()
+
+    # -- Radiator valves ----------------------------------------------------------
+
+    async def _drive_valves(
+        self,
+        config: dict[str, Any],
+        decisions: list[RoomDecision],
+        contexts: dict[str, Context],
+    ) -> None:
+        hass = self._hass
+        standby = config.get("boiler", {}).get("valve_standby_temp")
+        rooms = {room["id"]: room for room in config.get("rooms", [])}
+        for decision in decisions:
+            room = rooms.get(decision.room_id, {})
+            ctx = contexts.get(decision.room_id)
+            wants_heat = decision.source == SOURCE_BOILER and decision.target is not None
+            room_temp = float_state(hass, room.get("current_temp_entity"))
+            for valve in decision.radiator_entities:
+                target = decision.target if wants_heat else standby
+                if target is not None:
+                    await set_climate(
+                        hass, valve, DIRECTION_HEAT, fit_to_device(hass, valve, target), ctx
+                    )
+                if room.get("feed_valve_temperature", True) and room_temp is not None:
+                    await self._feed_valve(valve, room_temp, ctx)
+
+    async def _feed_valve(self, valve: str, temperature: float, context: Context | None) -> None:
+        hass = self._hass
+        sensor = find_external_sensor(hass, valve)
+        if sensor is None:
+            return
+
+        if sensor.selector_entity and sensor.profile.selector_option:
+            state = hass.states.get(sensor.selector_entity)
+            option = sensor.profile.selector_option
+            if (
+                state is not None
+                and state.state != option
+                and option in state.attributes.get("options", [option])
+            ):
+                await hass.services.async_call(
+                    "select",
+                    "select_option",
+                    {"entity_id": sensor.selector_entity, "option": option},
+                    blocking=False,
+                    context=context,
+                )
+
+        value = round(temperature, 1)
+        if (low := float_attr(hass, sensor.input_entity, "min")) is not None:
+            value = max(value, low)
+        if (high := float_attr(hass, sensor.input_entity, "max")) is not None:
+            value = min(value, high)
+        now = dt_util.utcnow()
+        last = self._fed.get(sensor.input_entity)
+        shown = float_state(hass, sensor.input_entity)
+        if (
+            last is not None
+            and abs(last[0] - value) < 0.1
+            and shown is not None
+            and abs(shown - value) < 0.1
+            and now - last[1] < sensor.profile.refresh_interval
+        ):
+            return
+        await hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": sensor.input_entity, "value": value},
+            blocking=False,
+            context=context,
+        )
+        self._fed[sensor.input_entity] = (value, now)
+
+    # -- Boiler -------------------------------------------------------------------
+
+    async def _drive_boiler(
+        self, config: dict[str, Any], decisions: list[RoomDecision]
+    ) -> BoilerStatus:
+        hass = self._hass
+        boiler = config.get("boiler", {})
+        status = BoilerStatus(enabled=bool(boiler.get("enabled")))
+        status.room_ids = [d.room_id for d in decisions if d.source == SOURCE_BOILER]
+        status.valve_entities = [
+            valve
+            for d in decisions
+            for valve in d.radiator_entities
+            if (state := hass.states.get(valve)) is not None
+            and state.attributes.get("hvac_action") == "heating"
+        ]
+        if not (status.enabled and boiler.get("climate_entity")):
+            return status
+
+        status.firing = bool(status.room_ids or status.valve_entities)
+        strategy = boiler.get("demand_strategy", BOILER_DEMAND_HVAC_MODE)
+        if strategy not in self._boiler_demand:
+            self._boiler_demand[strategy] = BOILER_DEMAND_DRIVERS[strategy]()
+        await self._boiler_demand[strategy].async_apply(hass, boiler, status)
+        return status

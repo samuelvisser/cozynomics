@@ -1,8 +1,11 @@
 """Central heating boiler + domestic hot water, shaped like the entities the
 real OpenTherm Gateway integration exposes (no real OpenTherm hardware
-involved — see dev/DEV_SETUP.md). Fires whenever `subsystems.rooms` marked
-any radiator as calling for heat and `climate.boiler` itself is in `heat`
-mode; water temperature, modulation and gas use all follow from that.
+involved — see dev/DEV_SETUP.md). What fires it depends on `boiler.
+thermostat_room` (see config.py): by default any radiator valve calling for
+heat while `climate.boiler` is in `heat`; with a thermostat room set,
+`climate.boiler` behaves like a wall thermostat in that room (a Plugwise
+Emma) and fires whenever the room is below its setpoint. Water temperature,
+modulation and gas use all follow from the flame.
 """
 
 from __future__ import annotations
@@ -54,11 +57,28 @@ def build(cfg: Config, house: House, reg: Registry) -> None:
     )
 
 
+def _thermostat_room(cfg: Config, house: House) -> str | None:
+    room = cfg.boiler.thermostat_room
+    return room if room in house.rooms else None
+
+
+def _demand(cfg: Config, house: House, setpoint: float) -> bool:
+    if room := _thermostat_room(cfg, house):
+        return setpoint > house.rooms[room].temp + cfg.thermal.hysteresis_c
+    return house.any_radiator_calling
+
+
+def _sensed_temp(cfg: Config, house: House) -> float:
+    if room := _thermostat_room(cfg, house):
+        return house.rooms[room].temp
+    return sum(r.temp for r in house.rooms.values()) / len(house.rooms)
+
+
 def tick(cfg: Config, house: House, reg: Registry, now: float, dt: float) -> None:
     b = cfg.boiler
     boiler = reg.climates["boiler"]
 
-    house.boiler_flame = house.any_radiator_calling and boiler.mode == "heat"
+    house.boiler_flame = boiler.mode == "heat" and _demand(cfg, house, boiler.target_temp)
     if house.boiler_flame:
         house.boiler_water_temp += (b.target_water_temp_c - house.boiler_water_temp) * b.heat_rate
         house.boiler_modulation = min(100.0, house.boiler_modulation + random.uniform(5, 20))
@@ -71,7 +91,7 @@ def tick(cfg: Config, house: House, reg: Registry, now: float, dt: float) -> Non
     house.gas_flow_rate_m3h = (gas_added / dt) * 3600 if dt > 0 else 0.0
     house.boiler_return_temp += ((house.boiler_water_temp - 8) - house.boiler_return_temp) * 0.08
 
-    boiler.current_temp = round(sum(r.temp for r in house.rooms.values()) / len(house.rooms), 2)
+    boiler.current_temp = round(_sensed_temp(cfg, house), 2)
     boiler.hvac_action = (
         "heating" if house.boiler_flame
         else "idle" if boiler.mode == "heat"

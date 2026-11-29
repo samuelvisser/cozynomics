@@ -136,12 +136,14 @@
           "enabled": "Manage the boiler",
           "name": "Name",
           "protocol": "Protocol",
-          "climate_entity": "Boiler control"
+          "climate_entity": "Boiler control",
+          "demand_strategy": "How rooms make the boiler fire"
         },
         "data_description": {
           "enabled": "Off for a home without a boiler, or while it can't be controlled yet.",
           "protocol": "How CozyNomics talks to it. Decides which telemetry is worth adding.",
-          "climate_entity": "The climate entity that switches the boiler (OpenTherm gateway, smart thermostat)."
+          "climate_entity": "The climate entity that switches the boiler (OpenTherm gateway, smart thermostat).",
+          "demand_strategy": "Thermostat setpoint is for a wall thermostat that fires the boiler on its own room's temperature, like a Plugwise Emma. CozyNomics raises its setpoint while a room needs heat."
         },
         "sections": {
           "telemetry": {
@@ -152,6 +154,21 @@
               "return_temp_entity": "Return temperature",
               "modulation_entity": "Modulation",
               "dhw_entity": "Hot water"
+            }
+          },
+          "demand": {
+            "name": "Boiler demand and radiator valves",
+            "data": {
+              "standby_setpoint": "Thermostat standby setpoint",
+              "demand_offset": "Raise by",
+              "max_setpoint": "Highest thermostat setpoint",
+              "valve_standby_temp": "Valve standby temperature"
+            },
+            "data_description": {
+              "standby_setpoint": "Thermostat setpoint only: what it is set to while no room needs boiler heat. It keeps this if CozyNomics stops.",
+              "demand_offset": "Thermostat setpoint only: how far above its own temperature it is set while a room needs heat.",
+              "max_setpoint": "Thermostat setpoint only: never set it higher than this, which caps how warm its own room gets.",
+              "valve_standby_temp": "What smart radiator valves are set to while their room doesn't need boiler heat."
             }
           }
         }
@@ -208,11 +225,13 @@
               "name": "Advanced",
               "data": {
                 "comfort_band": "Comfort band",
-                "window_override_minutes": "Window override timeout"
+                "window_override_minutes": "Window override timeout",
+                "feed_valve_temperature": "Give radiator valves the room temperature"
               },
               "data_description": {
                 "comfort_band": "Leave empty to use the house default.",
-                "window_override_minutes": "Leave empty to use the house default."
+                "window_override_minutes": "Leave empty to use the house default.",
+                "feed_valve_temperature": "For valves that accept an external reading (SONOFF TRVZB), so they regulate on this room's sensor instead of the warm radiator."
               }
             }
           }
@@ -282,6 +301,12 @@
         "ac": "AC only",
         "boiler": "Boiler only",
         "off": "Off"
+      }
+    },
+    "boiler_demand_strategy": {
+      "options": {
+        "hvac_mode": "Keep it in heat (a gateway decides)",
+        "thermostat_setpoint": "Raise the thermostat's setpoint"
       }
     }
   }

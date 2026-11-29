@@ -59,12 +59,18 @@ thermal:
   ac_k: 0.12                        # AC heating/cooling rate
   window_flip_chance_per_tick: 0.0015   # chance a window randomly opens/closes each tick
   hysteresis_c: 0.3                 # how far below target before a radiator calls for heat
+  valve_sensor_bias_c: 1.5          # how much warmer a valve's own sensor reads than the room
 
 boiler:
   target_water_temp_c: 60.0
   idle_temp_c: 25.0
   heat_rate: 0.06    # how fast water temp approaches target while firing
   cool_rate: 0.015   # how fast water temp cools toward idle while off
+  # Like the real house: a Plugwise Emma in the living room fires the boiler
+  # whenever the living room is below climate.boiler's setpoint, and radiator
+  # valves decide where the hot water goes. Remove this line for an
+  # OpenTherm gateway that fires on any valve's demand instead.
+  thermostat_room: living_room
 
 # A single rooftop array feeding the whole house, no battery.
 solar:
