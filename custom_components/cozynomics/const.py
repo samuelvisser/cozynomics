@@ -8,16 +8,18 @@ DOMAIN = "cozynomics"
 NAME = "CozyNomics"
 TAGLINE = "Smart comfort without stupid energy bills."
 
-# Frontend
-PANEL_URL_PATH = "cn"
-PANEL_TITLE = "CozyNomics"
-PANEL_ICON = "mdi:home-thermometer"
-STATIC_URL_BASE = "/cn_static"
-WEBCOMPONENT_NAME = "cn-panel"
+# Where configuration lives: house-wide settings in the entry's options,
+# rooms and compressor groups as config subentries (see config_model.py).
+OPT_GENERAL = "general"
+OPT_BOILER = "boiler"
+SUBENTRY_ROOM = "room"
+SUBENTRY_COMPRESSOR_GROUP = "compressor_group"
 
-# Storage
-STORAGE_KEY = f"{DOMAIN}.config"
-STORAGE_VERSION = 1
+# Before configuration moved into the config entry, the old sidebar panel kept
+# it in this `.storage` file. It is imported once (see migration.py) and then
+# removed.
+LEGACY_STORAGE_KEY = f"{DOMAIN}.config"
+LEGACY_STORAGE_VERSION = 1
 
 # Entity platforms this integration provides
 PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR, Platform.BINARY_SENSOR]
@@ -37,7 +39,7 @@ THERMOSTAT_SOURCE_VIRTUAL = "virtual"
 THERMOSTAT_SOURCES = [THERMOSTAT_SOURCE_EXISTING, THERMOSTAT_SOURCE_VIRTUAL]
 
 # Generated thermostats get a deterministic entity_id derived from the room's
-# own id, so it survives renames and round-trips through the store without
+# own id, so it survives renames and round-trips through the config without
 # needing to be looked up anywhere.
 VIRTUAL_THERMOSTAT_ID_PREFIX = "cozynomics_"
 VIRTUAL_THERMOSTAT_MIN_TEMP = 7.0
@@ -89,15 +91,6 @@ PRICE_SOURCE_ENTITY = "entity"
 PRICE_SOURCE_STATIC = "static"
 PRICE_SOURCES = [PRICE_SOURCE_NONE, PRICE_SOURCE_ENTITY, PRICE_SOURCE_STATIC]
 
-DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
-
-# A schedule slot either asks for a normal target temperature, or switches
-# climate control off for its window (e.g. while the home is expected to be
-# empty). Adding a new slot behaviour later is adding an id here.
-SCHEDULE_SLOT_MODE_AUTO = "auto"
-SCHEDULE_SLOT_MODE_OFF = "off"
-SCHEDULE_SLOT_MODES = [SCHEDULE_SLOT_MODE_AUTO, SCHEDULE_SLOT_MODE_OFF]
-
 DEFAULT_GENERAL: dict = {
     # Gas
     "gas_usage_source": SOURCE_ENERGY,
@@ -111,27 +104,12 @@ DEFAULT_GENERAL: dict = {
     "electricity_price_source": PRICE_SOURCE_NONE,
     "electricity_price_entity": None,
     "electricity_static_price": None,
-    # Outside temperature — no reliable auto-detection yet, user picks it.
+    # Outside conditions — no reliable auto-detection yet, user picks them.
     "outside_temp_entity": None,
+    "weather_entity": None,
     # Behavioural defaults, inherited by rooms unless overridden
     "default_comfort_band": 0.4,
-    "default_grace_minutes": 120,
     "default_window_override_minutes": 120,
-    # Floor temperature kept while a schedule slot is set to "off" — guards
-    # against frozen pipes and against the home getting so cold that heating
-    # it back up is expensive. None disables the floor entirely.
-    "default_min_temp": 5.0,
-}
-
-DEFAULT_CONFIG: dict = {
-    "version": STORAGE_VERSION,
-    "general": dict(DEFAULT_GENERAL),
-    "global_schedule": [],
-    "compressor_groups": [],
-    "ac_units": [],
-    "boiler": dict(DEFAULT_BOILER),
-    "rooms": [],
-    "notification_rules": [],
 }
 
 # Decision loop
@@ -167,19 +145,3 @@ BOILER_STATUS_OPTIONS = [BOILER_STATUS_DISABLED, BOILER_STATUS_IDLE, BOILER_STAT
 # optional extra heat).
 MANUAL_RADIATOR_PRIMARY = "primary"
 MANUAL_RADIATOR_SUPPLEMENTAL = "supplemental"
-
-# Notification event types — a room's mode/source doesn't change how a
-# person is told about it, so this list is deliberately separate from
-# ROOM_MODES/STATUS_*; adding a new kind of thing to notify about is adding
-# an id here, not a new delivery path.
-NOTIFY_EVENT_MANUAL_RADIATOR = "manual_radiator_action"
-NOTIFY_EVENT_ROOM_BLOCKED = "room_blocked"
-NOTIFICATION_EVENT_TYPES = [NOTIFY_EVENT_MANUAL_RADIATOR, NOTIFY_EVENT_ROOM_BLOCKED]
-
-# Websocket command names
-WS_GET_CONFIG = f"{DOMAIN}/config/get"
-WS_SAVE_CONFIG = f"{DOMAIN}/config/save"
-WS_SUGGESTIONS = f"{DOMAIN}/suggestions"
-WS_BOILER_SUGGESTIONS = f"{DOMAIN}/boiler_suggestions"
-WS_META = f"{DOMAIN}/meta"
-WS_STATUS = f"{DOMAIN}/status"

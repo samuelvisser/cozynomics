@@ -67,8 +67,8 @@ pass: admin
    automatic.
 3. The simulated devices appear within a few seconds via MQTT discovery.
    Install this component the normal way (**Settings → Devices & services →
-   Add integration → CozyNomics**) and you'll have entities
-   to wire rooms up to immediately.
+   Add integration → CozyNomics**), then use **Add room** on its
+   integration page to wire the simulated rooms up.
 
 ## What's simulated
 

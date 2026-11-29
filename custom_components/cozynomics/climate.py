@@ -14,9 +14,9 @@ mirrors the room's current-temperature sensor if one is wired, and restores
 its state across restarts. The decision loop reads it once it exists.
 
 Entities are created and torn down dynamically as the config changes — a room
-switching its thermostat_source to "virtual" gets one on the next config save,
+switching its thermostat_source to "virtual" gets one as soon as the room is saved,
 switching away or deleting the room removes it — by listening to the config
-store rather than only running once at startup.
+rather than only running once at startup.
 """
 
 from __future__ import annotations
@@ -30,7 +30,6 @@ from homeassistant.components.climate import (
     ClimateEntityFeature,
     HVACMode,
 )
-from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE
 from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
@@ -39,6 +38,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.restore_state import RestoreEntity
 
+from . import CozyNomicsConfigEntry
 from .const import (
     DOMAIN,
     MODE_AUTO,
@@ -52,7 +52,6 @@ from .const import (
     VIRTUAL_THERMOSTAT_STEP,
     virtual_thermostat_entity_id,
 )
-from .store import ConfigStore
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,9 +75,9 @@ def _hvac_modes_for_room(room: dict) -> list[HVACMode]:
 
 def _preset_modes_for_room(room: dict) -> list[str]:
     """Which source(s) this room's thermostat can ask for directly — the
-    same off/ac/boiler/auto choice the CozyNomics panel's room mode makes,
+    same off/ac/boiler/auto choice as the room's configured mode,
     but settable live from the thermostat itself (physical, via its own
-    firmware, or this virtual one) rather than only from the panel. A room
+    firmware, or this virtual one) rather than only from the room settings. A room
     is only offered a source it's actually wired for; "auto" (let
     CozyNomics pick) is always available.
     """
@@ -221,7 +220,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Which source this room should ask for — off/ac/boiler/auto's
         ac/boiler/auto part, settable straight from the thermostat rather
-        than only from the CozyNomics panel's room mode. The coordinator
+        than only from the room's configured mode. The coordinator
         reads this ahead of the room's configured mode whenever it's set."""
         if preset_mode not in self._attr_preset_modes:
             raise ServiceValidationError(
@@ -242,9 +241,9 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
 
 
 class _VirtualThermostatManager:
-    """Keeps the set of virtual-thermostat entities in sync with the store.
+    """Keeps the set of virtual-thermostat entities in sync with the config.
 
-    Runs once at platform setup and again on every config save, so entities
+    Runs once at platform setup and again on every config change, so entities
     appear and disappear as rooms switch their thermostat_source or get
     deleted — no restart required.
     """
@@ -285,12 +284,14 @@ class _VirtualThermostatManager:
 
 
 async def async_setup_entry(
-    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+    hass: HomeAssistant,
+    entry: CozyNomicsConfigEntry,
+    async_add_entities: AddEntitiesCallback,
 ) -> None:
     """Set up virtual thermostats for rooms that ask for one."""
-    store: ConfigStore = hass.data[DOMAIN]["store"]
+    config = entry.runtime_data.config
     manager = _VirtualThermostatManager(hass, async_add_entities)
 
-    manager.sync(store.data)
-    store.add_listener(manager.sync)
-    entry.async_on_unload(lambda: store.remove_listener(manager.sync))
+    manager.sync(config.data)
+    config.add_listener(manager.sync)
+    entry.async_on_unload(lambda: config.remove_listener(manager.sync))
