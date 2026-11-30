@@ -49,8 +49,10 @@ The architecture behind this, and the steps still to come, are in
 
 ## Install
 
-1. Copy `custom_components/cozynomics/` into your Home Assistant
-   `config/custom_components/` directory and restart Home Assistant.
+1. In Home Assistant's Marketplace (HACS), add this repository as a custom
+   repository of type Integration, download CozyNomics and restart Home
+   Assistant. (Or copy `custom_components/cozynomics/` into
+   `config/custom_components/` by hand.)
 2. **Settings → Devices & services → Add integration → CozyNomics.** The
    first form asks for the outside temperature, the weather forecast and your
    gas and electricity prices. Meters and prices are pre-filled from the
@@ -257,6 +259,13 @@ actions:
 ---
 
 ## Development
+
+### Releasing
+
+Bump `version` in `custom_components/cozynomics/manifest.json` (and
+`pyproject.toml`) in the pull request. Once it is merged, the Release workflow
+publishes a GitHub release for that version, and the Marketplace offers it as
+an update.
 
 A dockerized Home Assistant with a simulated house is described in
 [dev/DEV_SETUP.md](dev/DEV_SETUP.md).
