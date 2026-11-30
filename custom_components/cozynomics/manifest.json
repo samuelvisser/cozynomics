@@ -6,10 +6,10 @@
   "codeowners": ["@samuelvisser"],
   "config_flow": true,
   "dependencies": [],
-  "documentation": "https://github.com/samuelvisser/costly_climate_coordinator",
+  "documentation": "https://github.com/samuelvisser/cozynomics",
   "integration_type": "hub",
   "iot_class": "calculated",
-  "issue_tracker": "https://github.com/samuelvisser/costly_climate_coordinator/issues",
+  "issue_tracker": "https://github.com/samuelvisser/cozynomics/issues",
   "requirements": [],
   "single_config_entry": true
 }
