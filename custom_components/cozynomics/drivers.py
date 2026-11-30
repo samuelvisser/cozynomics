@@ -25,6 +25,7 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Protocol
 
+from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
@@ -72,15 +73,45 @@ async def set_hvac_mode(
 
 
 async def set_target(
-    hass: HomeAssistant, entity_id: str, target: float, context: Context | None = None
+    hass: HomeAssistant,
+    entity_id: str,
+    target: float,
+    context: Context | None = None,
+    direction: str | None = None,
 ) -> None:
-    current = float_attr(hass, entity_id, "temperature")
-    if current is not None and abs(current - target) < 0.05:
-        return
+    """Set a climate entity's target. Entities with a single target get
+    `temperature`. Entities that only take a range (a Plugwise Emma in
+    Zigbee2MQTT) get the edge that matters for `direction`, the low edge
+    when heating, and keep the other edge, widened if needed."""
+    state = hass.states.get(entity_id)
+    features = int(state.attributes.get("supported_features", 0)) if state else 0
+    single = not (features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE) or (
+        features & ClimateEntityFeature.TARGET_TEMPERATURE
+    )
+    if single:
+        current = float_attr(hass, entity_id, "temperature")
+        if current is not None and abs(current - target) < 0.05:
+            return
+        data: dict[str, Any] = {"temperature": target}
+    else:
+        low = float_attr(hass, entity_id, "target_temp_low")
+        high = float_attr(hass, entity_id, "target_temp_high")
+        step = float_attr(hass, entity_id, "target_temp_step") or 0.5
+        if direction == DIRECTION_COOL:
+            if high is not None and abs(high - target) < 0.05:
+                return
+            high = target
+            low = min(low if low is not None else target - step, target - step)
+        else:
+            if low is not None and abs(low - target) < 0.05:
+                return
+            low = target
+            high = max(high if high is not None else target + step, target + step)
+        data = {"target_temp_low": low, "target_temp_high": high}
     await hass.services.async_call(
         "climate",
         "set_temperature",
-        {"entity_id": entity_id, "temperature": target},
+        {"entity_id": entity_id, **data},
         blocking=False,
         context=context,
     )
@@ -97,7 +128,7 @@ async def set_climate(
     cooling toward `target`. Only sends what differs from its current state."""
     await set_hvac_mode(hass, entity_id, direction or "off", context)
     if direction is not None and target is not None:
-        await set_target(hass, entity_id, target, context)
+        await set_target(hass, entity_id, target, context, direction)
 
 
 def fit_to_device(
@@ -195,7 +226,7 @@ class ThermostatSetpointDemand:
             self._held = None
 
         status.setpoint = wanted
-        await set_target(hass, entity_id, wanted)
+        await set_target(hass, entity_id, wanted, direction=DIRECTION_HEAT)
 
 
 BOILER_DEMAND_DRIVERS: dict[str, Callable[[], BoilerDemandDriver]] = {
