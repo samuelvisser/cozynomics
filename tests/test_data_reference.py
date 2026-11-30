@@ -19,8 +19,8 @@ def _local(*args: int) -> datetime:
 
 
 def test_dates() -> None:
-    assert DATA_REFERENCE_DATE == date(2026, 11, 30)
-    assert LEGACY_DATA_SUNSET == date(2027, 5, 30)
+    assert DATA_REFERENCE_DATE == date(2026, 12, 1)
+    assert LEGACY_DATA_SUNSET == date(2027, 6, 1)
 
 
 async def test_accurate_from_local_midnight(hass: HomeAssistant) -> None:

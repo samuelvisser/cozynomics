@@ -15,10 +15,10 @@ TAGLINE = "Smart comfort without stupid energy bills."
 # Home Assistant's long-term statistics, so data from this date counts as
 # accurate. Older data has gaps and needs workarounds; those live only in the
 # `legacy_data` package. Read history through `history.py`, never directly.
-DATA_REFERENCE_DATE = date(2026, 11, 30)
+DATA_REFERENCE_DATE = date(2026, 12, 1)
 # From this day on CozyNomics uses only data from DATA_REFERENCE_DATE onward:
 # `legacy_data` is deleted, and a test fails until it is.
-LEGACY_DATA_SUNSET = date(2027, 5, 30)
+LEGACY_DATA_SUNSET = date(2027, 6, 1)
 
 # Where configuration lives: house-wide settings in the entry's options,
 # rooms and compressor groups as config subentries (see config_model.py).

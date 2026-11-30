@@ -140,12 +140,12 @@ Zigbee2MQTT. Adding another valve family is one entry in
 
 ### Data reference date
 
-From **30 November 2026** on, Home Assistant records everything CozyNomics
+From **1 December 2026** on, Home Assistant records everything CozyNomics
 needs in long-term statistics (boiler, gas split between heating and hot
 water, AC setpoints and modes, tariffs, weather). Data from that date counts as
 accurate. It is `DATA_REFERENCE_DATE` in `const.py`.
 
-Older data has gaps. Until **30 May 2027** (`LEGACY_DATA_SUNSET`) CozyNomics may
+Older data has gaps. Until **1 June 2027** (`LEGACY_DATA_SUNSET`) CozyNomics may
 still use it, but only through the workarounds in `legacy_data/`. From then on
 it uses only data from the reference date onward: `legacy_data/` and every
 import of it are deleted, and `tests/test_data_reference.py` fails until they
@@ -200,7 +200,7 @@ decision.py       what a cycle decides, shared by the loop, drivers and entities
 drivers.py        AC, radiator valve and boiler drivers; boiler demand strategies
 valves.py         external temperature inputs on radiator valves
 history.py        which history may be read (data reference date, legacy sunset)
-legacy_data/      workarounds for data before 2026-11-30; removed on 2027-05-30
+legacy_data/      workarounds for data before 2026-12-01; removed on 2027-06-01
 climate.py        virtual thermostats
 sensor.py         room status and reasoning, boiler status, house reasoning
 binary_sensor.py  attention needed, per room and for the house
