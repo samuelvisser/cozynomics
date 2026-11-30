@@ -4,8 +4,9 @@ Anything that reads recorder history or long-term statistics (cost model,
 learning boiler efficiency and AC COP, solar calibration) asks this module
 for its window. Data from `DATA_REFERENCE_DATE` on is accurate. Until
 `LEGACY_DATA_SUNSET`, older data may be used too, but only through the
-workarounds in `legacy_data`; from the sunset on, windows start at the
-reference date and `legacy_data` is gone.
+workarounds in `legacy_data`, and weighted by `sample_weight`: always less than
+accurate data, and less the more accurate data there is. From the sunset on,
+windows start at the reference date and `legacy_data` is gone.
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ from datetime import date, datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .const import DATA_REFERENCE_DATE, LEGACY_DATA_SUNSET
+from .legacy_data.weighting import legacy_weight
 
 
 def accurate_data_start() -> datetime:
@@ -44,3 +46,27 @@ def history_window(span: timedelta, now: datetime | None = None) -> tuple[dateti
     if not legacy_data_allowed(end.date()):
         start = max(start, accurate_data_start())
     return start, end
+
+
+def sample_weight(
+    moment: datetime,
+    now: datetime | None = None,
+    *,
+    accurate_samples: float | None = None,
+    enough_samples: float | None = None,
+) -> float:
+    """How much a data point from `moment` counts in an estimate made `now`.
+
+    Accurate data weighs 1. Older data weighs less, and less again as time
+    passes and as the caller's own bucket (season, outdoor temperature, room)
+    fills with accurate data: pass how many accurate samples the bucket holds
+    and how many make it trustworthy on its own. See
+    `legacy_data.weighting`.
+    """
+    if is_accurate(moment):
+        return 1.0
+    return legacy_weight(
+        now or dt_util.now(),
+        accurate_samples=accurate_samples,
+        enough_samples=enough_samples,
+    )

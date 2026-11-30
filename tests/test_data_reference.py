@@ -56,3 +56,28 @@ def test_legacy_workarounds_are_removed_after_the_sunset() -> None:
             "LEGACY_DATA_SUNSET has passed: delete custom_components/cozynomics/legacy_data,"
             " every import of it, and the legacy branch in history.py"
         )
+
+
+async def test_accurate_data_always_weighs_one(hass: HomeAssistant) -> None:
+    moment = _local(2026, 12, 1, 0, 0)
+    assert history.sample_weight(moment, _local(2026, 12, 1, 12)) == 1.0
+    assert history.sample_weight(moment, _local(2027, 3, 1), accurate_samples=0, enough_samples=10) == 1.0
+
+
+async def test_older_data_weighs_less_and_fades_out_by_the_sunset(hass: HomeAssistant) -> None:
+    old = _local(2026, 11, 20, 12)
+    weights = [
+        history.sample_weight(old, _local(*day))
+        for day in ((2026, 12, 1), (2027, 1, 15), (2027, 3, 1), (2027, 5, 1), (2027, 6, 1))
+    ]
+    assert weights[0] == 0.5
+    assert all(a > b for a, b in zip(weights, weights[1:]))
+    assert weights[-1] == 0.0
+
+
+async def test_older_data_fades_faster_as_a_bucket_fills(hass: HomeAssistant) -> None:
+    old, now = _local(2026, 11, 20, 12), _local(2027, 1, 1)
+    sparse = history.sample_weight(old, now, accurate_samples=2, enough_samples=100)
+    filling = history.sample_weight(old, now, accurate_samples=50, enough_samples=100)
+    full = history.sample_weight(old, now, accurate_samples=150, enough_samples=100)
+    assert history.sample_weight(old, now) > sparse > filling > full == 0.0

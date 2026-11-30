@@ -147,7 +147,11 @@ accurate. It is `DATA_REFERENCE_DATE` in `const.py`.
 
 Older data has gaps. Until **1 June 2027** (`LEGACY_DATA_SUNSET`) CozyNomics may
 still use it, but only through the workarounds in `legacy_data/`. From then on
-it uses only data from the reference date onward: `legacy_data/` and every
+it uses only data from the reference date onward. Until then, older data counts
+for less: at most half as much as accurate data on the reference date, falling
+to nothing by the sunset, and falling faster wherever accurate data already
+covers what is being estimated (`history.sample_weight`). From the sunset on,
+`legacy_data/` and every
 import of it are deleted, and `tests/test_data_reference.py` fails until they
 are. All history reads go through `history.py`, which applies this rule.
 
