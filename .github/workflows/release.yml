@@ -1,0 +1,30 @@
+# Publishes a GitHub release whenever main carries a manifest version that has
+# no release yet. Home Assistant's Marketplace offers each release as an
+# update, so bumping "version" in manifest.json is all a release takes.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [custom_components/cozynomics/manifest.json]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Release the manifest version if it is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -r .version custom_components/cozynomics/manifest.json)
+          tag="v${version}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "$tag is already released"
+            exit 0
+          fi
+          gh release create "$tag" --target "$GITHUB_SHA" --title "CozyNomics $version" --generate-notes

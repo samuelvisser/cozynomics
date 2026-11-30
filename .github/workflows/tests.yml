@@ -1,0 +1,18 @@
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Integration tests
+        run: uv run pytest -q
+      - name: Simulator tests
+        working-directory: dev/simulator
+        run: uv run pytest -q
