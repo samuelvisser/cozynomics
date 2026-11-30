@@ -1,0 +1,65 @@
+"""The shapes history is handed around in.
+
+`history.py` reads Home Assistant's recorder and `backfill` fills in what came
+before the trusted-from moment; both speak in these types, so neither needs
+to know how the other gets its numbers.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import StrEnum
+from typing import Protocol
+
+
+class Statistic(StrEnum):
+    """Which number one hour of an entity boils down to."""
+
+    # The time-weighted average: temperatures, power, setpoints, duty cycles.
+    MEAN = "mean"
+    # How much a growing total grew: energy and gas meters.
+    CHANGE = "change"
+
+
+@dataclass(frozen=True, slots=True)
+class SeriesRequest:
+    """One hourly series a caller wants.
+
+    `substitutes` are entities that may stand in for `entity_id` where it has
+    no history at all, best first (a weather entity's temperature for an
+    outdoor sensor that did not exist yet). They only ever fill backfill.
+    """
+
+    entity_id: str
+    statistic: Statistic = Statistic.MEAN
+    substitutes: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Sample:
+    """One hour of one series, and how much it counts.
+
+    `weight` is 1 for trusted data and less for backfill; `source` says where
+    the number came from, so an estimate can explain itself.
+    """
+
+    start: datetime
+    value: float
+    weight: float
+    source: str
+    trusted: bool = field(default=False)
+
+
+class HourlyReader(Protocol):
+    """Reads one entity's history as {hour start: value}."""
+
+    async def statistics(
+        self, entity_id: str, start: datetime, end: datetime, statistic: Statistic
+    ) -> dict[datetime, float]:
+        """From Home Assistant's long-term statistics."""
+
+    async def states(
+        self, entity_id: str, start: datetime, end: datetime, statistic: Statistic
+    ) -> dict[datetime, float]:
+        """From the recorded states, resampled to hours."""

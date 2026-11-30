@@ -2,23 +2,16 @@
 
 from __future__ import annotations
 
-from datetime import date
-
 from homeassistant.const import Platform
 
 DOMAIN = "cozynomics"
 NAME = "CozyNomics"
 TAGLINE = "Smart comfort without stupid energy bills."
 
-# The data reference date. From this day on, every data point CozyNomics needs
-# (boiler, gas split, AC setpoints and modes, tariffs, weather) is recorded in
-# Home Assistant's long-term statistics, so data from this date counts as
-# accurate. Older data has gaps and needs workarounds; those live only in the
-# `legacy_data` package. Read history through `history.py`, never directly.
-DATA_REFERENCE_DATE = date(2026, 12, 1)
-# From this day on CozyNomics uses only data from DATA_REFERENCE_DATE onward:
-# `legacy_data` is deleted, and a test fails until it is.
-LEGACY_DATA_SUNSET = date(2027, 6, 1)
+# How long data from before an install's trusted-from moment keeps helping
+# (see history.py and the backfill package): its weight fades to nothing over
+# this many days. Settable per install in the options.
+DEFAULT_LEARNING_DAYS = 182
 
 # Where configuration lives: house-wide settings in the entry's options,
 # rooms and compressor groups as config subentries (see config_model.py).
@@ -150,6 +143,11 @@ DEFAULT_GENERAL: dict = {
     # Behavioural defaults, inherited by rooms unless overridden
     "default_comfort_band": 0.4,
     "default_window_override_minutes": 120,
+    # History: from when recorded data counts fully (an ISO date; empty means
+    # the first midnight after CozyNomics was added), and how long older data
+    # keeps helping. See history.TrustPolicy.
+    "data_trusted_from": None,
+    "learning_days": DEFAULT_LEARNING_DAYS,
 }
 
 # Decision loop

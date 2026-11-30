@@ -47,6 +47,7 @@ from .const import (
 )
 from .flow_fields import (
     AREAS,
+    DATE,
     POWER_SENSOR,
     TEMPERATURE_SENSOR,
     TEXT,
@@ -77,6 +78,7 @@ GENERAL_SECTIONS = (
     Section("gas", collapsed=False),
     Section("electricity", collapsed=False),
     Section("defaults"),
+    Section("history"),
 )
 GENERAL_FIELDS: tuple[Field, ...] = (
     Field("outside_temp_entity", TEMPERATURE_SENSOR),
@@ -101,6 +103,9 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["default_comfort_band"]),
     Field("default_window_override_minutes", number(0, 1440, 1, "min"), section="defaults",
           default=DEFAULT_GENERAL["default_window_override_minutes"]),
+    Field("data_trusted_from", DATE, section="history"),
+    Field("learning_days", number(0, 1095, 1, "d"), section="history",
+          default=DEFAULT_GENERAL["learning_days"]),
 )
 
 BOILER_SECTIONS = (Section("demand"), Section("telemetry"))

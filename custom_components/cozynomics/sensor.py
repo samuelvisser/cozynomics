@@ -17,11 +17,13 @@ from __future__ import annotations
 import logging
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
+from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from . import CozyNomicsConfigEntry
+from .backfill import MAX_BACKFILL_WEIGHT
 from .const import (
     BOILER_STATUS_DISABLED,
     BOILER_STATUS_FIRING,
@@ -36,6 +38,7 @@ from .const import (
     STATUS_WINDOW_OPEN,
 )
 from .coordinator import BoilerStatus, CozyNomicsCoordinator, RoomDecision
+from .history import TrustPolicy
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -224,6 +227,37 @@ class CozyNomicsBoilerStatusSensor(SensorEntity):
             self.async_write_ha_state()
 
 
+class CozyNomicsLearningProgressSensor(SensorEntity):
+    """How far CozyNomics is through its learning period: 0 % on the day its
+    data starts counting, 100 % once older data from Home Assistant no longer
+    counts at all (see history.TrustPolicy)."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Learning progress"
+    _attr_should_poll = False
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:school-outline"
+    _attr_unique_id = f"{DOMAIN}_learning_progress"
+    _attr_device_info = DeviceInfo(
+        identifiers={(DOMAIN, "system")}, name=NAME, manufacturer=NAME, model="System"
+    )
+
+    @callback
+    def update_from_config(self, config: dict) -> None:
+        policy = TrustPolicy.from_general(config.get("general", {}))
+        progress = policy.progress()
+        self._attr_native_value = round(progress * 100, 1)
+        self._attr_extra_state_attributes = {
+            "trusted_from": policy.trusted_from.date().isoformat(),
+            "learning_days": policy.learning_period.days,
+            # What the best backfilled sample counts for right now.
+            "backfill_weight": round(MAX_BACKFILL_WEIGHT * (1 - progress), 3),
+        }
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+
 class _StatusSensorManager:
     """Keeps status-sensor entities in sync with the config, and their state
     in sync with the coordinator's latest decisions."""
@@ -241,9 +275,12 @@ class _StatusSensorManager:
         self._room_reasoning_entities: dict[str, CozyNomicsRoomReasoningSensor] = {}
         self._boiler_entity: CozyNomicsBoilerStatusSensor | None = None
         self._system_reasoning_entity: CozyNomicsSystemReasoningSensor | None = None
+        self._learning_entity: CozyNomicsLearningProgressSensor | None = None
+        self._config: dict = {}
 
     @callback
     def sync_config(self, config: dict) -> None:
+        self._config = config
         wanted = {room["id"]: room for room in config.get("rooms", [])}
 
         for room_id in list(self._room_entities):
@@ -288,6 +325,10 @@ class _StatusSensorManager:
             self._system_reasoning_entity = CozyNomicsSystemReasoningSensor()
             new_entities.append(self._system_reasoning_entity)
 
+        if self._learning_entity is None:
+            self._learning_entity = CozyNomicsLearningProgressSensor()
+            new_entities.append(self._learning_entity)
+
         if new_entities:
             self._async_add_entities(new_entities)
 
@@ -305,6 +346,8 @@ class _StatusSensorManager:
             self._system_reasoning_entity.update_from_decisions(
                 list(self._coordinator.room_decisions.values())
             )
+        if self._learning_entity is not None:
+            self._learning_entity.update_from_config(self._config)
 
 
 async def async_setup_entry(

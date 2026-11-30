@@ -38,6 +38,7 @@ The architecture behind this, and the steps still to come, are in
 | Smart radiator valves, fed the room's temperature (SONOFF TRVZB and others) | ✅ 0.3 |
 | Boiler demand through a wall thermostat's setpoint (Plugwise Emma) | ✅ 0.3 |
 | Decision-loop tests | ✅ 0.3 |
+| Learns from history Home Assistant already has, then from its own data | ✅ 0.3.1 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
@@ -140,22 +141,108 @@ this off per room under Advanced). Supported today: SONOFF TRVZB in
 Zigbee2MQTT. Adding another valve family is one entry in
 `valves.EXTERNAL_SENSOR_PROFILES`.
 
-### Data reference date
+### Learning from history
 
-From **1 December 2026** on, Home Assistant records everything CozyNomics
-needs in long-term statistics (boiler, gas split between heating and hot
-water, AC setpoints and modes, tariffs, weather). Data from that date counts as
-accurate. It is `DATA_REFERENCE_DATE` in `const.py`.
+CozyNomics is useful straight after install and gets more accurate on its own.
 
-Older data has gaps. Until **1 June 2027** (`LEGACY_DATA_SUNSET`) CozyNomics may
-still use it, but only through the workarounds in `legacy_data/`. From then on
-it uses only data from the reference date onward. Until then, older data counts
-for less: at most half as much as accurate data on the reference date, falling
-to nothing by the sunset, and falling faster wherever accurate data already
-covers what is being estimated (`history.sample_weight`). From the sunset on,
-`legacy_data/` and every
-import of it are deleted, and `tests/test_data_reference.py` fails until they
-are. All history reads go through `history.py`, which applies this rule.
+Every install has a **trusted-from** date: from then on, the sensors
+CozyNomics uses are set up and recorded, so their data counts fully. It
+defaults to the day after you add CozyNomics; set it under **Configure →
+House-wide settings → Learning from history**, for example to the day you
+finished adding the sensors below.
+
+Before that date, the `backfill` package uses whatever Home Assistant already
+has, best source first, hour by hour:
+
+1. the entity's own long-term statistics (kept forever for any sensor with a
+   state class),
+2. its recorded states (as far back as the recorder keeps them),
+3. a stand-in entity, such as the weather entity's temperature for an outdoor
+   sensor that did not exist yet.
+
+Backfilled data never counts for more than half of a trusted sample (less for
+a recorded state or a stand-in). Its weight fades to nothing over the
+**learning period** (182 days by default), and faster wherever trusted data
+already covers what is being estimated. Once the period is over CozyNomics
+uses only its own trusted data; nothing has to be removed by hand. The
+**Learning progress** sensor (`sensor.cozynomics_learning_progress`) shows how
+far along it is.
+
+All history reads go through `history.py` (`async_series`), which applies this
+rule; every gap filler or estimate for older data lives in `backfill/`.
+
+### Sensors that make CozyNomics better
+
+CozyNomics works with what you configure, but it learns faster and estimates
+costs better when Home Assistant keeps **long-term statistics** for these.
+Long-term statistics need a `state_class`; where a device's own sensor has
+none, a template helper (Settings → Devices & services → Helpers → Template →
+Sensor) with state class *Measurement* wraps it. Tag them all with one label
+(this house uses *CozyNomics data*) so they are easy to find.
+
+The entity ids are the ones in the house CozyNomics was built for; use your
+own names.
+
+**Boiler** (here a Plugwise Emma Wired Pro over OpenTherm, in Zigbee2MQTT)
+
+| Sensor | What it records | How |
+|---|---|---|
+| `sensor.boiler_flow_temperature` | Flow (supply) water temperature, °C | Template wrapper around the thermostat's flow temperature |
+| `sensor.boiler_flow_setpoint` | The flow temperature the boiler is asked for, °C | Template wrapper, only available while > 0, so its mean is the setpoint during demand |
+| `sensor.boiler_hot_water_temperature` | Domestic hot water temperature, °C | Template wrapper |
+| `sensor.boiler_heat_demand` | Heat demand, 0 or 100 (its hourly mean is the duty cycle in %) | Template: 100 while the OpenTherm CH setpoint is above 0. Not the climate entity's `hvac_action`, which flaps every few seconds |
+| `sensor.living_room_thermostat_setpoint` | The wall thermostat's setpoint, °C | Template wrapper around the climate entity's `temperature` attribute |
+
+**Gas, split between heating and hot water**
+
+| Entity | What it does | How |
+|---|---|---|
+| `select.gas_use` | Which tariff the gas meter counts into: `space_heating` or `hot_water_other` | A Utility Meter helper "Gas use" on the gas meter (`sensor.slimmelezer_gas_consumed`) with those two tariffs |
+| `sensor.gas_use_space_heating` | Gas used for heating, m³ | Created by that Utility Meter |
+| `sensor.gas_use_hot_water` | Gas used for everything else (hot water, here; cooking is electric), m³ | Created by that Utility Meter |
+| `automation.gas_use_switch_tariff_on_boiler_heat_demand` | Switches the tariff on `sensor.boiler_heat_demand`; after demand ends it waits for the next gas reading before switching back | Automation. Hot water drawn during a heat call counts as heating |
+
+**Air conditioners** (one set per indoor unit: `living_room`, `office`, `master_bedroom`, `child_room`)
+
+| Sensor | What it records | How |
+|---|---|---|
+| `sensor.<room>_ac_setpoint` | The AC's target temperature while it is on, °C | Template wrapper, unavailable while the unit is off |
+| `sensor.<room>_ac_heating` | 100 while the unit heats, else 0 | Template on the climate entity's `hvac_action` |
+| `sensor.<room>_ac_cooling` | 100 while the unit cools, else 0 | Template on the climate entity's `hvac_action` |
+| `sensor.outdoor_unit_ac_input_power` | Power of the shared outdoor unit, W | Template: the AC circuit's plug power minus the indoor units' input power, at least 0 |
+| `sensor.outdoor_unit_ac_energy_usage` | Energy of the outdoor unit, kWh | Integral helper on the power sensor above |
+
+The units' compressor frequency, input power, room and outdoor temperature
+already had statistics through the ESPHome CN105 firmware.
+
+**Prices**
+
+| Sensor | What it records | How |
+|---|---|---|
+| `sensor.gas_price` | Gas price, €/m³ | Template with the contract price. When a price changes, edit the value, so history keeps each price |
+| `sensor.electricity_price_tariff_1` | Electricity price, normal tariff, €/kWh | Same |
+| `sensor.electricity_price_tariff_2` | Electricity price, low tariff, €/kWh | Same |
+| `sensor.electricity_export_price` | What exported solar earns, €/kWh | Same |
+
+With a dynamic contract, use your provider's price sensor instead.
+
+**Weather**
+
+| Entity | What it records | How |
+|---|---|---|
+| `sensor.outdoor_wind_speed` | Wind speed, km/h | Template on the weather entity's `wind_speed` attribute |
+| `sensor.outdoor_cloud_coverage` | Cloud cover now, % | Template on the weather entity's `cloud_coverage` attribute |
+| `automation.weather_forecast_snapshot_day_ahead` | Each day at 18:00, stores the next 30 hours of the hourly forecast | Automation writing into `input_text.forecast_snapshot_cloud_cover` and `input_text.forecast_snapshot_temperature` |
+| `sensor.cloud_cover_forecast_day_ahead` | What yesterday's forecast said about cloud cover for this hour, % | Template reading the snapshot, so forecast and actual line up hour by hour in statistics |
+| `sensor.outdoor_temperature_forecast_day_ahead` | Same for the outside temperature, °C | Same |
+
+For the outside temperature itself, this house uses the AC outdoor unit's
+sensor (`sensor.living_room_ac_outside_air_temp`) and the weather entity only
+as a stand-in.
+
+**Recorder.** Long-term statistics are kept forever, but recorded states only
+for `purge_keep_days` (10 by default). A longer window (this house uses 30)
+gives backfill more to work with for sensors without a state class.
 
 ---
 
@@ -205,8 +292,9 @@ coordinator.py    the decision loop
 decision.py       what a cycle decides, shared by the loop, drivers and entities
 drivers.py        AC, radiator valve and boiler drivers; boiler demand strategies
 valves.py         external temperature inputs on radiator valves
-history.py        which history may be read (data reference date, legacy sunset)
-legacy_data/      workarounds for data before 2026-12-01; removed on 2027-06-01
+history.py        reads history: trusted data from the trusted-from date, backfill before it
+backfill/         older data Home Assistant already has, weighted below trusted data
+samples.py        the shapes history is passed around in
 climate.py        virtual thermostats
 sensor.py         room status and reasoning, boiler status, house reasoning
 binary_sensor.py  attention needed, per room and for the house

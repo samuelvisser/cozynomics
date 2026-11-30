@@ -53,6 +53,17 @@
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
               "default_window_override_minutes": "How long climate may be forced on while a window is open."
             }
+          },
+          "history": {
+            "name": "Learning from history",
+            "data": {
+              "data_trusted_from": "Trust recorded data from",
+              "learning_days": "Learning period"
+            },
+            "data_description": {
+              "data_trusted_from": "From this day on, the sensors CozyNomics uses are recorded and their data counts fully. Leave empty for the day after CozyNomics was added.",
+              "learning_days": "Older data from Home Assistant helps CozyNomics from day one, but counts for less and fades out over this many days as its own data builds up. 0 uses only data from the date above."
+            }
           }
         }
       }
@@ -125,6 +136,17 @@
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
               "default_window_override_minutes": "How long climate may be forced on while a window is open."
+            }
+          },
+          "history": {
+            "name": "Learning from history",
+            "data": {
+              "data_trusted_from": "Trust recorded data from",
+              "learning_days": "Learning period"
+            },
+            "data_description": {
+              "data_trusted_from": "From this day on, the sensors CozyNomics uses are recorded and their data counts fully. Leave empty for the day after CozyNomics was added.",
+              "learning_days": "Older data from Home Assistant helps CozyNomics from day one, but counts for less and fades out over this many days as its own data builds up. 0 uses only data from the date above."
             }
           }
         }

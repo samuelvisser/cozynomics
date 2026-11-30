@@ -19,9 +19,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable, Mapping
+from datetime import date, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from .const import (
@@ -79,6 +81,18 @@ def as_float(value: Any, fallback: float | None = None) -> float | None:
         return fallback
 
 
+def as_date(value: Any) -> str | None:
+    """A date as an ISO string, or None when empty or not a date."""
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, str) and value:
+        try:
+            return date.fromisoformat(value[:10]).isoformat()
+        except ValueError:
+            return None
+    return None
+
+
 def as_int(value: Any, fallback: int | None = None) -> int | None:
     if value is None or value == "":
         return fallback
@@ -128,7 +142,16 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         raw.get("default_window_override_minutes"),
         DEFAULT_GENERAL["default_window_override_minutes"],
     )
+    general["data_trusted_from"] = as_date(raw.get("data_trusted_from"))
+    general["learning_days"] = as_int(raw.get("learning_days"), DEFAULT_GENERAL["learning_days"])
     return general
+
+
+def default_trusted_from(entry: ConfigEntry) -> str:
+    """The first local midnight after the entry was created: from then on,
+    whatever CozyNomics was set up with has been recorded for whole days."""
+    created = dt_util.as_local(getattr(entry, "created_at", None) or dt_util.now())
+    return (created.date() + timedelta(days=1)).isoformat()
 
 
 def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -308,6 +331,8 @@ def build_config(entry: ConfigEntry) -> dict[str, Any]:
         else:
             _LOGGER.debug("Ignoring unknown subentry type %s", subentry.subentry_type)
     _resolve_ac_units(config)
+    if config["general"]["data_trusted_from"] is None:
+        config["general"]["data_trusted_from"] = default_trusted_from(entry)
     return config
 
 
