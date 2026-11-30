@@ -38,6 +38,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: CozyNomicsConfigEntry) -
     """Set up from a config entry."""
     config = RuntimeConfig(entry)
     coordinator = CozyNomicsCoordinator(hass, config)
+    await coordinator.async_setup()
     entry.runtime_data = CozyNomicsData(config=config, coordinator=coordinator)
 
     entry.async_on_unload(

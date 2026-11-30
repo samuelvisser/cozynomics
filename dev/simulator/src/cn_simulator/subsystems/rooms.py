@@ -24,6 +24,19 @@ def _device(room_id: str, name: str) -> tuple[str, str, str]:
     return (room_id, f"{name} (Sim)", "Room Sensor Pack")
 
 
+def _valve_device(room_id: str, name: str) -> tuple[str, str, str]:
+    return (f"{room_id}_valve", f"{name} Radiator Valve (Sim)", "Thermostatic Radiator Valve")
+
+
+def valve_sensed_temp(cfg: Config, room_temp: float, external_input: float) -> float:
+    """The temperature a radiator valve regulates on: the external input
+    when something feeds it one, otherwise its own sensor, which sits next to
+    the radiator and reads warm."""
+    if external_input > 0:
+        return external_input
+    return room_temp + cfg.thermal.valve_sensor_bias_c
+
+
 def _scheduled_setpoint(cfg: Config, now: float) -> float:
     """The thermostat schedule's target for right now: a plain day/night
     split on the same simulated clock everything else uses. Rooms don't
@@ -78,11 +91,23 @@ def build(cfg: Config, house: House, reg: Registry) -> None:
         house.rooms[room_id].scheduled_setpoint = initial_setpoint
 
         if room_cfg.radiator:
+            # A thermostatic radiator valve is its own device, shaped like a
+            # SONOFF TRVZB in Zigbee2MQTT: a climate entity plus an external
+            # temperature input it uses instead of its own (radiator-warmed)
+            # sensor once something writes to it. 0 means "never fed".
+            valve_dev = _valve_device(room_id, room_cfg.name)
             reg.add_climate(
                 ClimateEntity(
-                    f"{room_id}_radiator", f"{room_cfg.name} Radiator", *dev,
+                    f"{room_id}_radiator", f"{room_cfg.name} Radiator", *valve_dev,
                     modes=["off", "heat"], min_temp=5, max_temp=28, temp_step=0.5,
                     mode="off", target_temp=room_cfg.initial_temp, current_temp=room_cfg.initial_temp,
+                )
+            )
+            reg.add_number(
+                NumberEntity(
+                    f"{room_id}_radiator_external_temperature_input",
+                    f"{room_cfg.name} Radiator External temperature input", *valve_dev,
+                    unit="°C", min_value=0, max_value=60, step=0.1, value=0.0,
                 )
             )
         if room_cfg.ac:
@@ -131,13 +156,17 @@ def tick(cfg: Config, house: House, reg: Registry, now: float, dt: float) -> Non
         room.radiator_calling = False
         if room_cfg.radiator:
             rad = reg.climates[f"{room_id}_radiator"]
-            calling = rad.mode == "heat" and rad.target_temp > room.temp + thermal.hysteresis_c
+            sensed = valve_sensed_temp(
+                cfg, room.temp, reg.numbers[f"{room_id}_radiator_external_temperature_input"].value
+            )
+            room.valve_sensed_temp = sensed
+            calling = rad.mode == "heat" and rad.target_temp > sensed + thermal.hysteresis_c
             room.radiator_calling = calling
             if calling:
                 any_calling = True
             if calling and house.boiler_flame:
                 heat += thermal.radiator_k * (rad.target_temp - room.temp)
-            rad.current_temp = round(room.temp, 2)
+            rad.current_temp = round(sensed, 2)
             rad.hvac_action = (
                 "heating" if (calling and house.boiler_flame)
                 else "idle" if rad.mode == "heat"

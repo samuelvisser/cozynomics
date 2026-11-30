@@ -25,6 +25,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.util import slugify
 
 from .const import (
+    BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
     DEFAULT_BOILER,
     DEFAULT_GENERAL,
@@ -143,6 +144,12 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     protocol = raw.get("protocol")
     boiler["protocol"] = protocol if protocol in BOILER_PROTOCOLS else DEFAULT_BOILER["protocol"]
     boiler["name"] = (raw.get("name") or "").strip() or DEFAULT_BOILER["name"]
+    strategy = raw.get("demand_strategy")
+    boiler["demand_strategy"] = (
+        strategy if strategy in BOILER_DEMAND_STRATEGIES else DEFAULT_BOILER["demand_strategy"]
+    )
+    for key in ("standby_setpoint", "demand_offset", "max_setpoint", "valve_standby_temp"):
+        boiler[key] = as_float(raw.get(key), DEFAULT_BOILER[key])
     for key in (
         "climate_entity",
         "flame_entity",
@@ -194,6 +201,9 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "radiator_entities": as_entity_list(raw.get("radiator_entities")),
         # A radiator CozyNomics can't control: a person opens it by hand.
         "manual_radiator": bool(raw.get("manual_radiator", False)),
+        # Feed the room's temperature sensor to radiator valves that accept an
+        # external reading, so they regulate on the room, not the radiator.
+        "feed_valve_temperature": bool(raw.get("feed_valve_temperature", True)),
         "ac_entities": as_entity_list(raw.get("ac_entities")),
         # None means "inherit the house-wide default".
         "comfort_band": as_float(raw.get("comfort_band")),

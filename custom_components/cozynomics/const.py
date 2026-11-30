@@ -2,11 +2,23 @@
 
 from __future__ import annotations
 
+from datetime import date
+
 from homeassistant.const import Platform
 
 DOMAIN = "cozynomics"
 NAME = "CozyNomics"
 TAGLINE = "Smart comfort without stupid energy bills."
+
+# The data reference date. From this day on, every data point CozyNomics needs
+# (boiler, gas split, AC setpoints and modes, tariffs, weather) is recorded in
+# Home Assistant's long-term statistics, so data from this date counts as
+# accurate. Older data has gaps and needs workarounds; those live only in the
+# `legacy_data` package. Read history through `history.py`, never directly.
+DATA_REFERENCE_DATE = date(2026, 12, 1)
+# From this day on CozyNomics uses only data from DATA_REFERENCE_DATE onward:
+# `legacy_data` is deleted, and a test fails until it is.
+LEGACY_DATA_SUNSET = date(2027, 6, 1)
 
 # Where configuration lives: house-wide settings in the entry's options,
 # rooms and compressor groups as config subentries (see config_model.py).
@@ -63,10 +75,38 @@ BOILER_PROTOCOL_OPENTHERM = "opentherm"
 BOILER_PROTOCOL_GENERIC = "generic"
 BOILER_PROTOCOLS = [BOILER_PROTOCOL_OPENTHERM, BOILER_PROTOCOL_GENERIC]
 
+# How CozyNomics turns room demand into the boiler firing. Each strategy is a
+# driver in drivers.py (`BOILER_DEMAND_DRIVERS`); adding one (say, direct flow
+# temperature control once Plugwise's External Control is unlocked, or an
+# OpenTherm gateway) is adding an id here and a driver there.
+#   * hvac_mode: the boiler's climate entity is a master switch kept in
+#     "heat"; something else (a gateway aggregating radiator valves) decides
+#     when the flame actually fires.
+#   * thermostat_setpoint: the boiler's climate entity is a wall thermostat
+#     that fires the boiler when its own room is below its setpoint (a
+#     Plugwise Emma or Anna without external control). CozyNomics raises
+#     that setpoint while any room needs boiler heat and drops it to a
+#     standby setpoint otherwise. If CozyNomics stops, the thermostat keeps
+#     its last setpoint and keeps the house heated on its own.
+BOILER_DEMAND_HVAC_MODE = "hvac_mode"
+BOILER_DEMAND_THERMOSTAT_SETPOINT = "thermostat_setpoint"
+BOILER_DEMAND_STRATEGIES = [BOILER_DEMAND_HVAC_MODE, BOILER_DEMAND_THERMOSTAT_SETPOINT]
+
 DEFAULT_BOILER: dict = {
     "enabled": False,
     "protocol": BOILER_PROTOCOL_OPENTHERM,
     "name": "Boiler",
+    "demand_strategy": BOILER_DEMAND_HVAC_MODE,
+    # thermostat_setpoint only: the setpoint while no room needs boiler heat,
+    # how far above the thermostat's own temperature to set it while one
+    # does, and a ceiling so the thermostat's own room can't run away.
+    "standby_setpoint": 15.0,
+    "demand_offset": 1.5,
+    "max_setpoint": 23.0,
+    # What a smart radiator valve is set to while its room doesn't need
+    # boiler heat. Not "off": a valve left at a standby setpoint still
+    # protects its room if CozyNomics stops.
+    "valve_standby_temp": 12.0,
     # The one entity every protocol needs: what CozyNomics will eventually
     # turn heat on/off through and send a setpoint to (an OpenTherm Gateway
     # or Plugwise Emma/Anna climate entity in external-control mode, a plain

@@ -62,6 +62,10 @@ class ThermalConfig:
     ac_k: float = 0.12
     window_flip_chance_per_tick: float = 0.0015
     hysteresis_c: float = 0.3
+    # A radiator valve's own sensor sits next to the hot radiator and reads
+    # warmer than the room. This is how much, while nothing feeds it the
+    # room's real temperature through its external temperature input.
+    valve_sensor_bias_c: float = 1.5
 
 
 @dataclass
@@ -70,6 +74,13 @@ class BoilerConfig:
     idle_temp_c: float = 25.0
     heat_rate: float = 0.06
     cool_rate: float = 0.015
+    # How heat demand reaches the boiler:
+    #   None: any radiator valve calling fires it (an OpenTherm gateway that
+    #         aggregates valve demand).
+    #   "<room id>": a wall thermostat in that room fires it whenever the room
+    #         is below `climate.boiler`'s setpoint, like a Plugwise Emma. Valves
+    #         then only decide which radiators the hot water reaches.
+    thermostat_room: str | None = None
 
 
 @dataclass

@@ -22,6 +22,7 @@ class RoomState:
     temp: float
     window_open: bool = False
     radiator_calling: bool = False  # set by subsystems.rooms, read by subsystems.boiler
+    valve_sensed_temp: float | None = None  # what the radiator valve thinks the room is at
     # Last schedule target applied to this room's thermostat setpoint, so
     # subsystems.rooms can tell a schedule transition from a manual override
     # sitting untouched between transitions. None until the first tick/build.

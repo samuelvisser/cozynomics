@@ -100,3 +100,37 @@ def test_manual_override_holds_until_the_next_transition():
     just_after_day = day_seconds * 0.30
     rooms.tick(cfg, house, reg, now=just_after_day, dt=5.0)
     assert reg.numbers["test_room_setpoint"].value == cfg.thermostat.day_temp
+
+
+def test_valve_regulates_on_its_own_warm_sensor_until_fed_externally():
+    """Without an external reading the valve sees the room as warmer than it
+    is and stops calling early; once fed the room's real temperature, it
+    keeps calling until the room itself is at target."""
+    cfg = _cfg()
+    house = House(outside_temp=5.0)
+    house.rooms["test_room"] = RoomState(temp=20.0)
+    reg = Registry()
+    rooms.build(cfg, house, reg)
+    valve = reg.climates["test_room_radiator"]
+    valve.mode = "heat"
+    valve.target_temp = 21.0
+
+    rooms.tick(cfg, house, reg, now=0.0, dt=5.0)
+    assert house.rooms["test_room"].radiator_calling is False
+    assert valve.current_temp > house.rooms["test_room"].temp
+
+    reg.numbers["test_room_radiator_external_temperature_input"].value = 20.0
+    rooms.tick(cfg, house, reg, now=0.0, dt=5.0)
+    assert house.rooms["test_room"].radiator_calling is True
+    assert valve.current_temp == 20.0
+
+
+def test_valve_is_its_own_device():
+    cfg = _cfg()
+    house = House(outside_temp=5.0)
+    house.rooms["test_room"] = RoomState(temp=15.0)
+    reg = Registry()
+    rooms.build(cfg, house, reg)
+
+    assert reg.climates["test_room_radiator"].device_id == "test_room_valve"
+    assert reg.numbers["test_room_radiator_external_temperature_input"].device_id == "test_room_valve"

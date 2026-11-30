@@ -1,0 +1,87 @@
+"""The room thermostat CozyNomics creates, as Home Assistant and HomeKit see it."""
+
+from __future__ import annotations
+
+from homeassistant.components.climate import ClimateEntityFeature, HVACAction
+from homeassistant.config_entries import ConfigSubentryData
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.cozynomics.const import (
+    DEFAULT_BOILER,
+    DOMAIN,
+    OPT_BOILER,
+    OPT_GENERAL,
+    SUBENTRY_ROOM,
+)
+from custom_components.cozynomics.migration import CONFIG_ENTRY_VERSION
+
+THERMOSTAT = "climate.cozynomics_bedroom"
+AC = "climate.bedroom_ac"
+
+
+async def _setup(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=CONFIG_ENTRY_VERSION,
+        unique_id=DOMAIN,
+        options={OPT_GENERAL: {}, OPT_BOILER: dict(DEFAULT_BOILER)},
+        subentries_data=[
+            ConfigSubentryData(
+                data={
+                    "room_id": "bedroom",
+                    "name": "Bedroom",
+                    "current_temp_entity": "sensor.bedroom_temperature",
+                    "ac_entities": [AC],
+                },
+                subentry_type=SUBENTRY_ROOM,
+                title="Bedroom",
+                unique_id="bedroom",
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    hass.states.async_set("sensor.bedroom_temperature", "18.0")
+    hass.states.async_set(AC, "off", {"temperature": 20, "target_temp_step": 1})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def test_thermostat_offers_no_fan_or_swing(hass: HomeAssistant) -> None:
+    """HomeKit adds a fan to any thermostat with fan modes; this one has none."""
+    await _setup(hass)
+    state = hass.states.get(THERMOSTAT)
+    features = ClimateEntityFeature(state.attributes["supported_features"])
+
+    assert ClimateEntityFeature.TARGET_TEMPERATURE in features
+    for unwanted in (
+        ClimateEntityFeature.FAN_MODE,
+        ClimateEntityFeature.SWING_MODE,
+        ClimateEntityFeature.SWING_HORIZONTAL_MODE,
+        ClimateEntityFeature.TARGET_HUMIDITY,
+    ):
+        assert unwanted not in features
+    assert "fan_modes" not in state.attributes
+    assert state.attributes["current_temperature"] == 18.0
+
+
+async def test_setting_the_thermostat_routes_the_room_and_shows_heating(
+    hass: HomeAssistant,
+) -> None:
+    """A change from the Home app takes effect right away, not at the next
+    tick. (What the AC is then told is covered in test_decision_loop.py.)"""
+    entry = await _setup(hass)
+    assert hass.states.get(THERMOSTAT).attributes["hvac_action"] == HVACAction.OFF
+
+    await hass.services.async_call(
+        "climate", "set_temperature", {"entity_id": THERMOSTAT, "temperature": 21}, blocking=True
+    )
+    await hass.services.async_call(
+        "climate", "set_hvac_mode", {"entity_id": THERMOSTAT, "hvac_mode": "heat"}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+    decision = entry.runtime_data.coordinator.room_decisions["bedroom"]
+    assert (decision.source, decision.direction) == ("ac", "heat")
+    assert hass.states.get(THERMOSTAT).attributes["hvac_action"] == HVACAction.HEATING

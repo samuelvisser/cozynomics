@@ -69,3 +69,38 @@ def test_gas_flow_rate_scales_inversely_with_dt():
     gas_added = house.gas_total - gas_before
 
     assert abs(house.gas_flow_rate_m3h - gas_added / 10.0 * 3600) < 1e-6
+
+
+def _thermostat_cfg() -> Config:
+    cfg = Config()
+    cfg.boiler.thermostat_room = "test_room"
+    return cfg
+
+
+def test_thermostat_room_fires_below_setpoint_even_without_valve_demand():
+    """Like a Plugwise Emma: the boiler follows the wall thermostat's room."""
+    cfg = _thermostat_cfg()
+    house = _house()  # test_room at 18.0, no radiator calling
+    reg = Registry()
+    boiler.build(cfg, house, reg)
+    reg.climates["boiler"].mode = "heat"
+    reg.climates["boiler"].target_temp = 20.0
+
+    boiler.tick(cfg, house, reg, now=0.0, dt=5.0)
+
+    assert house.boiler_flame is True
+    assert reg.climates["boiler"].current_temp == 18.0
+
+
+def test_thermostat_room_stays_off_at_setpoint_even_with_valve_demand():
+    cfg = _thermostat_cfg()
+    house = _house()
+    house.any_radiator_calling = True
+    reg = Registry()
+    boiler.build(cfg, house, reg)
+    reg.climates["boiler"].mode = "heat"
+    reg.climates["boiler"].target_temp = 18.0
+
+    boiler.tick(cfg, house, reg, now=0.0, dt=5.0)
+
+    assert house.boiler_flame is False

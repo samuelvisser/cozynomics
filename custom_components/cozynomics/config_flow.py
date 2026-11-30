@@ -25,6 +25,7 @@ from homeassistant.util import slugify
 from . import discovery
 from .config_model import room_id_for
 from .const import (
+    BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
     DEFAULT_BOILER,
     DEFAULT_GENERAL,
@@ -102,13 +103,25 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["default_window_override_minutes"]),
 )
 
-BOILER_SECTIONS = (Section("telemetry"),)
+BOILER_SECTIONS = (Section("demand"), Section("telemetry"))
 BOILER_FIELDS: tuple[Field, ...] = (
     Field("enabled", TOGGLE, required=True, default=False),
     Field("name", TEXT, default=DEFAULT_BOILER["name"]),
     Field("protocol", choice(BOILER_PROTOCOLS, "boiler_protocol"), required=True,
           default=DEFAULT_BOILER["protocol"]),
     Field("climate_entity", entity("climate")),
+    Field("demand_strategy", choice(BOILER_DEMAND_STRATEGIES, "boiler_demand_strategy"),
+          required=True, default=DEFAULT_BOILER["demand_strategy"]),
+    *(
+        Field(key, number(*limits, "°C"), section="demand", required=True,
+              default=DEFAULT_BOILER[key])
+        for key, limits in (
+            ("standby_setpoint", (5, 30, 0.5)),
+            ("demand_offset", (0.5, 5, 0.5)),
+            ("max_setpoint", (10, 30, 0.5)),
+            ("valve_standby_temp", (4, 25, 0.5)),
+        )
+    ),
     Field("flame_entity", entity("binary_sensor"), section="telemetry"),
     Field("water_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
     Field("return_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
@@ -302,6 +315,7 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("mode", choice(ROOM_MODES, "room_mode"), required=True, default=MODE_AUTO),
     Field("comfort_band", number(0.1, 3, 0.1, "°C"), section="advanced"),
     Field("window_override_minutes", number(0, 1440, 1, "min"), section="advanced"),
+    Field("feed_valve_temperature", TOGGLE, section="advanced", required=True, default=True),
 )
 
 # Which discovery role pre-fills which room field, and whether it takes
