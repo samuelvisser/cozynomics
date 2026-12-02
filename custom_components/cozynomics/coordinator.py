@@ -30,6 +30,7 @@ from homeassistant.core import (
     HomeAssistant,
     callback,
 )
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
@@ -53,7 +54,7 @@ from .const import (
     SOURCE_BOILER,
 )
 from .decision import BoilerStatus, RoomDecision, float_state
-from .drivers import Drivers, boiler_available
+from .drivers import Drivers, boiler_available, target_data
 from .guard import BoilerGuard
 from .overrides import KIND_AC, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
 from .roomtemp import room_current
@@ -349,10 +350,17 @@ class CozyNomicsCoordinator:
         previous = climate_target(state)
         value = setpoint if away else restore
         if state is not None and setpoint is not None and value is not None:
-            await self._hass.services.async_call(
-                "climate", "set_temperature", {"entity_id": entity_id, "temperature": value},
-                blocking=True, context=OWN_COMMANDS.context(),
-            )
+            # A range-only thermostat (the Emma) takes its heating edge.
+            data = target_data(self._hass, entity_id, float(value), DIRECTION_HEAT)
+            if data is not None:
+                try:
+                    await self._hass.services.async_call(
+                        "climate", "set_temperature", {"entity_id": entity_id, **data},
+                        blocking=True, context=OWN_COMMANDS.context(),
+                    )
+                except HomeAssistantError as err:
+                    # Rooms still stop; the thermostat keeps its own setpoint.
+                    _LOGGER.warning("Away could not set %s to %s: %s", entity_id, value, err)
         await self.async_run_once()
         return previous if away else None
 

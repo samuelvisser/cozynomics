@@ -18,6 +18,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
+from homeassistant.helpers.start import async_at_started
 
 from . import CozyNomicsConfigEntry
 from .const import DOMAIN, NAME
@@ -53,6 +54,15 @@ class CozyNomicsAwaySwitch(SwitchEntity, RestoreEntity):
             self._attr_is_on = True
             self._restore = last.attributes.get(ATTR_RESTORE_SETPOINT)
             self._coordinator.away = True
+            if self._restore is None:
+                # The thermostat was never lowered (it failed, or an older
+                # version couldn't): lower it now, once HA is up.
+                self.async_on_remove(async_at_started(self.hass, self._async_reapply))
+
+    async def _async_reapply(self, _hass: HomeAssistant) -> None:
+        if self._attr_is_on and self._restore is None:
+            self._restore = await self._coordinator.async_set_away(True)
+            self.async_write_ha_state()
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         if self._attr_is_on:

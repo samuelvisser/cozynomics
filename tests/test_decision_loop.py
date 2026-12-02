@@ -831,15 +831,47 @@ async def test_away_stops_every_room_and_lowers_the_emma(
 
     assert previous == 19
     assert coordinator.room_decisions["room"].source is None
-    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 12}]
+    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 12.0}]
     assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
 
     services.clear()
+    _emma(hass, own=20.0, target=12)  # the Emma took the away setpoint
     await coordinator.async_set_away(False, previous)
     await hass.async_block_till_done()
     # Given back first; then the room's radiator base raises it as usual.
-    assert services.to("climate.set_temperature", EMMA)[0] == {"entity_id": EMMA, "temperature": 19}
+    assert services.to("climate.set_temperature", EMMA)[0] == {"entity_id": EMMA, "temperature": 19.0}
     assert coordinator.room_decisions["room"].source == "ac"
+
+
+async def test_away_lowers_a_range_only_emma(hass: HomeAssistant, services: Services) -> None:
+    """The Zigbee2MQTT Emma only takes a range: Away moves its heating edge."""
+    coordinator = await _hybrid_room(
+        hass, boiler=_emma_boiler(valve_control="position", away_setpoint=12)
+    )
+    hass.states.async_set(
+        EMMA,
+        "heat",
+        {
+            "target_temp_low": 19,
+            "target_temp_high": 26,
+            "current_temperature": 20,
+            "min_temp": 5,
+            "max_temp": 30,
+            "target_temp_step": 0.5,
+            "supported_features": 386,
+        },
+    )
+    await _run(hass, coordinator)
+    services.clear()
+
+    previous = await coordinator.async_set_away(True)
+    await hass.async_block_till_done()
+
+    assert previous == 19
+    assert services.to("climate.set_temperature", EMMA) == [
+        {"entity_id": EMMA, "target_temp_low": 12.0, "target_temp_high": 26.0}
+    ]
+    assert coordinator.room_decisions["room"].source is None
 
 
 async def test_emma_off_keeps_the_boiler_off(hass: HomeAssistant, services: Services) -> None:
