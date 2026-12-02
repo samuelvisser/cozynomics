@@ -330,16 +330,24 @@ warmth lingers after the AC stops and feels better than the AC alone.
 
 How far is not a setting: CozyNomics chooses it from what the AC's heat
 costs next to the boiler's over the coming day (`cost.radiator_base`),
-weighed by a preference on the CozyNomics page, **Radiator warmth is worth**:
-how much more you'd pay for radiator warmth than for AC warmth, house-wide and
-per room. The radiator helps only as far as gas heat costs less than that
-much more: with AC heat 40 % cheaper and radiator warmth worth 60 % more, the
-valves open a third (1 − 40/60); worth 40 % or less, they stay shut. So
-CozyNomics never spends more on radiator warmth than you said it's worth.
-The default is 0 %, pure cost: the radiator only heats under the AC when gas
-is the cheaper heat, and then rooms with both heat with gas alone. Value it
-in the rooms where you want it (a living room), not where you don't (a
-bedroom). Without prices the base is 30 %. Prices for
+weighed by three preferences on the CozyNomics page:
+
+- **Mix in the radiator while prices are within** (default 10 %, per room):
+  when gas heat costs only a little more than AC heat, the radiator helps a
+  bit, fully open at equal prices and closing as the gap grows to this.
+- **Radiator warmth is worth** (default 0 %, per room): how much more you'd
+  pay to make the radiator a main source. It adds to the mixing range.
+- **Round up to the smallest opening from** (default 10 %): below a room's
+  smallest useful opening (`valve_min_opening`, 20 % by default, set in Home
+  Assistant) a radiator adds little warmth. An opening up to this much under
+  it opens to it anyway; further under, the valve stays shut.
+
+The opening is 1 − gap ÷ (mixing range + radiator value). With AC heat 25 %
+cheaper and a reach of 40 + 10 %, the valves open half (1 − 25/50). With
+AC heat 37 % cheaper and the defaults, they stay shut. Once gas is the
+cheaper heat, rooms with both heat with gas alone. Value radiators in the
+rooms where you want them (a living room), not where you don't (a bedroom).
+Without prices the base is 30 %. Prices for
 the coming day come from the price sensor's forecast where it has one (Nord
 Pool, ENTSO-E, Tibber and the like), else today's price. The ratio itself is
 measured once there is enough data (see *What heat really costs*). A room's

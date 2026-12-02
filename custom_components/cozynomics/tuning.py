@@ -48,12 +48,11 @@ SETTINGS: tuple[TuningSetting, ...] = (
         key="radiator_value",
         label="Radiator warmth is worth",
         description=(
-            "How much more you'd pay for warmth from a radiator than for the same "
-            "warmth from the AC: it lingers, it's quiet, it doesn't blow. While "
-            "the AC heats, the radiator helps only as far as gas heat costs less "
-            "than this much more than AC heat, so CozyNomics never spends more "
-            "than you'd pay. 0 % is pure cost: the radiator only heats when gas "
-            "is the cheaper heat."
+            "How much more you'd pay to make the radiator a main source of "
+            "warmth: it lingers, it's quiet, it doesn't blow. While the AC is the "
+            "cheaper heat, the radiator joins in as long as gas heat costs no "
+            "more than this (plus the mixing range below) over AC heat, opening "
+            "wider the closer the prices are. 0 % leaves it to the mixing range."
         ),
         default=0.0,
         minimum=0.0,
@@ -61,6 +60,37 @@ SETTINGS: tuple[TuningSetting, ...] = (
         step=5.0,
         unit="%",
         per_room=True,
+    ),
+    TuningSetting(
+        key="radiator_mix_band",
+        label="Mix in the radiator while prices are within",
+        description=(
+            "When gas heat costs only a little more than AC heat, the radiator "
+            "helps the AC a bit: fully open at equal prices, closing as the gap "
+            "grows to this. It costs at most this much more on the warmth the "
+            "radiator gives. 0 % never mixes: the cheaper source heats alone."
+        ),
+        default=10.0,
+        minimum=0.0,
+        maximum=50.0,
+        step=5.0,
+        unit="%",
+        per_room=True,
+    ),
+    TuningSetting(
+        key="min_opening_margin",
+        label="Round up to the smallest opening from",
+        description=(
+            "A radiator opened less than its smallest useful opening (set per "
+            "room in Home Assistant, 20 % by default) adds little warmth. When "
+            "the radiator would open up to this much less than that, it opens "
+            "to the smallest opening anyway; further below, it stays shut."
+        ),
+        default=10.0,
+        minimum=0.0,
+        maximum=50.0,
+        step=5.0,
+        unit="%",
     ),
 )
 
