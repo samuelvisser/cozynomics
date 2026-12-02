@@ -127,7 +127,11 @@ class CozyNomicsPanel extends HTMLElement {
     const d = room.decision;
     if (!d) return { label: "Starting", tone: "idle" };
     if (d.mode === "off") return { label: "Off", tone: "off" };
-    if (d.pinned_device) return { label: `Set by hand: ${this._name(d.pinned_device)}`, tone: "manual" };
+    if (d.pinned_device) {
+      const helping = (d.helper_devices || []).map((e) => this._name(e));
+      const label = `Set by hand: ${this._name(d.pinned_device)}`;
+      return { label: helping.length ? `${label}, ${helping.join(", ")} helping` : label, tone: "manual" };
+    }
     if (d.window_open) return { label: "Window open", tone: "warn" };
     const cool = d.direction === "cool";
     if (d.source === "ac" && d.radiator_assist !== null && d.radiator_assist !== undefined)

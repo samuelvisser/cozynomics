@@ -43,6 +43,7 @@ The architecture behind this, and the steps still to come, are in
 | Learns from history Home Assistant already has, then from its own data | ✅ 0.3.1 |
 | Room temperature blended from all the room's sensors, calibrated per sensor | ✅ 0.3.1 |
 | A device changed by hand serves its room alone until the room's next target | ✅ 0.3.1 |
+| A second device changed by hand helps the first, only where needed | ✅ 0.3.3 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
 | Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
@@ -351,7 +352,15 @@ until the next schedule change. A change made shortly before a schedule change
 (**Hand changes before a schedule change**, 2 hours by default, per room in
 its advanced settings) also holds through that next block, and ends at the
 change after it. A device changed by hand stays the room's only device for as
-long. Away holds every schedule back; when it ends, each room takes what its
+long.
+
+Turn a **second device** on by hand in that time (the AC, after turning the
+radiator up) and both are used. The first one leads: it stays as you set it
+and heats to the room's target. The second one helps, in the mode you set it
+to: CozyNomics runs it from the moment you turn it on until the room reaches
+its target, and after that only when the room falls more than its comfort
+band short. Switch a helper off to drop it; switch the leading device off and
+the first helper leads. Away holds every schedule back; when it ends, each room takes what its
 schedule asks for at that moment.
 
 ### Heat source for the whole house

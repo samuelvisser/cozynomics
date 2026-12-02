@@ -428,11 +428,17 @@ class Drivers:
         hold_off: bool = False,
     ) -> None:
         hass = self._hass
+        units = {u["id"]: u.get("climate_entity") for u in config.get("ac_units", [])}
         serving: dict[str, RoomDecision] = {}
         owner: dict[str, RoomDecision] = {}
+        # ACs in a room following a device set by hand: off, unless helping.
+        quiet: set[str] = set()
         for decision in decisions:
             for unit_id in decision.ac_unit_ids:
                 owner.setdefault(unit_id, decision)
+                if decision.pinned_device and units.get(unit_id) not in decision.helper_devices:
+                    quiet.add(unit_id)
+                    continue
                 if decision.source == SOURCE_AC and decision.direction is not None:
                     serving.setdefault(unit_id, decision)
 
@@ -461,7 +467,9 @@ class Drivers:
                     hass, entity_id, decision.direction, target, contexts.get(decision.room_id)
                 )
                 self._driven_ac.add(entity_id)
-            elif entity_id in self._driven_ac or (hold_off and _is_on(hass, entity_id)):
+            elif entity_id in self._driven_ac or (
+                (hold_off or unit["id"] in quiet) and _is_on(hass, entity_id)
+            ):
                 room = owner.get(unit["id"])
                 await set_climate(
                     hass, entity_id, None, None, contexts.get(room.room_id) if room else None
@@ -504,7 +512,14 @@ class Drivers:
                 opening = assist
             else:
                 opening = valve_opening(decision.target, room_temp, boiler)
+            room_wants_heat, room_opening = wants_heat, opening
             for valve in decision.radiator_entities:
+                # Following a device set by hand: only its helpers heat.
+                wants_heat, opening = (
+                    (False, 0.0)
+                    if decision.pinned_device and valve not in decision.helper_devices
+                    else (room_wants_heat, room_opening)
+                )
                 if valve == decision.pinned_device:
                     # Set by hand: it regulates itself on the setpoint it was
                     # given, so any opening CozyNomics held is let go.

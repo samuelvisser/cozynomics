@@ -111,6 +111,23 @@ def _room_targets(hass: HomeAssistant, room: dict) -> tuple[float | None, float 
     return target, target
 
 
+def _helper_direction(
+    mode: str, low: float | None, high: float | None, current: float | None
+) -> str | None:
+    """Which way a helping device may work, from the mode it was set to."""
+    if current is None:
+        return None
+    if mode == "heat":
+        return DIRECTION_HEAT if low is not None else None
+    if mode == "cool":
+        return DIRECTION_COOL if (high if high is not None else low) is not None else None
+    if mode in ("auto", "heat_cool"):
+        if high is not None and current > high:
+            return DIRECTION_COOL
+        return DIRECTION_HEAT if low is not None else None
+    return None
+
+
 def _room_target(hass: HomeAssistant, room: dict) -> float | None:
     """The room's heating target (its only target, unless it has a range)."""
     return _room_targets(hass, room)[0]
@@ -291,6 +308,8 @@ class CozyNomicsCoordinator:
         for room_id, override in list(self.overrides.items()):
             if rooms.get(override.device) != room_id:
                 del self.overrides[room_id]
+                continue
+            override.helpers = [h for h in override.helpers if rooms.get(h.device) == room_id]
 
     @callback
     def _handle_device_change(self, event: Event[EventStateChangedData]) -> None:
@@ -311,16 +330,33 @@ class CozyNomicsCoordinator:
             return
         kind = KIND_AC if entity_id in room.get("ac_entities", []) else KIND_VALVE
         target = climate_target(new)
-        self.schedule.manual_change(room["id"], dt_util.utcnow())
-        self.overrides[room["id"]] = ManualOverride(
-            room_id=room["id"],
-            device=entity_id,
-            kind=kind,
-            mode=new.state,
-            target=target,
-            since=dt_util.utcnow(),
+        now = dt_util.utcnow()
+        self.schedule.manual_change(room["id"], now)
+        pin = ManualOverride(
+            room_id=room["id"], device=entity_id, kind=kind, mode=new.state, target=target, since=now
         )
-        _LOGGER.debug("%s changed by hand: %s follows it", entity_id, room["id"])
+        existing = self.overrides.get(room["id"])
+        if existing is not None and existing.mode != "off" and entity_id != existing.device:
+            # Another device by hand in the same block: both are wanted.
+            # The first keeps the lead (and the room's target); this one
+            # helps, or is dropped when switched off.
+            existing.helpers = [h for h in existing.helpers if h.device != entity_id]
+            if new.state != "off":
+                existing.helpers.append(pin)
+            _LOGGER.debug("%s changed by hand: helps %s", entity_id, existing.device)
+            return
+        if existing is not None and entity_id == existing.device:
+            if new.state == "off" and existing.helpers:
+                # The leading device off: the first helper leads now.
+                pin, *rest = existing.helpers
+                pin.helpers = rest
+                state = self._hass.states.get(pin.device)
+                target = climate_target(state) if state is not None else pin.target
+                new = state or new
+            else:
+                pin.helpers = existing.helpers
+        self.overrides[room["id"]] = pin
+        _LOGGER.debug("%s changed by hand: %s follows it", pin.device, room["id"])
         self._hass.async_create_task(
             self._async_follow_device(room, new.state, target), "cozynomics_follow_device"
         )
@@ -725,11 +761,19 @@ class CozyNomicsCoordinator:
                 decision.current = _room_current(hass, room)
                 decision.pinned_device = override.device
                 name = _friendly_name(hass, override.device)
-                decision.note = (
-                    f"{name} was switched off by hand, so nothing heats or cools this room"
-                    if override.mode == "off"
-                    else f"{name} was set by hand, so it alone serves this room"
-                ) + (
+                if override.mode == "off":
+                    note = f"{name} was switched off by hand, so nothing heats or cools this room"
+                elif override.helpers:
+                    note = f"{name} was set by hand and leads; " + self._run_helpers(
+                        room,
+                        override,
+                        decision,
+                        room.get("comfort_band") or default_band,
+                        ac_units_by_id,
+                    )
+                else:
+                    note = f"{name} was set by hand, so it alone serves this room"
+                decision.note = note + (
                     " until the schedule after next"
                     if (hold := self.schedule.hold(room_id)) and hold.carried
                     else " until the next schedule change"
@@ -900,6 +944,52 @@ class CozyNomicsCoordinator:
                 decision.note = f"{label} is set aside because {fallback}; {decision.note}"
 
         return decisions
+
+    def _run_helpers(
+        self,
+        room: dict,
+        override: ManualOverride,
+        decision: RoomDecision,
+        band: float,
+        ac_units_by_id: dict[str, dict],
+    ) -> str:
+        """Run the devices that help a device set by hand, where needed.
+        Fills in the decision's source, direction and helper devices, and
+        says what the helpers do."""
+        hass = self._hass
+        low, high = _room_targets(hass, room)
+        current = decision.current
+        helping: list[ManualOverride] = []
+        for helper in override.helpers:
+            direction = _helper_direction(helper.mode, low, high, current)
+            usable = (
+                _available(hass, helper.device)
+                if helper.kind == KIND_AC
+                else self._can_use_boiler and direction == DIRECTION_HEAT
+            )
+            if direction is None or current is None or not usable:
+                helper.helping = False
+                continue
+            edge = high if direction == DIRECTION_COOL else low
+            short = edge - current if direction == DIRECTION_HEAT else current - edge
+            # On from when it was turned on (or once the room falls more
+            # than the band short) until the room reaches its target.
+            helper.helping = short > 0 if helper.helping else short > band
+            if helper.helping:
+                helping.append(helper)
+                decision.direction = direction
+                decision.target = edge
+        names = ", ".join(_friendly_name(hass, h.device) for h in override.helpers)
+        if not helping:
+            return f"{names} help when the room falls behind"
+        decision.helper_devices = [h.device for h in helping]
+        if any(h.kind == KIND_AC for h in helping):
+            decision.source = SOURCE_AC
+            if any(h.kind == KIND_VALVE for h in helping):
+                decision.radiator_assist = 100.0
+        else:
+            decision.source = SOURCE_BOILER
+        return f"{', '.join(_friendly_name(hass, h.device) for h in helping)} helping now"
 
     def _hysteresis_direction(
         self,

@@ -255,7 +255,12 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         decision = (
             self._coordinator.room_decisions.get(self._room_id) if self._coordinator else None
         )
-        if decision is not None and decision.pinned_device and self.hass is not None:
+        if (
+            decision is not None
+            and decision.pinned_device
+            and not decision.helper_devices
+            and self.hass is not None
+        ):
             # Whatever the device someone set by hand is doing.
             device = self.hass.states.get(decision.pinned_device)
             action = device.attributes.get("hvac_action") if device else None

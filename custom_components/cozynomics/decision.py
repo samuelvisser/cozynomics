@@ -29,6 +29,9 @@ class RoomDecision:
     # A device someone changed by hand (see overrides.py): it alone serves
     # the room, and the drivers leave it exactly as it was set.
     pinned_device: str | None = None
+    # Devices also set by hand that help the pinned one now (overrides.py):
+    # CozyNomics drives these, and only these, besides the pinned device.
+    helper_devices: list[str] = field(default_factory=list)
     # Served by the AC, with the room's radiator valves held at this opening
     # (%) as a base: radiator heat that lingers after the AC stops.
     radiator_assist: float | None = None
