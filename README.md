@@ -148,7 +148,9 @@ heat opens its valves in proportion to how far it is below its target: fully
 open 1 °C below (**Fully open at**), never less than 20 % while it calls
 (**Smallest opening**), in steps of 5 %. A room that doesn't need heat closes
 its valves, so the boiler can heat a single room while the rest stay shut.
-An open valve's setpoint is pushed to its maximum so it keeps calling; a
+An open valve's own regulation (`smart_temperature_control`) is switched
+off, its setpoint is pushed to its maximum so it keeps calling, and its
+opening and closing degree both hold the chosen opening; a
 closed one goes back to the standby temperature at full opening, so it is
 shut above 12 °C and still protects the room below it, also if CozyNomics
 stops. Valves that can't take a position stay thermostatic.

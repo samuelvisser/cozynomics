@@ -278,6 +278,7 @@ class Drivers:
         self._driven_ac: set[str] = set()
         self._boiler_demand: dict[str, BoilerDemandDriver] = {}
         self._fed: dict[str, tuple[float, datetime]] = {}
+        self._switched_off: set[str] = set()
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -391,8 +392,9 @@ class Drivers:
     ) -> None:
         """Open a valve `opening` percent, or close it to frost protection.
 
-        While open, its setpoint is pushed to the top so it keeps calling and
-        holds the opening CozyNomics chose. Closed, it goes back to the
+        While open, the valve's own regulation is switched off, its setpoint
+        is pushed to the top so it keeps calling, and both its opening and
+        closing degree hold the opening CozyNomics chose. Closed, it goes back to the
         standby temperature at full opening: it stays shut above it and
         still protects the room below it. Either way, if CozyNomics stops,
         the valve keeps a safe state on its own.
@@ -400,16 +402,31 @@ class Drivers:
         hass = self._hass
         if opening > 0:
             setpoint: float | None = fit_to_device(hass, valve, VALVE_FORCE_OPEN_SETPOINT)
-            degree = opening
+            # Held at `opening` whether or not the valve itself is calling.
+            degree, closing = opening, 100.0 - opening
         else:
             setpoint = fit_to_device(hass, valve, standby) if standby is not None else None
-            degree = 100.0
+            # Thermostatic again: fully open below standby, fully closed above.
+            degree, closing = 100.0, 100.0
+        if position.override_switch:
+            await self._switch_off(position.override_switch, context)
         await self._set_number(position.opening_entity, degree, context)
         if position.closing_entity:
-            # Fully closed whenever the valve itself isn't calling.
-            await self._set_number(position.closing_entity, 100.0, context)
+            await self._set_number(position.closing_entity, closing, context)
         if setpoint is not None:
             await set_climate(hass, valve, DIRECTION_HEAT, setpoint, context)
+
+    async def _switch_off(self, entity_id: str, context: Context | None) -> None:
+        """Turn a switch off when it is on, or once when its state is unknown."""
+        state = self._hass.states.get(entity_id)
+        if state is None or state.state == "off":
+            return
+        if state.state != "on" and entity_id in self._switched_off:
+            return
+        self._switched_off.add(entity_id)
+        await self._hass.services.async_call(
+            "switch", "turn_off", {"entity_id": entity_id}, blocking=False, context=context
+        )
 
     async def _set_number(self, entity_id: str, value: float, context: Context | None) -> None:
         current = float_state(self._hass, entity_id)
@@ -429,14 +446,11 @@ class Drivers:
         if sensor is None:
             return
 
-        if sensor.selector_entity and sensor.profile.selector_option:
+        if sensor.selector_entity and sensor.profile.selector_options:
             state = hass.states.get(sensor.selector_entity)
-            option = sensor.profile.selector_option
-            if (
-                state is not None
-                and state.state != option
-                and option in state.attributes.get("options", [option])
-            ):
+            offered = state.attributes.get("options", []) if state is not None else []
+            option = next((o for o in sensor.profile.selector_options if o in offered), None)
+            if state is not None and option is not None and state.state != option:
                 await hass.services.async_call(
                     "select",
                     "select_option",

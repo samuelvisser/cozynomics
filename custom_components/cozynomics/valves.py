@@ -41,7 +41,10 @@ class ExternalSensorProfile:
     input_key: str
     # The select that switches the valve to the external reading, if any.
     selector_key: str | None = None
-    selector_option: str | None = None
+    # The options that mean "use the external reading", by what different
+    # firmware and Zigbee2MQTT versions call it; the first one the select
+    # offers is used.
+    selector_options: tuple[str, ...] = ()
     # Valves fall back to their own sensor when the external reading goes
     # stale, so it is re-sent at least this often even when unchanged.
     refresh_interval: timedelta = timedelta(minutes=10)
@@ -53,7 +56,7 @@ EXTERNAL_SENSOR_PROFILES: tuple[ExternalSensorProfile, ...] = (
         name="external_temperature_input",
         input_key="external_temperature_input",
         selector_key="temperature_sensor_select",
-        selector_option="external",
+        selector_options=("remote_temperature", "external"),
     ),
 )
 
@@ -81,12 +84,16 @@ class PositionProfile:
 
     `opening_key` is the `number` that sets how far the valve opens while it
     calls for heat; `closing_key`, if any, how far it stays open while it
-    doesn't. Both are percentages.
+    doesn't, counted the other way round: 100 is fully closed. To hold a valve
+    X % open, set opening X and closing 100 - X. Both are percentages.
     """
 
     name: str
     opening_key: str
     closing_key: str | None = None
+    # A `switch` that must be off for the opening to apply (the valve's own
+    # PID regulation), if the family has one.
+    override_switch_key: str | None = None
 
 
 POSITION_PROFILES: tuple[PositionProfile, ...] = (
@@ -95,6 +102,7 @@ POSITION_PROFILES: tuple[PositionProfile, ...] = (
         name="valve_opening_degree",
         opening_key="valve_opening_degree",
         closing_key="valve_closing_degree",
+        override_switch_key="smart_temperature_control",
     ),
 )
 
@@ -106,6 +114,7 @@ class PositionControl:
     profile: PositionProfile
     opening_entity: str
     closing_entity: str | None
+    override_switch: str | None = None
 
 
 def _siblings(hass: HomeAssistant, entity_id: str) -> list[er.RegistryEntry] | None:
@@ -140,6 +149,7 @@ def find_position_control(
                 profile=profile,
                 opening_entity=opening,
                 closing_entity=_find(siblings, "number", profile.closing_key),
+                override_switch=_find(siblings, "switch", profile.override_switch_key),
             )
     return None
 

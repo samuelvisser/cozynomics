@@ -37,6 +37,7 @@ VALVE_INPUT = "number.room_valve_external_temperature_input"
 VALVE_SELECT = "select.room_valve_temperature_sensor_select"
 VALVE_OPENING = "number.room_valve_valve_opening_degree"
 VALVE_CLOSING = "number.room_valve_valve_closing_degree"
+VALVE_PID = "switch.room_valve_smart_temperature_control"
 EMMA = "climate.living_room_thermostat"
 
 
@@ -51,6 +52,7 @@ class Services:
                 ("climate", "set_temperature"),
                 ("number", "set_value"),
                 ("select", "select_option"),
+                ("switch", "turn_off"),
             )
         }
 
@@ -157,7 +159,11 @@ def _register_trvzb(hass: HomeAssistant, *, position: bool = False) -> None:
         ("number", "room_valve_external_temperature_input"),
         ("select", "room_valve_temperature_sensor_select"),
         *(
-            (("number", "room_valve_valve_opening_degree"), ("number", "room_valve_valve_closing_degree"))
+            (
+                ("number", "room_valve_valve_opening_degree"),
+                ("number", "room_valve_valve_closing_degree"),
+                ("switch", "room_valve_smart_temperature_control"),
+            )
             if position
             else ()
         ),
@@ -172,11 +178,12 @@ def _register_trvzb(hass: HomeAssistant, *, position: bool = False) -> None:
         )
     hass.states.async_set(VALVE_INPUT, "0", {"min": 0, "max": 99.9})
     hass.states.async_set(
-        VALVE_SELECT, "internal", {"options": ["internal", "external", "external_2"]}
+        VALVE_SELECT, "local_temperature", {"options": ["local_temperature", "remote_temperature"]}
     )
     if position:
         hass.states.async_set(VALVE_OPENING, "100", {"min": 0, "max": 100})
         hass.states.async_set(VALVE_CLOSING, "100", {"min": 0, "max": 100})
+        hass.states.async_set(VALVE_PID, "on")
 
 
 @pytest.fixture
@@ -321,7 +328,7 @@ async def test_valve_heats_and_emma_fires(hass: HomeAssistant, services: Service
     assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 21}]
     assert services.to("number.set_value", VALVE_INPUT) == [{"entity_id": VALVE_INPUT, "value": 19.0}]
     assert services.to("select.select_option", VALVE_SELECT) == [
-        {"entity_id": VALVE_SELECT, "option": "external"}
+        {"entity_id": VALVE_SELECT, "option": "remote_temperature"}
     ]
     # Emma raised to its own temperature plus the offset, and never switched mode.
     assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 21.5}]
@@ -459,7 +466,11 @@ async def test_cold_room_opens_its_valve_fully(hass: HomeAssistant, services: Se
 
     await _run(hass, coordinator)
 
+    assert services.to("switch.turn_off", VALVE_PID) == [{"entity_id": VALVE_PID}]
     assert services.to("number.set_value", VALVE_OPENING) == []  # already at 100
+    assert services.to("number.set_value", VALVE_CLOSING) == [
+        {"entity_id": VALVE_CLOSING, "value": 0.0}
+    ]
     assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 35}]
     assert coordinator.boiler_status.firing is True
 
@@ -473,12 +484,16 @@ async def test_valve_opens_less_close_to_the_target(hass: HomeAssistant, service
     assert services.to("number.set_value", VALVE_OPENING) == [
         {"entity_id": VALVE_OPENING, "value": 50.0}
     ]
+    assert services.to("number.set_value", VALVE_CLOSING) == [
+        {"entity_id": VALVE_CLOSING, "value": 50.0}
+    ]
     assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 35}]
 
 
 async def test_warm_room_closes_to_frost_protection(hass: HomeAssistant, services: Services) -> None:
     coordinator = await _position_room(hass)
     hass.states.async_set(VALVE_OPENING, "40", {"min": 0, "max": 100})
+    hass.states.async_set(VALVE_CLOSING, "60", {"min": 0, "max": 100})
     _room_temp(hass, 21.5)
 
     await _run(hass, coordinator)
@@ -486,6 +501,9 @@ async def test_warm_room_closes_to_frost_protection(hass: HomeAssistant, service
     # Back to fully open at the standby temperature: shut above it, open below it.
     assert services.to("number.set_value", VALVE_OPENING) == [
         {"entity_id": VALVE_OPENING, "value": 100.0}
+    ]
+    assert services.to("number.set_value", VALVE_CLOSING) == [
+        {"entity_id": VALVE_CLOSING, "value": 100.0}
     ]
     assert services.to("climate.set_temperature", VALVE) == []  # already at standby
     assert services.to("climate.set_hvac_mode", VALVE) == []  # never off
