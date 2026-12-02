@@ -27,6 +27,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from .const import (
+    DEFAULT_CEILING_HEIGHT,
     BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
     DEFAULT_BOILER,
@@ -231,7 +232,21 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         # None means "inherit the house-wide default".
         "comfort_band": as_float(raw.get("comfort_band")),
         "window_override_minutes": as_int(raw.get("window_override_minutes")),
+        **room_size(raw),
     }
+
+
+def room_size(raw: Mapping[str, Any]) -> dict[str, float | None]:
+    """How big a room is: what it takes to warm it up or cool it down.
+
+    Floor area is what people know (it's on every floor plan); the volume
+    of air is what heating and cooling actually work on. Without a ceiling
+    height the volume assumes `DEFAULT_CEILING_HEIGHT`.
+    """
+    area = as_float(raw.get("floor_area"))
+    height = as_float(raw.get("ceiling_height"))
+    volume = round(area * (height or DEFAULT_CEILING_HEIGHT), 2) if area else None
+    return {"floor_area": area, "ceiling_height": height, "volume": volume}
 
 
 def normalise_group(group_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | None:

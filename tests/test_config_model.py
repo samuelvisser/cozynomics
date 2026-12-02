@@ -85,3 +85,20 @@ def test_general_defaults_and_price_sources() -> None:
     assert general["gas_price_source"] == "none"
     assert general["default_comfort_band"] == 0.4
     assert config["boiler"]["enabled"] is False
+
+
+def test_room_size() -> None:
+    from custom_components.cozynomics.config_model import room_size
+    from custom_components.cozynomics.const import DEFAULT_CEILING_HEIGHT
+
+    assert room_size({"floor_area": 26.97, "ceiling_height": 2.81}) == {
+        "floor_area": 26.97,
+        "ceiling_height": 2.81,
+        "volume": 75.79,
+    }
+    assert room_size({"floor_area": 10}) == {
+        "floor_area": 10.0,
+        "ceiling_height": None,
+        "volume": 10 * DEFAULT_CEILING_HEIGHT,
+    }
+    assert room_size({}) == {"floor_area": None, "ceiling_height": None, "volume": None}

@@ -243,7 +243,18 @@
             "mode": "Auto lets CozyNomics pick the cheapest source."
           },
           "sections": {
-            "advanced": {
+            "size": {
+            "name": "Room size",
+            "data": {
+              "floor_area": "Floor area",
+              "ceiling_height": "Ceiling height"
+            },
+            "data_description": {
+              "floor_area": "From a floor plan. Lets CozyNomics compare rooms and estimate how much heat or cooling each needs. For an open-plan room, include the open part (an open kitchen).",
+              "ceiling_height": "Leave empty for 2.5 m. With a sloped ceiling, use the average height."
+            }
+          },
+          "advanced": {
               "name": "Advanced",
               "data": {
                 "comfort_band": "Comfort band",

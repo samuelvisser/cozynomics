@@ -13,6 +13,10 @@ TAGLINE = "Smart comfort without stupid energy bills."
 # this many days. Settable per install in the options.
 DEFAULT_LEARNING_DAYS = 182
 
+# A room's volume, when only its floor area is known, assumes this ceiling
+# height in metres (a typical Dutch home is 2.4 to 2.6 m).
+DEFAULT_CEILING_HEIGHT = 2.5
+
 # Where configuration lives: house-wide settings in the entry's options,
 # rooms and compressor groups as config subentries (see config_model.py).
 OPT_GENERAL = "general"

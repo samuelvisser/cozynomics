@@ -307,7 +307,7 @@ ROOM_FIELDS: tuple[Field, ...] = (
     Field("name", TEXT, required=True),
     Field("areas", AREAS),
 )
-ROOM_DEVICE_SECTIONS = (Section("advanced"),)
+ROOM_DEVICE_SECTIONS = (Section("size"), Section("advanced"))
 ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("thermostat_source", choice(THERMOSTAT_SOURCES, "thermostat_source"), required=True,
           default=THERMOSTAT_SOURCE_VIRTUAL),
@@ -318,6 +318,8 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("radiator_entities", entity("climate", multiple=True)),
     Field("manual_radiator", TOGGLE, required=True, default=False),
     Field("mode", choice(ROOM_MODES, "room_mode"), required=True, default=MODE_AUTO),
+    Field("floor_area", number(1, 500, 0.1, "m²"), section="size"),
+    Field("ceiling_height", number(1, 10, 0.01, "m"), section="size"),
     Field("comfort_band", number(0.1, 3, 0.1, "°C"), section="advanced"),
     Field("window_override_minutes", number(0, 1440, 1, "min"), section="advanced"),
     Field("feed_valve_temperature", TOGGLE, section="advanced", required=True, default=True),

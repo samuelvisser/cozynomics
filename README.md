@@ -252,7 +252,7 @@ gives backfill more to work with for sensors without a state class.
 |---|---|
 | Entry options, `general` | Outside temperature, weather entity, gas and electricity meters and prices, default comfort band and window timeout |
 | Entry options, `boiler` | Whether CozyNomics manages the boiler, its protocol, its climate entity and optional telemetry |
-| Subentry `room` | Name, areas, thermostat, temperature sensor, windows, AC units, smart radiators, manual radiator, source mode, overrides |
+| Subentry `room` | Name, areas, thermostat, temperature sensor, windows, AC units, smart radiators, manual radiator, source mode, floor area and ceiling height, overrides |
 | Subentry `compressor_group` | Indoor units sharing one outdoor unit, its power sensor, whether it can heat and cool |
 
 `config_model.build_config()` flattens all of this into the one dict the
