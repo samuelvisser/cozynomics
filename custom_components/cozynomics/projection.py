@@ -28,6 +28,7 @@ from .cost import (
     radiator_base,
 )
 from .heat_yield import MIN_DIFFERENCE, DaySummary, HeatYield
+from .tuning import resolve
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -192,28 +193,31 @@ def effective_yields(heat_yield: HeatYield | None) -> tuple[dict[str, float], fl
 
 
 @dataclass(frozen=True, slots=True)
-class HouseShares:
-    """How the heated volume splits by what can heat it."""
+class RoomShare:
+    """One room's part of the heated volume, and what can heat it."""
 
-    both: float  # an AC and controlled radiators
-    ac_only: float
-    radiator_only: float
+    room_id: str
+    share: float
+    kind: str  # "both" (an AC and controlled radiators), "ac" or "radiator"
 
-    @classmethod
-    def from_rooms(cls, rooms: list[dict[str, Any]]) -> HouseShares:
-        volumes = {"both": 0.0, "ac_only": 0.0, "radiator_only": 0.0}
-        for room in rooms:
-            volume = float(room.get("volume") or 1.0)
-            ac = bool(room.get("ac_entities"))
-            radiator = bool(room.get("radiator_entities"))
-            if ac and radiator:
-                volumes["both"] += volume
-            elif ac:
-                volumes["ac_only"] += volume
-            elif radiator or room.get("manual_radiator"):
-                volumes["radiator_only"] += volume
-        total = sum(volumes.values()) or 1.0
-        return cls(**{k: v / total for k, v in volumes.items()})
+
+def room_shares(rooms: list[dict[str, Any]]) -> list[RoomShare]:
+    """The heated rooms by volume. Rooms that neither an AC nor a radiator
+    heats are left out."""
+    found: list[tuple[str, float, str]] = []
+    for room in rooms:
+        ac = bool(room.get("ac_entities"))
+        radiator = bool(room.get("radiator_entities"))
+        kind = (
+            "both" if ac and radiator
+            else "ac" if ac
+            else "radiator" if radiator or room.get("manual_radiator")
+            else None
+        )
+        if kind:
+            found.append((room["id"], float(room.get("volume") or 1.0), kind))
+    total = sum(volume for _, volume, _ in found) or 1.0
+    return [RoomShare(room_id, volume / total, kind) for room_id, volume, kind in found]
 
 
 def simulate(
@@ -222,16 +226,17 @@ def simulate(
     yields: dict[str, float],
     free_per_day: float,
     prices: dict[str, float | None],
-    shares: HouseShares,
-    tuning: dict[str, float],
+    rooms: list[RoomShare],
+    tuning: dict[str, Any],
 ) -> dict[str, Any] | None:
-    """The coming day hour by hour under `tuning`: cumulative cost, and the
-    choices CozyNomics would make.
+    """The coming day hour by hour under `tuning` ({house, rooms}):
+    cumulative cost, and the choices CozyNomics would make.
 
     A model, kept simple and stated: the heat a house needs follows the
-    degree-hours; rooms with only radiators use gas, rooms with only an AC
-    the AC; in a room with both, a radiator held at X % under the AC
-    supplies X % of that room's heat, and when gas is preferred, all of it.
+    degree-hours, shared by volume; rooms with only radiators use gas, rooms
+    with only an AC the AC; in a room with both, a radiator held at X % under
+    the AC supplies X % of that room's heat, and once gas is the cheaper
+    heat, all of it.
     """
     gas_price, ac_price = prices.get(SOURCE_BOILER), prices.get(SOURCE_AC)
     per_gas, per_ac = yields.get(SOURCE_BOILER), yields.get(SOURCE_AC)
@@ -239,11 +244,16 @@ def simulate(
         return None
     gas_cost, ac_cost = gas_price / per_gas, ac_price / per_ac  # per degree-hour
     ratio = ac_cost / gas_cost
-    value = tuning.get("radiator_value", 0.0)
-    gas_first = prefers_gas(ratio, value)
-    base = radiator_base(ratio, value)
-    gas_in_both = 1.0 if gas_first else base / 100
-    gas_share = shares.radiator_only + shares.both * gas_in_both
+    gas_first = prefers_gas(ratio)
+    bases: dict[str, float] = {}
+    gas_share = 0.0
+    for room in rooms:
+        if room.kind == "radiator":
+            gas_share += room.share
+        elif room.kind == "both":
+            base = 100.0 if gas_first else radiator_base(ratio, resolve(tuning, "radiator_value", room.room_id))
+            bases[room.room_id] = base
+            gas_share += room.share * base / 100
     hours, cumulative, gas_total, ac_total = [], [], 0.0, 0.0
     for start, outside in forecast.hourly:
         need = max(0.0, inside - outside - free_per_day / 24)
@@ -258,7 +268,7 @@ def simulate(
         "gas": round(gas_total, 2),
         "ac": round(ac_total, 2),
         "ratio": round(ratio, 3),
-        "radiator_base": base,
+        "radiator_bases": bases,
         "gas_first": gas_first,
         "gas_share": round(gas_share, 3),
     }
@@ -269,8 +279,8 @@ def preview(
     config: dict[str, Any],
     heat_yield: HeatYield | None,
     forecast: Forecast | None,
-    current: dict[str, float],
-    proposed: dict[str, float],
+    current: dict[str, Any],
+    proposed: dict[str, Any],
 ) -> dict[str, Any]:
     """The coming day under the current and the proposed preferences."""
     effective = effective_yields(heat_yield)
@@ -283,7 +293,7 @@ def preview(
     prices = {source: price_outlook(hass, general, fuel) for source, fuel in _FUEL.items()}
     recent = heat_yield.recent[-INSIDE_FROM_DAYS:]
     inside = sum(d.inside for d in recent) / len(recent)
-    shares = HouseShares.from_rooms(config.get("rooms", []))
+    shares = room_shares(config.get("rooms", []))
     now = simulate(forecast, inside, yields, free, prices, shares, current)
     then = simulate(forecast, inside, yields, free, prices, shares, proposed)
     if now is None or then is None:

@@ -11,11 +11,17 @@ from homeassistant.util import dt as dt_util
 from custom_components.cozynomics.heat_yield import DaySummary, HeatYield
 from custom_components.cozynomics.projection import (
     Forecast,
-    HouseShares,
     effective_yields,
     preview,
+    room_shares,
 )
-from custom_components.cozynomics.tuning import SETTINGS, defaults, validate
+from custom_components.cozynomics.tuning import (
+    SETTINGS,
+    defaults,
+    resolve,
+    validate,
+    validate_rooms,
+)
 
 GENERAL = {
     "electricity_price_source": "static", "electricity_static_price": 0.30,
@@ -43,30 +49,42 @@ def _measured() -> HeatYield:
 
 def test_settings_are_preferences_within_range() -> None:
     assert all(s.minimum <= s.default <= s.maximum for s in SETTINGS)
-    assert validate({"radiator_value": 500, "nonsense": 1}) == {**defaults(), "radiator_value": 100.0}
+    assert defaults()["radiator_value"] == 0  # pure cost unless you say otherwise
+    assert validate({"radiator_value": 500, "nonsense": 1}) == {**defaults(), "radiator_value": 200.0}
     assert validate({"radiator_value": "x"}) == defaults()
 
 
-def test_house_shares_by_volume() -> None:
-    shares = HouseShares.from_rooms(ROOMS)
-    assert (shares.both, shares.radiator_only, shares.ac_only) == (0.6, 0.2, 0.2)
+def test_a_room_has_its_own_value_or_follows_the_house() -> None:
+    rooms = validate_rooms({"living": {"radiator_value": 60}, "bedroom": {"radiator_value": 20}})
+    rooms = validate_rooms({"bedroom": {"radiator_value": None}}, rooms)  # back to the house
+    assert rooms == {"living": {"radiator_value": 60.0}}
+    tuning = {"house": {"radiator_value": 10.0}, "rooms": rooms}
+    assert resolve(tuning, "radiator_value", "living") == 60
+    assert resolve(tuning, "radiator_value", "bedroom") == 10
+
+
+def test_room_shares_by_volume() -> None:
+    shares = {r.room_id: (r.share, r.kind) for r in room_shares(ROOMS)}
+    assert shares == {"living": (0.6, "both"), "bath": (0.2, "radiator"), "office": (0.2, "ac")}
 
 
 def test_the_preview_shows_what_a_preference_costs() -> None:
     config = {"general": GENERAL, "rooms": ROOMS}
     result = preview(
         MagicMock(), config, _measured(), _forecast(),
-        current={"radiator_value": 0.0}, proposed={"radiator_value": 50.0},
+        current={"house": {"radiator_value": 0.0}, "rooms": {}},
+        proposed={"house": {"radiator_value": 0.0}, "rooms": {"living": {"radiator_value": 60.0}}},
     )
     assert result["available"] and result["basis"] == "measured"
     now, then = result["current"], result["proposed"]
-    # AC heat 0.02 €/degree-hour, gas 0.0318: 63 %. Valued 50 % up: 94 %.
+    # AC heat 0.02 €/degree-hour, gas 0.0318: 63 %, so 37 % cheaper.
     assert now["ratio"] == pytest.approx((0.30 / 15) / (1.40 / 44), abs=0.001)
-    assert (now["radiator_base"], then["radiator_base"]) == (25.0, 85.0)
-    # 15 °C x 24 h = 360 degree-hours, 48 free: 13 an hour to buy.
+    # Pure cost: shut. Worth 60 % more: 1 - 37/60 = 38 %, rounded to 40 %.
+    assert now["radiator_bases"] == {"living": 0.0}
+    assert then["radiator_bases"] == {"living": 40.0}
     assert len(now["cost"]) == 24 and now["cost"][-1] == pytest.approx(now["total"], abs=0.01)
     assert then["total"] > now["total"]  # radiator warmth costs money
-    assert then["gas_share"] == pytest.approx(0.2 + 0.6 * 0.85)
+    assert then["gas_share"] == pytest.approx(0.2 + 0.6 * 0.40)
 
 
 def test_until_measured_the_estimates_stand_in() -> None:

@@ -894,9 +894,9 @@ class CozyNomicsCoordinator:
         # The radiator base under a heating AC follows the price gap over
         # the coming day (cost.radiator_base).
         self.ac_cost_ratio, self.ac_cost_basis = ac_cost_ratio(hass, general, self.heat_yield)
-        radiator_value = self.tuning["radiator_value"]
-        self.radiator_base = radiator_base(self.ac_cost_ratio, radiator_value)
-        gas_first = prefers_gas(self.ac_cost_ratio, radiator_value)
+        # The house's base; each room weighs it with its own value below.
+        self.radiator_base = radiator_base(self.ac_cost_ratio, self.tuning["radiator_value"])
+        gas_first = prefers_gas(self.ac_cost_ratio)
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
@@ -1147,7 +1147,9 @@ class CozyNomicsCoordinator:
                     ac_ok = has_ac and self._group_supports(
                         decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
                     )
-                    base = self.radiator_base
+                    base = radiator_base(
+                        self.ac_cost_ratio, self.tuning.value("radiator_value", room_id)
+                    )
                     candidates = [
                         source
                         for source, usable in (

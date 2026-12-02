@@ -36,6 +36,8 @@ class TuningSetting:
     maximum: float
     step: float
     unit: str
+    # Whether a room can have its own value; empty follows the house.
+    per_room: bool = False
 
 
 # Preferences, not thresholds: each one says what something is worth to the
@@ -44,19 +46,21 @@ class TuningSetting:
 SETTINGS: tuple[TuningSetting, ...] = (
     TuningSetting(
         key="radiator_value",
-        label="Radiator warmth is worth more",
+        label="Radiator warmth is worth",
         description=(
-            "How much more a unit of radiator warmth is worth to you than the "
-            "same warmth from the AC: it lingers, it's quiet, it doesn't blow. "
-            "CozyNomics weighs gas at its price minus this, so the radiator "
-            "helps the AC more, and takes over sooner, the more you value it. "
-            "0 % is pure cost."
+            "How much more you'd pay for warmth from a radiator than for the same "
+            "warmth from the AC: it lingers, it's quiet, it doesn't blow. While "
+            "the AC heats, the radiator helps only as far as gas heat costs less "
+            "than this much more than AC heat, so CozyNomics never spends more "
+            "than you'd pay. 0 % is pure cost: the radiator only heats when gas "
+            "is the cheaper heat."
         ),
-        default=25.0,
+        default=0.0,
         minimum=0.0,
-        maximum=100.0,
+        maximum=200.0,
         step=5.0,
         unit="%",
+        per_room=True,
     ),
 )
 
@@ -72,15 +76,41 @@ def validate(values: dict[str, Any], base: dict[str, float] | None = None) -> di
     numbers only, each held within its setting's range."""
     result = dict(base or defaults())
     for key, raw in values.items():
-        setting = BY_KEY.get(key)
-        if setting is None:
-            continue
-        try:
-            value = float(raw)
-        except (TypeError, ValueError):
-            continue
-        result[key] = min(setting.maximum, max(setting.minimum, value))
+        if (clean := _clean(key, raw)) is not None:
+            result[key] = clean
     return result
+
+
+def _clean(key: str, raw: Any) -> float | None:
+    setting = BY_KEY.get(key)
+    if setting is None:
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return min(setting.maximum, max(setting.minimum, value))
+
+
+def validate_rooms(
+    rooms: dict[str, Any], base: dict[str, dict[str, float]] | None = None
+) -> dict[str, dict[str, float]]:
+    """Per-room values over `base`: only per-room settings; None (or an
+    unreadable value) removes the room's own value, so it follows the house."""
+    result = {room: dict(values) for room, values in (base or {}).items()}
+    for room_id, values in rooms.items():
+        if not isinstance(values, dict):
+            continue
+        own = result.setdefault(str(room_id), {})
+        for key, raw in values.items():
+            if not (setting := BY_KEY.get(key)) or not setting.per_room:
+                continue
+            clean = None if raw is None else _clean(key, raw)
+            if clean is None:
+                own.pop(key, None)
+            else:
+                own[key] = clean
+    return {room: values for room, values in result.items() if values}
 
 
 def definitions() -> list[dict[str, Any]]:
@@ -88,25 +118,47 @@ def definitions() -> list[dict[str, Any]]:
 
 
 class Tuning:
-    """The current values, kept across restarts."""
+    """The current values, house-wide and per room, kept across restarts."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         self._store: Store[dict[str, Any]] = Store(hass, _STORAGE_VERSION, _STORAGE_KEY)
         self.values = defaults()
+        self.rooms: dict[str, dict[str, float]] = {}
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"house": dict(self.values), "rooms": {r: dict(v) for r, v in self.rooms.items()}}
 
     async def async_load(self) -> None:
         stored = await self._store.async_load() or {}
-        self.values = validate(stored)
+        self.values = validate(stored.get("house") or {})
+        self.rooms = validate_rooms(stored.get("rooms") or {})
 
-    async def async_save(self, values: dict[str, Any]) -> dict[str, float]:
-        self.values = validate(values, self.values)
-        await self._store.async_save(self.values)
-        return self.values
+    async def async_save(
+        self, values: dict[str, Any] | None = None, rooms: dict[str, Any] | None = None
+    ) -> dict[str, Any]:
+        self.values = validate(values or {}, self.values)
+        self.rooms = validate_rooms(rooms or {}, self.rooms)
+        await self._store.async_save(self.as_dict())
+        return self.as_dict()
 
-    async def async_reset(self) -> dict[str, float]:
-        self.values = defaults()
-        await self._store.async_save(self.values)
-        return self.values
+    async def async_reset(self) -> dict[str, Any]:
+        self.values, self.rooms = defaults(), {}
+        await self._store.async_save(self.as_dict())
+        return self.as_dict()
+
+    def value(self, key: str, room_id: str | None = None) -> float:
+        """A room's own value, else the house's."""
+        if room_id is not None and key in self.rooms.get(room_id, {}):
+            return self.rooms[room_id][key]
+        return self.values.get(key, BY_KEY[key].default)
 
     def __getitem__(self, key: str) -> float:
-        return self.values.get(key, BY_KEY[key].default)
+        return self.value(key)
+
+
+def resolve(tuning: dict[str, Any], key: str, room_id: str | None = None) -> float:
+    """`Tuning.value` for a plain {house, rooms} dict (a preview)."""
+    own = (tuning.get("rooms") or {}).get(room_id or "", {})
+    if key in own:
+        return own[key]
+    return (tuning.get("house") or {}).get(key, BY_KEY[key].default)

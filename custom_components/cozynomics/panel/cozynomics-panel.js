@@ -434,21 +434,42 @@ class CozyNomicsPanel extends HTMLElement {
   _buildTuning(host) {
     const t = this._data.tuning;
     this._tuningBuilt = true;
-    this._saved = { ...t.values };
-    this._proposed = { ...t.values };
-    const sliders = t.settings
-      .map(
-        (s) => `
-        <label class="setting">
+    this._saved = { house: { ...t.house }, rooms: structuredClone(t.room_values || {}) };
+    this._proposed = structuredClone(this._saved);
+    const slider = (s, value, attrs) => `
+      <input type="range" min="${s.minimum}" max="${s.maximum}" step="${s.step}"
+        value="${esc(value)}" ${attrs} aria-label="${esc(s.label)}">`;
+    const settings = t.settings
+      .map((s) => {
+        const rooms = s.per_room && t.rooms.length
+          ? `<details class="per-room"${Object.keys(this._saved.rooms).length ? " open" : ""}>
+              <summary>Per room</summary>
+              ${t.rooms
+                .map(
+                  (r) => `
+                <div class="room-setting">
+                  <div class="setting-head">
+                    <label class="own"><input type="checkbox" data-own="${esc(r.id)}" data-key="${esc(s.key)}"> ${esc(r.name)}</label>
+                    <span class="setting-value" data-room-value="${esc(r.id)}" data-key="${esc(s.key)}"></span>
+                  </div>
+                  ${slider(s, s.default, `data-room="${esc(r.id)}" data-key="${esc(s.key)}"`)}
+                </div>`,
+                )
+                .join("")}
+              <div class="dim">A room without its own value follows the house.</div>
+            </details>`
+          : "";
+        return `
+        <div class="setting">
           <div class="setting-head">
-            <span class="setting-label">${esc(s.label)}</span>
+            <span class="setting-label">${esc(s.label)}${s.per_room ? " (house)" : ""}</span>
             <span class="setting-value" data-value="${esc(s.key)}"></span>
           </div>
-          <input type="range" min="${s.minimum}" max="${s.maximum}" step="${s.step}"
-            value="${esc(t.values[s.key])}" data-key="${esc(s.key)}" aria-label="${esc(s.label)}">
+          ${slider(s, t.house[s.key], `data-house="${esc(s.key)}"`)}
           <div class="dim">${esc(s.description)}</div>
-        </label>`,
-      )
+          ${rooms}
+        </div>`;
+      })
       .join("");
     host.innerHTML = `
       <h2>Your preferences</h2>
@@ -456,7 +477,7 @@ class CozyNomicsPanel extends HTMLElement {
         <div class="card wide" data-key="tuning">
           <div class="tuning-grid">
             <div class="settings">
-              ${sliders}
+              ${settings}
               <div class="actions">
                 <button class="action" data-tuning="save" disabled>Save</button>
                 <button class="action quiet" data-tuning="undo" disabled>Undo</button>
@@ -467,14 +488,25 @@ class CozyNomicsPanel extends HTMLElement {
           </div>
         </div>
       </div>`;
-    host.addEventListener("input", (ev) => {
-      const key = ev.target?.dataset?.key;
+    const changed = (ev) => {
+      const el = ev.target;
+      const key = el?.dataset?.key || el?.dataset?.house;
       if (!key) return;
-      this._proposed[key] = Number(ev.target.value);
+      if (el.dataset.house) {
+        this._proposed.house[key] = Number(el.value);
+      } else if (el.dataset.own) {
+        const room = el.dataset.own;
+        const own = (this._proposed.rooms[room] ||= {});
+        if (el.checked) own[key] = this._proposed.house[key];
+        else delete own[key];
+      } else if (el.dataset.room) {
+        (this._proposed.rooms[el.dataset.room] ||= {})[key] = Number(el.value);
+      }
       this._syncTuning(host);
       clearTimeout(this._previewTimer);
       this._previewTimer = setTimeout(() => this._preview(host), 200);
-    });
+    };
+    host.addEventListener("input", changed);
     host.addEventListener("click", (ev) => {
       const action = ev.target?.dataset?.tuning;
       if (action) this._tuningAction(host, action);
@@ -483,30 +515,59 @@ class CozyNomicsPanel extends HTMLElement {
     this._preview(host);
   }
 
+  _roomValue(state, room, key) {
+    return state.rooms[room]?.[key];
+  }
+
   _syncTuning(host) {
     const defs = Object.fromEntries(this._data.tuning.settings.map((s) => [s.key, s]));
+    const fmt = (key, v) => `${v}${defs[key]?.unit || ""}`;
     for (const el of host.querySelectorAll("[data-value]")) {
       const key = el.dataset.value;
-      const changed = this._proposed[key] !== this._saved[key];
-      el.textContent = `${this._proposed[key]}${defs[key]?.unit || ""}${changed ? ` (was ${this._saved[key]}${defs[key]?.unit || ""})` : ""}`;
+      const now = this._proposed.house[key];
+      const was = this._saved.house[key];
+      el.textContent = `${fmt(key, now)}${now !== was ? ` (was ${fmt(key, was)})` : ""}`;
     }
-    for (const input of host.querySelectorAll("input[data-key]")) input.value = this._proposed[input.dataset.key];
-    const dirty = Object.keys(this._proposed).some((k) => this._proposed[k] !== this._saved[k]);
+    for (const input of host.querySelectorAll("input[data-house]")) input.value = this._proposed.house[input.dataset.house];
+    for (const box of host.querySelectorAll("input[data-own]")) {
+      box.checked = this._roomValue(this._proposed, box.dataset.own, box.dataset.key) !== undefined;
+    }
+    for (const input of host.querySelectorAll("input[data-room]")) {
+      const own = this._roomValue(this._proposed, input.dataset.room, input.dataset.key);
+      input.disabled = own === undefined;
+      input.value = own ?? this._proposed.house[input.dataset.key];
+    }
+    for (const el of host.querySelectorAll("[data-room-value]")) {
+      const key = el.dataset.key;
+      const own = this._roomValue(this._proposed, el.dataset.roomValue, key);
+      el.textContent = own === undefined ? `as the house, ${fmt(key, this._proposed.house[key])}` : fmt(key, own);
+    }
+    const dirty = JSON.stringify(this._proposed) !== JSON.stringify(this._saved);
     host.querySelector('[data-tuning="save"]').disabled = !dirty;
     host.querySelector('[data-tuning="undo"]').disabled = !dirty;
   }
 
+  // What to send: every room this page knows, its own value or null.
+  _roomsPayload() {
+    const out = {};
+    const keys = this._data.tuning.settings.filter((s) => s.per_room).map((s) => s.key);
+    for (const room of this._data.tuning.rooms) {
+      out[room.id] = Object.fromEntries(keys.map((k) => [k, this._proposed.rooms[room.id]?.[k] ?? null]));
+    }
+    return out;
+  }
+
   async _tuningAction(host, action) {
     if (action === "undo") {
-      this._proposed = { ...this._saved };
+      this._proposed = structuredClone(this._saved);
     } else {
       try {
         const result = await this._hass.callWS({
           type: "cozynomics/tuning/save",
-          ...(action === "reset" ? { reset: true } : { values: this._proposed }),
+          ...(action === "reset" ? { reset: true } : { values: this._proposed.house, rooms: this._roomsPayload() }),
         });
-        this._saved = { ...result.values };
-        this._proposed = { ...result.values };
+        this._saved = { house: { ...result.house }, rooms: structuredClone(result.rooms || {}) };
+        this._proposed = structuredClone(this._saved);
       } catch (err) {
         host.querySelector(".preview").innerHTML = `<div class="problem">${esc(err?.message || "Couldn't save.")}</div>`;
         return;
@@ -520,7 +581,11 @@ class CozyNomicsPanel extends HTMLElement {
     const target = host.querySelector(".preview");
     let result;
     try {
-      result = await this._hass.callWS({ type: "cozynomics/tuning/preview", values: this._proposed });
+      result = await this._hass.callWS({
+        type: "cozynomics/tuning/preview",
+        values: this._proposed.house,
+        rooms: this._roomsPayload(),
+      });
     } catch (err) {
       target.innerHTML = `<div class="problem">${esc(err?.message || "No preview.")}</div>`;
       return;
@@ -535,10 +600,17 @@ class CozyNomicsPanel extends HTMLElement {
     const cur = this._data.costs?.currency;
     const now = r.current;
     const then = r.proposed;
-    const changed = now.total !== then.total || now.radiator_base !== then.radiator_base || now.gas_first !== then.gas_first;
+    const names = Object.fromEntries(this._data.rooms.map((room) => [room.id, room.name]));
+    const choice = (x) => {
+      if (x.gas_first) return "rooms with both heat with gas";
+      const open = Object.entries(x.radiator_bases).filter(([, b]) => b > 0);
+      return open.length
+        ? `radiator under the AC in ${open.map(([id, b]) => `${names[id] || id} ${Math.round(b)}%`).join(", ")}`
+        : "the AC alone where it can";
+    };
+    const changed = JSON.stringify(now.cost) !== JSON.stringify(then.cost) || choice(now) !== choice(then);
     const series = [{ name: "Now", cls: "s1", data: now.cost, dash: false }];
     if (changed) series.push({ name: "With your change", cls: "s2", data: then.cost, dash: true });
-    const choice = (x) => (x.gas_first ? "rooms with both heat with gas" : `radiators at ${Math.round(x.radiator_base)}% under the AC`);
     const delta = then.total - now.total;
     return `
       <div class="card-head"><div class="room-name">The coming day</div><span class="dim">${esc(r.basis)}, cumulative</span></div>
@@ -548,7 +620,7 @@ class CozyNomicsPanel extends HTMLElement {
       </div>
       ${this._lineChart(r.current.hours, series, cur)}
       <div class="legend">${series.map((s) => `<span><i class="key ${s.cls}${s.dash ? " dashed" : ""}"></i>${esc(s.name)}</span>`).join("")}</div>
-      <div class="dim">A model: the heat the house needs follows the forecast; a radiator at X% under the AC gives X% of that room's heat. AC heat costs ${esc(Math.round(now.ratio * 100))}% of gas heat over the coming day.</div>`;
+      <div class="dim">A model: the heat the house needs follows the forecast, shared by room volume; a radiator at X% under the AC gives X% of that room's heat. AC heat costs ${esc(Math.round(now.ratio * 100))}% of gas heat over the coming day.</div>`;
   }
 
   _lineChart(hours, series, currency) {
@@ -658,7 +730,11 @@ CozyNomicsPanel.styles = `
   .setting-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
   .setting-label { font-weight: 500; }
   .setting-value { color: var(--secondary-text-color); white-space: nowrap; }
-  .setting input { width: 100%; margin: 6px 0; accent-color: var(--primary-color); }
+  .setting input[type="range"] { width: 100%; margin: 6px 0; accent-color: var(--primary-color); }
+  .setting input[type="range"]:disabled { opacity: 0.35; }
+  .per-room { margin-top: 8px; }
+  .room-setting { margin: 6px 0 4px 4px; }
+  .own { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
   .totals { display: flex; align-items: center; gap: 12px; margin: 10px 0; flex-wrap: wrap; }
   .chart { width: 100%; height: auto; display: block; }
   .chart .grid { stroke: var(--divider-color, #e0e0e0); stroke-width: 1; }

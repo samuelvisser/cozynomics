@@ -330,13 +330,16 @@ warmth lingers after the AC stops and feels better than the AC alone.
 
 How far is not a setting: CozyNomics chooses it from what the AC's heat
 costs next to the boiler's over the coming day (`cost.radiator_base`),
-weighed by one preference on the CozyNomics page, **Radiator warmth is worth
-more** (25 % by default): gas heat counts at its price minus that. The base
-follows the valued ratio smoothly, as its cube, so there is no threshold: it
-stays near shut while AC heat is far cheaper (a valued ratio of 0.5 gives
-about 10 %), opens as the two near each other (0.8 gives 50 %), and once
-radiator warmth, so valued, costs no more than the AC's, rooms with both heat
-with gas alone. Without prices the base is 30 %. Prices for
+weighed by a preference on the CozyNomics page, **Radiator warmth is worth**:
+how much more you'd pay for radiator warmth than for AC warmth, house-wide and
+per room. The radiator helps only as far as gas heat costs less than that
+much more: with AC heat 40 % cheaper and radiator warmth worth 60 % more, the
+valves open a third (1 − 40/60); worth 40 % or less, they stay shut. So
+CozyNomics never spends more on radiator warmth than you said it's worth.
+The default is 0 %, pure cost: the radiator only heats under the AC when gas
+is the cheaper heat, and then rooms with both heat with gas alone. Value it
+in the rooms where you want it (a living room), not where you don't (a
+bedroom). Without prices the base is 30 %. Prices for
 the coming day come from the price sensor's forecast where it has one (Nord
 Pool, ENTSO-E, Tibber and the like), else today's price. The ratio itself is
 measured once there is enough data (see *What heat really costs*). A room's
@@ -585,7 +588,9 @@ today's prices (with a table view), and how far the measurement is
 Then **Your preferences**: how CozyNomics weighs cost against comfort
 (`tuning.py`). These are preferences, not thresholds: each says what
 something is worth to you, and CozyNomics keeps deciding from the prices and
-measurements of the moment. Moving a slider previews the coming day hour by
+measurements of the moment. A preference can be set for the house and,
+where it makes sense, per room (a room without its own value follows the
+house). Moving a slider previews the coming day hour by
 hour, the current projection and the new one as two lines, with the
 difference in cost, before you save. Hardware (rooms, the boiler, outdoor
 units) stays in Home Assistant's settings; preferences live here, stored by

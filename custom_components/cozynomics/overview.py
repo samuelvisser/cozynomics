@@ -88,7 +88,14 @@ def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
         # The preferences the page tunes (tuning.py).
         "tuning": {
             "settings": tuning_definitions(),
-            "values": dict(coordinator.tuning.values),
+            **coordinator.tuning.as_dict(),
+            # Rooms a per-room preference matters in: an AC and radiators.
+            "rooms": [
+                {"id": r["id"], "name": r.get("name") or r["id"]}
+                for r in config.get("rooms", [])
+                if r.get("ac_entities") and r.get("radiator_entities")
+            ],
+            "room_values": coordinator.tuning.as_dict()["rooms"],
         },
         "rooms": rooms,
         "compressor_groups": [
@@ -148,7 +155,11 @@ def _tuning_entry(hass: HomeAssistant, connection, msg) -> Any:
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): f"{DOMAIN}/tuning/preview", vol.Required("values"): dict}
+    {
+        vol.Required("type"): f"{DOMAIN}/tuning/preview",
+        vol.Optional("values", default={}): dict,
+        vol.Optional("rooms", default={}): dict,
+    }
 )
 @websocket_api.require_admin
 @callback
@@ -159,9 +170,13 @@ def ws_tuning_preview(
     if (entry := _tuning_entry(hass, connection, msg)) is None:
         return
     coordinator = entry.runtime_data.coordinator
-    from .tuning import validate
+    from .tuning import validate, validate_rooms
 
-    current = dict(coordinator.tuning.values)
+    tuning = coordinator.tuning
+    proposed = {
+        "house": validate(msg["values"], tuning.values),
+        "rooms": validate_rooms(msg["rooms"], tuning.rooms),
+    }
     connection.send_result(
         msg["id"],
         preview(
@@ -169,8 +184,8 @@ def ws_tuning_preview(
             entry.runtime_data.config.data,
             coordinator.heat_yield,
             coordinator.forecast,
-            current,
-            validate(msg["values"], current),
+            tuning.as_dict(),
+            proposed,
         ),
     )
 
@@ -179,6 +194,7 @@ def ws_tuning_preview(
     {
         vol.Required("type"): f"{DOMAIN}/tuning/save",
         vol.Optional("values"): dict,
+        vol.Optional("rooms"): dict,
         vol.Optional("reset", default=False): bool,
     }
 )
@@ -195,9 +211,9 @@ async def ws_tuning_save(
     if msg["reset"]:
         values = await coordinator.tuning.async_reset()
     else:
-        values = await coordinator.tuning.async_save(msg.get("values") or {})
+        values = await coordinator.tuning.async_save(msg.get("values"), msg.get("rooms"))
     await coordinator.async_run_once()
-    connection.send_result(msg["id"], {"values": values})
+    connection.send_result(msg["id"], values)
 
 
 async def async_register_panel(hass: HomeAssistant) -> None:

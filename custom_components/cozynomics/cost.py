@@ -177,31 +177,29 @@ def ac_cost_ratio(
 BASE_WITHOUT_PRICES = 30.0
 
 
-def valued_ratio(ratio: float | None, radiator_value: float) -> float | None:
-    """The AC's heat cost as a share of gas heat, with radiator warmth
-    valued `radiator_value` % above the AC's (tuning.py)."""
-    if ratio is None:
-        return None
-    return ratio * (1 + radiator_value / 100)
-
-
 def radiator_base(ratio: float | None, radiator_value: float = 0.0) -> float:
     """How far (%) a room's valves open under its heating AC.
 
-    No threshold: it follows the valued ratio smoothly, as its cube, so it
-    stays near shut while AC heat is far cheaper, and opens quickly as the
-    two near each other (a valued ratio of 0.5 gives about 10 %, 0.8 about 50 %,
-    1 gives 100 %; from there the room is better off on gas altogether, see
-    `prefers_gas`). In steps of 5 %.
+    `ratio` is the AC's heat cost as a share of gas heat; `radiator_value`
+    how much more (%) the person would pay for radiator warmth (tuning.py).
+    The radiator helps only while gas heat costs less than that much more:
+    with AC heat 40 % cheaper and radiator warmth worth 60 % more, the valves
+    open 1 - 40/60 = a third; worth 40 % or less, they stay shut. At 0 %
+    (pure cost) they open only when gas is the cheaper heat. No threshold of
+    its own: it moves with the prices. In steps of 5 %.
     """
-    valued = valued_ratio(ratio, radiator_value)
-    if valued is None:
+    if ratio is None:
         return BASE_WITHOUT_PRICES
-    return float(min(100, 5 * round(100 * valued**3 / 5)))
+    gap = 1 - ratio  # how much cheaper AC heat is, as a share of gas heat
+    if gap <= 0:
+        return 100.0
+    if radiator_value <= 0:
+        return 0.0
+    share = max(0.0, 1 - gap / (radiator_value / 100))
+    return float(5 * round(100 * share / 5))
 
 
-def prefers_gas(ratio: float | None, radiator_value: float = 0.0) -> bool:
+def prefers_gas(ratio: float | None) -> bool:
     """Whether a room with both should heat with gas instead of its AC:
-    once radiator warmth, as valued, costs no more than the AC's."""
-    valued = valued_ratio(ratio, radiator_value)
-    return valued is not None and valued >= 1
+    once gas is the cheaper heat."""
+    return ratio is not None and ratio >= 1
