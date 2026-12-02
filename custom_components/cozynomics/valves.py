@@ -154,6 +154,16 @@ def find_position_control(
     return None
 
 
+def same_device(hass: HomeAssistant, entity_a: str | None, entity_b: str | None) -> bool:
+    """Whether two entities belong to one device (a room measured by its own
+    valve: feeding that reading back to the valve would only echo it)."""
+    if not entity_a or not entity_b:
+        return False
+    registry = er.async_get(hass)
+    a, b = registry.async_get(entity_a), registry.async_get(entity_b)
+    return bool(a and b and a.device_id and a.device_id == b.device_id)
+
+
 def find_external_sensor(
     hass: HomeAssistant,
     valve_entity_id: str,

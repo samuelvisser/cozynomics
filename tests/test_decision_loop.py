@@ -547,3 +547,29 @@ def test_valve_opening_curve() -> None:
     assert valve_opening(21, 20.5, boiler) == 60
     assert valve_opening(21, 21, boiler) == 20
     assert valve_opening(21, 21.3, boiler) == 20  # still held on heat in the band
+
+
+async def test_valve_is_not_fed_its_own_reading(hass: HomeAssistant, services: Services) -> None:
+    """A room measured only by its valve (a bathroom) must not echo the
+    valve's reading back as the external one: it would freeze there."""
+    _register_trvzb(hass)
+    own = "sensor.room_valve_local_temperature"
+    registry = er.async_get(hass)
+    device_id = registry.async_get(VALVE).device_id
+    registry.async_get_or_create(
+        "sensor", "mqtt", "0xtrvzb_local_temperature", suggested_object_id="room_valve_local_temperature",
+        device_id=device_id,
+    )
+    hass.states.async_set(own, "19.0")
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE], current_temp_entity=own), boiler=_emma_boiler()
+    )
+    _thermostat(hass, 21)
+    _valve(hass)
+    _emma(hass)
+
+    await _run(hass, coordinator)
+
+    assert services.to("number.set_value", VALVE_INPUT) == []
+    assert services.to("select.select_option", VALVE_SELECT) == []
+    assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 21}]

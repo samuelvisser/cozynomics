@@ -41,7 +41,12 @@ from .const import (
     VALVE_CONTROL_POSITION,
 )
 from .decision import BoilerStatus, RoomDecision, float_attr, float_state
-from .valves import PositionControl, find_external_sensor, find_position_control
+from .valves import (
+    PositionControl,
+    find_external_sensor,
+    find_position_control,
+    same_device,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -379,7 +384,11 @@ class Drivers:
                         await set_climate(
                             hass, valve, DIRECTION_HEAT, fit_to_device(hass, valve, target), ctx
                         )
-                if room.get("feed_valve_temperature", True) and room_temp is not None:
+                if (
+                    room.get("feed_valve_temperature", True)
+                    and room_temp is not None
+                    and not same_device(hass, valve, room.get("current_temp_entity"))
+                ):
                     await self._feed_valve(valve, room_temp, ctx)
 
     async def _position_valve(
