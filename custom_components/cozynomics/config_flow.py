@@ -124,10 +124,15 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["heat_source_floor"]),
     Field("schedule_presets", TEXT_LIST, section="defaults",
           default=DEFAULT_GENERAL["schedule_presets"]),
-    Field("boost_above", number(15, 35, 0.5, "°C"), section="defaults",
-          default=DEFAULT_GENERAL["boost_above"]),
-    Field("boost_until", number(10, 30, 0.5, "°C"), section="defaults",
-          default=DEFAULT_GENERAL["boost_until"]),
+    *(
+        Field(key, number(10, 35, 0.5, "°C"), section="defaults", default=DEFAULT_GENERAL[key])
+        for key in (
+            "full_blast_heat_above",
+            "full_blast_heat_until",
+            "full_blast_cool_below",
+            "full_blast_cool_until",
+        )
+    ),
     Field("notify_services", TEXT_LIST, section="defaults",
           default=DEFAULT_GENERAL["notify_services"]),
     Field("default_window_open_delay", number(0, 3600, 5, "s"), section="windows",

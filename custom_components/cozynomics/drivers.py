@@ -43,6 +43,7 @@ from .const import (
     VALVE_CONTROL_POSITION,
 )
 from .decision import BoilerStatus, RoomDecision, float_attr, float_state
+from .full_blast import DEVICE_SETPOINT as FULL_BLAST_SETPOINT
 from .overrides import OWN_COMMANDS, climate_target
 from .roomtemp import room_current, room_sources
 from .valves import (
@@ -54,8 +55,6 @@ from .valves import (
 
 _LOGGER = logging.getLogger(__name__)
 
-# What devices are set to during a boost; each takes the most it can.
-BOOST_DEVICE_TEMP = 35.0
 
 _STORAGE_KEY = f"{DOMAIN}.drivers"
 _STORAGE_VERSION = 1
@@ -461,7 +460,11 @@ class Drivers:
                     self._driven_ac.discard(entity_id)
                 continue
             if decision := serving.get(unit["id"]):
-                wanted = BOOST_DEVICE_TEMP if decision.boost else decision.target
+                wanted = (
+                    FULL_BLAST_SETPOINT[decision.full_blast]
+                    if decision.full_blast
+                    else decision.target
+                )
                 target = (
                     fit_to_device(hass, entity_id, wanted, decision.direction)
                     if wanted is not None
@@ -512,7 +515,7 @@ class Drivers:
             control = room.get("valve_control") or boiler.get("valve_control")
             if not wants_heat:
                 opening = 0.0
-            elif decision.boost:
+            elif decision.full_blast == DIRECTION_HEAT:
                 opening = 100.0
             elif assist is not None:
                 opening = assist
@@ -548,8 +551,9 @@ class Drivers:
                     await self._position_valve(valve, position, opening, standby, ctx)
                 else:
                     target = decision.target if wants_heat else standby
-                    if wants_heat and decision.boost:
-                        target = BOOST_DEVICE_TEMP  # as high as the valve goes
+                    if wants_heat and decision.full_blast == DIRECTION_HEAT:
+                        # As high as the valve goes.
+                        target = FULL_BLAST_SETPOINT[DIRECTION_HEAT]
                     elif wants_heat and assist is not None and target is not None:
                         # No position control: a valve a degree under the
                         # target heats gently and leaves the rest to the AC.

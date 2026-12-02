@@ -57,6 +57,7 @@ from .const import (
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available, target_data
 from .guard import BoilerGuard
+from .full_blast import RULE_BY_DIRECTION, RULES, FullBlast
 from .manual_radiator import RadiatorAdvisor
 from .overrides import KIND_AC, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
 from .roomtemp import room_current
@@ -243,8 +244,8 @@ class CozyNomicsCoordinator:
         # Why the boiler is held off this cycle (see guard.py), or None.
         self.boiler_guard: str | None = None
         self._can_use_boiler = False
-        # Rooms on boost (a setpoint above `boost_above`), since when.
-        self.boosts: dict[str, datetime] = {}
+        # Rooms on full blast (full_blast.py).
+        self.full_blasts: dict[str, FullBlast] = {}
         self._heating_checks: dict[str, HeatingCheck] = {}
         # One set-and-leave setting per manual radiator (manual_radiator.py).
         self.radiator_advice = RadiatorAdvisor(hass)
@@ -483,7 +484,7 @@ class CozyNomicsCoordinator:
         Home app or a person set a new target, so CozyNomics takes over."""
         if not OWN_COMMANDS.is_own(context):
             self.overrides.pop(room_id, None)
-            self.boosts.pop(room_id, None)
+            self.full_blasts.pop(room_id, None)
             self.schedule.manual_change(room_id, dt_util.utcnow())
 
     async def async_scheduled_preset(self, room_id: str, preset: str) -> None:
@@ -546,9 +547,9 @@ class CozyNomicsCoordinator:
         context = OWN_COMMANDS.context()
         domain = thermostat.split(".", 1)[0]
         if domain in ("number", "input_number"):
-            if (low := targets.get(EDGE_LOW)) is not None:
+            if (value := targets.get(EDGE_LOW, targets.get(EDGE_HIGH))) is not None:
                 await self._hass.services.async_call(
-                    domain, "set_value", {"entity_id": thermostat, "value": low},
+                    domain, "set_value", {"entity_id": thermostat, "value": value},
                     blocking=True, context=context,
                 )
             return
@@ -566,8 +567,8 @@ class CozyNomicsCoordinator:
                 # The edge just scheduled wins.
                 low, high = (low, low) if EDGE_LOW in targets else (high, high)
             data: dict[str, Any] = {"target_temp_low": low, "target_temp_high": high}
-        elif (low := targets.get(EDGE_LOW)) is not None:
-            data = {"temperature": low}
+        elif (value := targets.get(EDGE_LOW, targets.get(EDGE_HIGH))) is not None:
+            data = {"temperature": value}
         else:
             return
         await self._hass.services.async_call(
@@ -758,7 +759,7 @@ class CozyNomicsCoordinator:
                 decision.note = "everyone is away" if self.away else "room is off"
                 continue
 
-            self._check_boost(room, general)
+            self._check_full_blast(room, general)
 
             if override := self.overrides.get(room_id):
                 self._calling[room_id] = None
@@ -810,7 +811,7 @@ class CozyNomicsCoordinator:
                 cooling=self._calling.get(room_id) == DIRECTION_COOL,
             )
             if cause is not None:
-                self.boosts.pop(room_id, None)
+                self.full_blasts.pop(room_id, None)
                 decision.window_open = True
                 self._calling[room_id] = None
                 decision.note = (
@@ -820,13 +821,16 @@ class CozyNomicsCoordinator:
                 )
                 continue
 
-            if room_id in self.boosts:
-                until = general.get("boost_until")
-                if until is None or current >= until:
-                    self.boosts.pop(room_id, None)  # reached: on as normal
+            if blast := self.full_blasts.get(room_id):
+                until = RULE_BY_DIRECTION[blast.direction].until(general)
+                if until is None or RULE_BY_DIRECTION[blast.direction].reached(current, until):
+                    self.full_blasts.pop(room_id, None)  # reached: on as normal
                 else:
-                    self._fill_boost(
-                        room, decision, until, can_use_boiler, ac_units_by_id, groups_by_id
+                    if blast.direction == DIRECTION_COOL:
+                        decision.target = high
+                    self._fill_full_blast(
+                        decision, blast.direction, until, can_use_boiler,
+                        ac_units_by_id, groups_by_id,
                     )
                     continue
 
@@ -961,67 +965,86 @@ class CozyNomicsCoordinator:
 
         return decisions
 
-    def _check_boost(self, room: dict, general: dict) -> None:
-        """A setpoint above `boost_above`, on the room's thermostat or a
-        device set by hand, asks for as much heat as possible: the room
-        boosts until `boost_until`, its thermostat goes back to
-        `boost_above`, and the device is CozyNomics' again."""
-        above = general.get("boost_above")
-        if above is None:
-            self.boosts.pop(room["id"], None)
+    def _check_full_blast(self, room: dict, general: dict) -> None:
+        """A setpoint past a full-blast limit, on the room's thermostat or a
+        device set by hand, asks for all the room can get (full_blast.py):
+        the room goes full blast until its `until` temperature, its
+        thermostat goes back to the limit, and the device is CozyNomics'
+        again."""
+        hass = self._hass
+        room_id = room["id"]
+        low, high = _room_targets(hass, room)
+        only = _room_direction_limit(hass, room)
+        override = self.overrides.get(room_id)
+        for rule in RULES:
+            limit = rule.limit(general)
+            if limit is None:
+                continue
+            asked: list[float | None] = []
+            if rule.direction == DIRECTION_HEAT and only != DIRECTION_COOL:
+                asked.append(low)
+            elif rule.direction == DIRECTION_COOL and only != DIRECTION_HEAT and (
+                only == DIRECTION_COOL or low != high
+            ):
+                # A cooling setpoint: cool mode, or the top of a range.
+                asked.append(high)
+            if override is not None and override.mode in (rule.direction, "auto", "heat_cool"):
+                asked.append(override.target)
+            if not any(rule.past_limit(value, limit) for value in asked):
+                continue
+            self.overrides.pop(room_id, None)
+            until = rule.until(general)
+            current = _room_current(hass, room)
+            if until is not None and current is not None and not rule.reached(current, until):
+                self.full_blasts[room_id] = FullBlast(rule.direction, dt_util.utcnow())
+                _LOGGER.info("%s: full blast %s until %s°C", room_id, rule.direction, until)
+            self._hass.async_create_task(
+                self._async_apply_targets(room, {rule.edge: float(limit)}),
+                f"cozynomics_full_blast_{room_id}",
+            )
             return
-        low, _ = _room_targets(self._hass, room)
-        asked = [low]
-        override = self.overrides.get(room["id"])
-        if override is not None and override.mode in ("heat", "auto", "heat_cool"):
-            asked.append(override.target)
-        asked = [v for v in asked if v is not None]
-        if not asked or max(asked) <= above + 0.05:
-            return
-        self.overrides.pop(room["id"], None)
-        until = general.get("boost_until")
-        current = _room_current(self._hass, room)
-        if until is not None and current is not None and current < until:
-            self.boosts[room["id"]] = dt_util.utcnow()
-            _LOGGER.info("%s: boost until %s°C", room["id"], until)
-        self._hass.async_create_task(
-            self._async_apply_targets(room, {EDGE_LOW: float(above)}),
-            f"cozynomics_boost_{room['id']}",
-        )
 
-    def _fill_boost(
+    def _fill_full_blast(
         self,
-        room: dict,
         decision: RoomDecision,
+        direction: str,
         until: float,
         can_use_boiler: bool,
         ac_units_by_id: dict,
         groups_by_id: dict,
     ) -> None:
-        """Every heat source in the room at full: the AC at its highest
-        setting, the radiator valves wide open. Beats the house heat source;
-        the boiler guard and Away still hold."""
+        """Every source in the room at full for `direction`: heating, the AC
+        at its highest setting and the radiator valves wide open; cooling,
+        the AC at its coldest. Beats the house heat source; the boiler guard
+        and Away still hold."""
         hass = self._hass
-        self._calling[decision.room_id] = DIRECTION_HEAT
-        decision.boost = True
-        decision.direction = DIRECTION_HEAT
+        self._calling[decision.room_id] = direction
+        decision.full_blast = direction
+        decision.direction = direction
         ac_ok = any(
             _available(hass, ac_units_by_id.get(unit_id, {}).get("climate_entity"))
             for unit_id in decision.ac_unit_ids
-        ) and self._group_supports(
-            decision.ac_unit_ids, ac_units_by_id, groups_by_id, DIRECTION_HEAT
+        ) and self._group_supports(decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction)
+        radiators = (
+            direction == DIRECTION_HEAT
+            and bool(decision.radiator_entities or decision.manual_radiator)
+            and can_use_boiler
         )
-        radiators = bool(decision.radiator_entities or decision.manual_radiator) and can_use_boiler
         if ac_ok:
             decision.source = SOURCE_AC
-            if decision.radiator_entities and can_use_boiler:
+            if radiators and decision.radiator_entities:
                 decision.radiator_assist = 100.0
         elif radiators:
             decision.source = SOURCE_BOILER
+        verb = "heating" if direction == DIRECTION_HEAT else "cooling"
         decision.note = (
-            f"boost: every heat source at full until {until:g}°C"
+            (
+                f"full blast {verb}: every heat source at full until {until:g}°C"
+                if direction == DIRECTION_HEAT
+                else f"full blast {verb}: the AC at its coldest until {until:g}°C"
+            )
             if decision.source
-            else "boost asked, but nothing here can heat right now"
+            else f"full blast {verb} asked, but nothing here can do it right now"
         )
 
     def _run_helpers(
@@ -1160,7 +1183,13 @@ class CozyNomicsCoordinator:
                 continue  # no conflict in this group
 
             # Fewer rooms lose; a tie favours heat (arbitrary but stable).
-            losers = cooling if len(heating) >= len(cooling) else heating
+            heat_blast = any(d.full_blast for d in heating)
+            cool_blast = any(d.full_blast for d in cooling)
+            if heat_blast != cool_blast:
+                # A room on full blast wins the unit.
+                losers = cooling if heat_blast else heating
+            else:
+                losers = cooling if len(heating) >= len(cooling) else heating
             winners_direction = DIRECTION_HEAT if losers is cooling else DIRECTION_COOL
 
             for decision in losers:

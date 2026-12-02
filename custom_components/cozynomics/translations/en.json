@@ -53,8 +53,10 @@
               "override_window_hours": "Hand changes before a schedule change",
               "schedule_presets": "Presets",
               "notify_services": "Emergency notifications",
-              "boost_above": "Boost above",
-              "boost_until": "Boost until",
+              "full_blast_heat_above": "Full blast heating above",
+              "full_blast_heat_until": "Full blast heating until",
+              "full_blast_cool_below": "Full blast cooling below",
+              "full_blast_cool_until": "Full blast cooling until",
               "heat_source_floor": "Lowest temperature with one heat source",
               "heating_check_rise": "Heating should warm a room by at least"
             },
@@ -66,8 +68,10 @@
               "override_window_hours": "A target set by hand holds until the next schedule change. Set this close before a schedule change, it also holds through the block after it. Rooms can set their own.",
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
-              "boost_above": "Setting a room's thermostat, or one of its devices, higher than this asks for as much heat as possible: every heat source at full until Boost until. The setpoint then goes back to this value and the room heats on as normal. 35 never boosts.",
-              "boost_until": "A boosting room runs everything at full until it is this warm.",
+              "full_blast_heat_above": "Setting a room's thermostat, or one of its devices, to heat above this asks for as much heat as possible: every heat source at full until the room reaches Full blast heating until. The setpoint then goes back to this value and the room heats on as normal. 35 turns it off.",
+              "full_blast_heat_until": "A room on full blast heating runs everything at full until it is this warm.",
+              "full_blast_cool_below": "Setting a room's cooling setpoint, or its AC, below this asks for as much cooling as possible: the AC at its coldest until the room is down to Full blast cooling until. The setpoint then goes back to this value. 10 turns it off.",
+              "full_blast_cool_until": "A room on full blast cooling runs its AC at its coldest until it is this cool.",
               "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only: a room with a manual radiator that stays far below its target for hours. Everything else stays in Home Assistant's notifications.",
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
@@ -172,8 +176,10 @@
               "override_window_hours": "Hand changes before a schedule change",
               "schedule_presets": "Presets",
               "notify_services": "Emergency notifications",
-              "boost_above": "Boost above",
-              "boost_until": "Boost until",
+              "full_blast_heat_above": "Full blast heating above",
+              "full_blast_heat_until": "Full blast heating until",
+              "full_blast_cool_below": "Full blast cooling below",
+              "full_blast_cool_until": "Full blast cooling until",
               "heat_source_floor": "Lowest temperature with one heat source",
               "heating_check_rise": "Heating should warm a room by at least"
             },
@@ -185,8 +191,10 @@
               "override_window_hours": "A target set by hand holds until the next schedule change. Set this close before a schedule change, it also holds through the block after it. Rooms can set their own.",
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
-              "boost_above": "Setting a room's thermostat, or one of its devices, higher than this asks for as much heat as possible: every heat source at full until Boost until. The setpoint then goes back to this value and the room heats on as normal. 35 never boosts.",
-              "boost_until": "A boosting room runs everything at full until it is this warm.",
+              "full_blast_heat_above": "Setting a room's thermostat, or one of its devices, to heat above this asks for as much heat as possible: every heat source at full until the room reaches Full blast heating until. The setpoint then goes back to this value and the room heats on as normal. 35 turns it off.",
+              "full_blast_heat_until": "A room on full blast heating runs everything at full until it is this warm.",
+              "full_blast_cool_below": "Setting a room's cooling setpoint, or its AC, below this asks for as much cooling as possible: the AC at its coldest until the room is down to Full blast cooling until. The setpoint then goes back to this value. 10 turns it off.",
+              "full_blast_cool_until": "A room on full blast cooling runs its AC at its coldest until it is this cool.",
               "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only: a room with a manual radiator that stays far below its target for hours. Everything else stays in Home Assistant's notifications.",
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }

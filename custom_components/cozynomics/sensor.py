@@ -110,6 +110,8 @@ class CozyNomicsRoomStatusSensor(SensorEntity):
             "direction": decision.direction if decision else None,
             "window_open": decision.window_open if decision else False,
             "note": decision.note if decision else "",
+            # "heat" or "cool" while the room is on full blast.
+            "full_blast": decision.full_blast if decision else None,
         }
         if self.hass is not None:
             self.async_write_ha_state()

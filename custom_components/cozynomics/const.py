@@ -243,11 +243,14 @@ DEFAULT_GENERAL: dict = {
     # Notify services (notify.mobile_app_phone, ...) for emergencies only,
     # such as a room far below its target (see manual_radiator.py).
     "notify_services": [],
-    # Boost: a setpoint above this (on a room's thermostat or a device) asks
-    # for as much heat as possible until the room reaches boost_until; the
-    # setpoint then goes back to boost_above. 35 (the highest) never boosts.
-    "boost_above": 23.0,
-    "boost_until": 21.0,
+    # Full blast (full_blast.py): a heating setpoint above heat_above, or a
+    # cooling one below cool_below, runs everything at full until the room
+    # reaches the "until" temperature; the setpoint goes back to the limit.
+    # 35 and 10 (the ends of the range) turn it off.
+    "full_blast_heat_above": 23.0,
+    "full_blast_heat_until": 21.0,
+    "full_blast_cool_below": 17.0,
+    "full_blast_cool_until": 18.0,
     # History: from when recorded data counts fully (an ISO date; empty means
     # the first midnight after CozyNomics was added), and how long older data
     # keeps helping. See history.TrustPolicy.

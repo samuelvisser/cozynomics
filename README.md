@@ -44,7 +44,7 @@ The architecture behind this, and the steps still to come, are in
 | Room temperature blended from all the room's sensors, calibrated per sensor | ✅ 0.3.1 |
 | A device changed by hand serves its room alone until the room's next target | ✅ 0.3.1 |
 | A second device changed by hand helps the first, only where needed | ✅ 0.3.3 |
-| Boost: a setpoint above the highest runs everything at full up to 21 °C | ✅ 0.3.3 |
+| Full blast: a setpoint past the limits heats (or cools) at full, then as normal | ✅ 0.3.3 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
 | Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
@@ -370,18 +370,28 @@ band short. Switch a helper off to drop it; switch the leading device off and
 the first helper leads. Away holds every schedule back; when it ends, each room takes what its
 schedule asks for at that moment.
 
-### Boost
+### Full blast
 
-Set a room's thermostat, or one of its devices (an AC, a radiator valve's
-knob), higher than **Boost above** (house Defaults, 23 °C) and CozyNomics
-takes it as "as much heat as possible, now". Every heat source in the room
-goes to full: the AC at its highest setting, the radiator valves wide open,
-the boiler firing. That lasts until the room reaches **Boost until** (21 °C).
-The setpoint goes straight back to Boost above, so from there the room heats
-on to it as normal. A room already at Boost until doesn't boost; its
-setpoint just goes back. A new setpoint by hand, an open window, switching
-the room off or Away ends a boost. Boost beats the house heat source; the
-boiler guard still holds. Set Boost above to 35 to never boost.
+A setpoint past the house's limits asks for all a room can get, now:
+
+- **Heating:** set a room's thermostat, or one of its devices (an AC, a
+  radiator valve's knob), above **Full blast heating above** (23 °C) and every
+  heat source in the room goes to full: the AC at its highest setting, the
+  radiator valves wide open, the boiler firing. That lasts until the room
+  reaches **Full blast heating until** (21 °C).
+- **Cooling:** set a room's cooling setpoint, or its AC in cool mode, below
+  **Full blast cooling below** (17 °C) and the AC runs at its coldest until
+  the room is down to **Full blast cooling until** (18 °C). A low *heating*
+  setpoint (a night setback) never counts.
+
+The setpoint goes straight back to the limit, so from there the room carries
+on to it as normal. A room already past the "until" temperature doesn't go
+full blast; its setpoint just goes back. A new setpoint by hand, an open
+window, switching the room off or Away ends it. Full blast beats the house
+heat source; the boiler guard still holds. It is a flag on the room's
+decision that CozyNomics uses elsewhere too: a room on full blast wins a
+shared outdoor unit. The room's Status sensor shows it as the `full_blast`
+attribute (`heat` or `cool`). Set the limits to 35 and 10 to turn it off.
 
 ### Heat source for the whole house
 
@@ -589,6 +599,7 @@ valves.py         external temperature inputs on radiator valves
 roomtemp.py       a room's temperature, blended and calibrated from its sensors
 overrides.py      telling a person's device change from CozyNomics' own
 windows.py        open windows from sensors and from a sudden temperature drop
+full_blast.py     setpoints past the limits: heat or cool at full for a while
 guard.py          keeping the boiler off while a room with a manual radiator is warm
 manual_radiator.py the set-and-leave setting for each manual radiator
 away.py           the Away switch

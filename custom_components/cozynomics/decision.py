@@ -32,9 +32,9 @@ class RoomDecision:
     # Devices also set by hand that help the pinned one now (overrides.py):
     # CozyNomics drives these, and only these, besides the pinned device.
     helper_devices: list[str] = field(default_factory=list)
-    # Boost (a setpoint above the house's boost_above): every heat source
-    # at full until the room reaches boost_until.
-    boost: bool = False
+    # Full blast (full_blast.py): heat or cool, every source at full until
+    # the room reaches the house's "until" temperature; None otherwise.
+    full_blast: str | None = None
     # Served by the AC, with the room's radiator valves held at this opening
     # (%) as a base: radiator heat that lingers after the AC stops.
     radiator_assist: float | None = None
