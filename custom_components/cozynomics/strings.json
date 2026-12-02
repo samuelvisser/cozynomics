@@ -513,9 +513,20 @@
     "switch": {
       "away": {
         "name": "Away"
+      },
+      "full_blast": {
+        "name": "Full blast"
       }
     },
     "select": {
+      "auto_level": {
+        "name": "Auto level",
+        "state": {
+          "1": "1 (gentle)",
+          "2": "2 (normal)",
+          "3": "3 (fast)"
+        }
+      },
       "heat_source": {
         "name": "Heat source",
         "state": {

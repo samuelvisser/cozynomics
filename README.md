@@ -46,6 +46,7 @@ The architecture behind this, and the steps still to come, are in
 | A second device changed by hand helps the first, only where needed | ✅ 0.3.3 |
 | Full blast: a setpoint past the limits heats (or cools) at full, then as normal | ✅ 0.3.3 |
 | Electric space heaters (smart, or on a smart plug), used when cheapest or needed | ✅ 0.3.3 |
+| Auto level 1/2/3 and a Full blast switch per room, reset by the schedule | ✅ 0.3.3 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
 | Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
@@ -310,6 +311,34 @@ use their AC. It stops applying to a room once its radiators are controlled
 it calls for heat for its own room, the boiler fires anyway. The guard lifts
 once the room is 0.3 °C under the limit. The boiler status sensor's `guard`
 attribute says why the boiler is held off.
+
+### Auto level and the Full blast switch
+
+Like a car's climate control, each room has two controls beside its setpoint.
+Both are temporary.
+
+**Auto level** (`select.cozynomics_<room>_auto_level`): how eagerly the room
+works toward its setpoint.
+
+| Level | The room calls | Radiator valves open fully at | Radiator base under the AC | AC setpoint while behind |
+|---|---|---|---|---|
+| 1, gentle | 1.5 × the comfort band off | 2 × as far below the target | as set | the target, not rounded up |
+| 2, normal | at the comfort band | as set (1 °C) | as set | the target |
+| 3, fast | ½ × the comfort band off | ½ × as far below the target | doubled | 2 °C past the target |
+
+CozyNomics never touches an AC's fan: the inverter follows the setpoint.
+
+**Full blast** (`switch.cozynomics_<room>_full_blast`): everything the room
+has, as with a setpoint past the limits (below), until the room is within
+1 °C of its setpoint or past the Full blast "until" temperature (21 °C
+heating, 18 °C cooling), whichever comes first. Then the switch turns itself
+off. Switched on when the room is already that close, it does nothing. A new
+setpoint doesn't stop it; switching it off does.
+
+Both end at the next schedule change, like a change by hand: one set shortly
+before a schedule change (2 hours by default) lasts through the block after
+it. The room is then back on level 2 without full blast. Away and a restart
+also end them.
 
 ### Electric space heaters
 
@@ -623,6 +652,7 @@ valves.py         external temperature inputs on radiator valves
 roomtemp.py       a room's temperature, blended and calibrated from its sensors
 overrides.py      telling a person's device change from CozyNomics' own
 windows.py        open windows from sensors and from a sudden temperature drop
+auto_level.py     how eagerly a room works toward its setpoint
 heaters.py        electric space heaters: smart ones and smart plugs
 cost.py           what a kWh of heat costs from each source
 full_blast.py     setpoints past the limits: heat or cool at full for a while

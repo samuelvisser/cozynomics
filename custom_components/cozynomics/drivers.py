@@ -44,6 +44,8 @@ from .const import (
     VALVE_CONTROL_POSITION,
 )
 from .decision import BoilerStatus, RoomDecision, float_attr, float_state
+from .auto_level import PUSH_BEHIND, AutoLevel
+from .auto_level import level as auto_level
 from .full_blast import DEVICE_SETPOINT as FULL_BLAST_SETPOINT
 from .heaters import heater_available, heater_on, is_switched, set_switched
 from .overrides import OWN_COMMANDS, climate_target
@@ -379,6 +381,19 @@ def valve_opening(target: float | None, current: float | None, boiler: dict[str,
     return float(min(100, max(minimum, 5 * round(opening / 5))))
 
 
+def _ac_setpoint(decision: RoomDecision, eagerness: AutoLevel) -> float | None:
+    """The AC's setpoint: the room's target, or past it while the room is
+    behind on auto level 3, so the inverter runs harder."""
+    target = decision.target
+    if target is None or not eagerness.ac_push or decision.current is None:
+        return target
+    if decision.direction == DIRECTION_HEAT and target - decision.current > PUSH_BEHIND:
+        return target + eagerness.ac_push
+    if decision.direction == DIRECTION_COOL and decision.current - target > PUSH_BEHIND:
+        return target - eagerness.ac_push
+    return target
+
+
 # -- The drivers ----------------------------------------------------------------
 
 
@@ -470,13 +485,17 @@ class Drivers:
                     self._driven_ac.discard(entity_id)
                 continue
             if decision := serving.get(unit["id"]):
+                eagerness = auto_level(decision.auto_level)
                 wanted = (
                     FULL_BLAST_SETPOINT[decision.full_blast]
                     if decision.full_blast
-                    else decision.target
+                    else _ac_setpoint(decision, eagerness)
                 )
                 target = (
-                    fit_to_device(hass, entity_id, wanted, decision.direction)
+                    fit_to_device(
+                        hass, entity_id, wanted,
+                        decision.direction if eagerness.round_toward_effort else None,
+                    )
                     if wanted is not None
                     else None
                 )
@@ -589,7 +608,16 @@ class Drivers:
             elif assist is not None:
                 opening = assist
             else:
-                opening = valve_opening(decision.target, room_temp, boiler)
+                full_below = float(boiler.get("valve_full_open_below", 1.0)) or 1.0
+                opening = valve_opening(
+                    decision.target,
+                    room_temp,
+                    {
+                        **boiler,
+                        "valve_full_open_below": full_below
+                        * auto_level(decision.auto_level).valve_factor,
+                    },
+                )
             room_wants_heat, room_opening = wants_heat, opening
             for valve in decision.radiator_entities:
                 # Following a device set by hand: only its helpers heat.

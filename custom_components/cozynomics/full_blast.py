@@ -74,3 +74,9 @@ class FullBlast:
 
     direction: str
     since: datetime
+    # Started with the room's Full blast switch: it also ends within 1 °C
+    # of the setpoint (MANUAL_MARGIN), and at the schedule.
+    manual: bool = False
+
+
+MANUAL_MARGIN = 1.0

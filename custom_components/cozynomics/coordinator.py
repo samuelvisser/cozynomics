@@ -59,8 +59,10 @@ from .const import (
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available, target_data
 from .guard import BoilerGuard
+from .auto_level import DEFAULT_LEVEL
+from .auto_level import level as auto_level
 from .cost import cheapest, heat_prices
-from .full_blast import RULE_BY_DIRECTION, RULES, FullBlast
+from .full_blast import MANUAL_MARGIN, RULE_BY_DIRECTION, RULES, FullBlast
 from .heaters import heater_available
 from .manual_radiator import RadiatorAdvisor
 from .overrides import KIND_AC, KIND_HEATER, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
@@ -69,6 +71,10 @@ from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
 from .windows import RoomWindow, WindowSettings
 
 _LOGGER = logging.getLogger(__name__)
+
+# Temporary states that end at the schedule (schedule.py).
+TEMP_AUTO_LEVEL = "auto_level"
+TEMP_FULL_BLAST = "full_blast"
 
 
 def _available(hass: HomeAssistant, entity_id: str | None) -> bool:
@@ -250,6 +256,8 @@ class CozyNomicsCoordinator:
         self._can_use_boiler = False
         # Rooms on full blast (full_blast.py).
         self.full_blasts: dict[str, FullBlast] = {}
+        # Rooms not on auto level 2 (auto_level.py).
+        self.auto_levels: dict[str, int] = {}
         self._heating_checks: dict[str, HeatingCheck] = {}
         # One set-and-leave setting per manual radiator (manual_radiator.py).
         self.radiator_advice = RadiatorAdvisor(hass)
@@ -421,6 +429,11 @@ class CozyNomicsCoordinator:
         if away:
             # The cycle below lowers the thermostat (`_async_hold_away`).
             self.away = True
+            # Temporary states end: back home, rooms start on level 2.
+            self.full_blasts.clear()
+            self.auto_levels.clear()
+            for room in self._config.data.get("rooms", []):
+                self.schedule.clear_temporary(room["id"])
         else:
             self.away = False
             # Room thermostats show their own modes again before the cycle reads them.
@@ -497,8 +510,59 @@ class CozyNomicsCoordinator:
         Home app or a person set a new target, so CozyNomics takes over."""
         if not OWN_COMMANDS.is_own(context):
             self.overrides.pop(room_id, None)
-            self.full_blasts.pop(room_id, None)
+            if (blast := self.full_blasts.get(room_id)) and not blast.manual:
+                # A new setpoint replaces the one that asked for it; the
+                # Full blast switch stays on, as in a car.
+                del self.full_blasts[room_id]
             self.schedule.manual_change(room_id, dt_util.utcnow())
+
+    # -- Auto level and the Full blast switch ------------------------------------
+
+    async def async_set_auto_level(self, room_id: str, value: int) -> None:
+        """The room's auto level (auto_level.py); 1 and 3 are temporary."""
+        if value == DEFAULT_LEVEL:
+            self.auto_levels.pop(room_id, None)
+            self.schedule.clear_temporary(room_id, TEMP_AUTO_LEVEL)
+        else:
+            self.auto_levels[room_id] = value
+            self.schedule.set_temporary(room_id, TEMP_AUTO_LEVEL, dt_util.utcnow())
+        await self.async_run_once()
+
+    async def async_set_full_blast(self, room_id: str, on: bool) -> None:
+        """The room's Full blast switch: all it can get, until it is within
+        1 °C of its setpoint or past the house's "until" temperature."""
+        room = self._room(room_id)
+        if not on or room is None or self.away:
+            self.full_blasts.pop(room_id, None)
+            self.schedule.clear_temporary(room_id, TEMP_FULL_BLAST)
+        elif (direction := self._full_blast_direction(room)) is not None:
+            self.overrides.pop(room_id, None)
+            self.full_blasts[room_id] = FullBlast(direction, dt_util.utcnow(), manual=True)
+            self.schedule.set_temporary(room_id, TEMP_FULL_BLAST, dt_util.utcnow())
+        await self.async_run_once()
+
+    def _full_blast_direction(self, room: dict) -> str | None:
+        """Which way the room is behind its setpoint by more than the
+        margin, or None when it is close enough already."""
+        low, high = _room_targets(self._hass, room)
+        current = _room_current(self._hass, room)
+        only = _room_direction_limit(self._hass, room)
+        if current is None:
+            return None
+        if only != DIRECTION_COOL and low is not None and current < low - MANUAL_MARGIN:
+            return DIRECTION_HEAT
+        if only != DIRECTION_HEAT and high is not None and current > high + MANUAL_MARGIN:
+            return DIRECTION_COOL
+        return None
+
+    def _end_temporaries(self) -> None:
+        """Temporary states a schedule change just ended (schedule.py)."""
+        for room_id, name in self.schedule.ended:
+            if name == TEMP_AUTO_LEVEL:
+                self.auto_levels.pop(room_id, None)
+            elif name == TEMP_FULL_BLAST:
+                self.full_blasts.pop(room_id, None)
+        self.schedule.ended.clear()
 
     async def async_scheduled_preset(self, room_id: str, preset: str) -> None:
         """A schedule picked one of the room's presets (select.py)."""
@@ -533,10 +597,13 @@ class CozyNomicsCoordinator:
         if self.away:
             self.schedule.room(room_id).targets.update(targets)
             return
-        if not self.schedule.scheduled(
+        applies = self.schedule.scheduled(
             room_id, targets, dt_util.utcnow(), self._override_window(room)
-        ):
+        )
+        self._end_temporaries()
+        if not applies:
             _LOGGER.debug("%s: schedule held back by a change by hand", room_id)
+            await self.async_run_once()
             return
         self.overrides.pop(room_id, None)
         await self._async_apply_targets(room, targets)
@@ -767,6 +834,8 @@ class CozyNomicsCoordinator:
             )
             decisions.append(decision)
             decision.schedule_hold = self.schedule.describe(room_id)
+            decision.auto_level = self.auto_levels.get(room_id, DEFAULT_LEVEL)
+            eagerness = auto_level(decision.auto_level)
 
             if (mode == MODE_OFF and house == HEAT_SOURCE_AUTO) or self.away:
                 self._calling[room_id] = None
@@ -790,7 +859,7 @@ class CozyNomicsCoordinator:
                         room,
                         override,
                         decision,
-                        room.get("comfort_band") or default_band,
+                        (room.get("comfort_band") or default_band) * eagerness.band_factor,
                         ac_units_by_id,
                     )
                 else:
@@ -839,7 +908,14 @@ class CozyNomicsCoordinator:
 
             if blast := self.full_blasts.get(room_id):
                 until = RULE_BY_DIRECTION[blast.direction].until(general)
+                if blast.manual:
+                    # The switch: also within 1 °C of the setpoint, whichever first.
+                    heat = blast.direction == DIRECTION_HEAT
+                    near = low - MANUAL_MARGIN if heat else high + MANUAL_MARGIN
+                    until = near if until is None else (min if heat else max)(until, near)
                 if until is None or RULE_BY_DIRECTION[blast.direction].reached(current, until):
+                    if blast.manual:
+                        self.schedule.clear_temporary(room_id, TEMP_FULL_BLAST)
                     self.full_blasts.pop(room_id, None)  # reached: on as normal
                 else:
                     if blast.direction == DIRECTION_COOL:
@@ -850,7 +926,7 @@ class CozyNomicsCoordinator:
                     )
                     continue
 
-            band = room.get("comfort_band") or default_band
+            band = (room.get("comfort_band") or default_band) * eagerness.band_factor
             direction_limit = _room_direction_limit(hass, room)
             direction = self._hysteresis_direction(
                 room_id,
@@ -952,6 +1028,7 @@ class CozyNomicsCoordinator:
                     base = room.get("radiator_base_opening")
                     if base is None:
                         base = boiler.get("radiator_base_opening") or 0
+                    base = min(100.0, base * eagerness.base_factor)
                     candidates = [
                         source
                         for source, usable in (
