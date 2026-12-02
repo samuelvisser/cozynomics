@@ -72,6 +72,12 @@ async def test_drop_pause_has_a_limit(hass: HomeAssistant) -> None:
     # Still falling, but the pause has lasted long enough.
     now = _feed(room, now + timedelta(minutes=1), [18.4 - 0.15 * i for i in range(12)])
     assert room.update(hass, [], now, settings) is None
+    # And it rests 15 minutes before pausing again (tado° does the same),
+    # rather than pausing again on the very same fall.
+    now = _feed(room, now + timedelta(minutes=1), [16.6 - 0.15 * i for i in range(10)])
+    assert room.update(hass, [], now, settings) is None
+    now = _feed(room, now + timedelta(minutes=1), [15.1 - 0.15 * i for i in range(11)])
+    assert room.update(hass, [], now, settings) == "drop"
 
 
 async def test_rounding_and_cooling_are_not_windows(hass: HomeAssistant) -> None:

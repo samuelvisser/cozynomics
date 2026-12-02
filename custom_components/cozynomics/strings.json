@@ -343,7 +343,7 @@
             "thermostat_entity": "Only used when the thermostat is an existing one.",
             "temperature_entities": "Everything in this room that measures its temperature: sensors, the AC, a radiator valve. The next step sets how much each counts. Leave empty to use the thermostat's own temperature.",
             "window_entities": "Climate pauses while any of these is open.",
-            "manual_radiator": "CozyNomics then tells you when to open or close it.",
+            "manual_radiator": "A radiator only you can turn. CozyNomics advises one setting to leave it on, and revises it at most once a week.",
             "mode": "Auto lets CozyNomics pick the cheapest source.",
             "window_drop_detection": "Pauses the room when its temperature suddenly drops, as when a window is opened. For rooms without window sensors."
           }

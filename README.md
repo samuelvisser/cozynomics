@@ -148,8 +148,14 @@ standby temperature, so it stays frost-safe. Two ways to notice:
 - **A sudden temperature drop**, for rooms without sensors: tick **Detect
   open windows from a temperature drop**. Falling at 3 °C per hour or faster,
   by at least 1 °C over the last 15 minutes, pauses the room until the
-  temperature stops falling, or for 30 minutes at most. Rooms being cooled
-  are left out.
+  temperature stops falling, or for 30 minutes at most, and then it rests
+  15 minutes before it pauses again. Rooms being cooled are left out. These
+  values follow established products: the 3 °C per hour and "until it stops
+  falling" from Versatile Thermostat's auto window detection, the 30-minute
+  pause from Danfoss Eco and Link, the 15-minute rest from tado°. The 1 °C
+  sits between Danfoss Eco (0.5 °C in 3 minutes, measured at the radiator)
+  and FRITZ!DECT (1.1 °C in 2 minutes), so that one 0.5 °C step of an AC's
+  sensor isn't mistaken for a window.
 
 After a window has been open for 2 hours the room is heated again anyway. All
 of these are house-wide settings under **Open windows** in the options; the
