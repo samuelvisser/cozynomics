@@ -273,7 +273,7 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "manual_radiator": bool(raw.get("manual_radiator", False)),
         # Feed the room's temperature sensor to radiator valves that accept an
         # external reading, so they regulate on the room, not the radiator.
-        "feed_valve_temperature": bool(raw.get("feed_valve_temperature", True)),
+        "feed_valve_temperature": bool(raw.get("feed_valve_temperature", False)),
         # None follows the house-wide `valve_control` of the boiler settings.
         "valve_control": (
             raw.get("valve_control") if raw.get("valve_control") in VALVE_CONTROLS else None

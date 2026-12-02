@@ -651,11 +651,13 @@ class Drivers:
                             hass, valve, DIRECTION_HEAT, fit_to_device(hass, valve, target), ctx
                         )
                 if (
-                    room.get("feed_valve_temperature", True)
+                    room.get("feed_valve_temperature", False)
                     and room_temp is not None
                     and not any(same_device(hass, valve, e) for e in measured_by)
                 ):
                     await self._feed_valve(valve, room_temp, ctx)
+                else:
+                    await self._unfeed_valve(valve, ctx)
 
     async def _position_valve(
         self,
@@ -711,6 +713,28 @@ class Drivers:
             "number",
             "set_value",
             {"entity_id": entity_id, "value": value},
+            blocking=False,
+            context=context,
+        )
+
+    async def _unfeed_valve(self, valve: str, context: Context | None) -> None:
+        """Put a valve that is no longer fed back on its own sensor, so it
+        doesn't keep regulating on the last reading it was sent."""
+        hass = self._hass
+        sensor = find_external_sensor(hass, valve)
+        if sensor is None or not sensor.selector_entity:
+            return
+        state = hass.states.get(sensor.selector_entity)
+        if state is None or state.state not in sensor.profile.selector_options:
+            return
+        offered = state.attributes.get("options", [])
+        option = next((o for o in sensor.profile.local_options if o in offered), None)
+        if option is None:
+            return
+        await hass.services.async_call(
+            "select",
+            "select_option",
+            {"entity_id": sensor.selector_entity, "option": option},
             blocking=False,
             context=context,
         )

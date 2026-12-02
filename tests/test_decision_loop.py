@@ -317,7 +317,9 @@ async def test_shared_outdoor_unit_never_heats_and_cools_at_once(
 
 async def test_valve_heats_and_emma_fires(hass: HomeAssistant, services: Services) -> None:
     _register_trvzb(hass)
-    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE], feed_valve_temperature=True), boiler=_emma_boiler()
+    )
     _thermostat(hass, 21)
     _room_temp(hass, 19.0)
     _valve(hass)
@@ -430,7 +432,9 @@ async def test_external_reading_is_not_resent_while_unchanged(
     hass: HomeAssistant, services: Services
 ) -> None:
     _register_trvzb(hass)
-    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE], feed_valve_temperature=True), boiler=_emma_boiler()
+    )
     _thermostat(hass, 21)
     _room_temp(hass, 19.0)
     _valve(hass)
@@ -444,6 +448,26 @@ async def test_external_reading_is_not_resent_while_unchanged(
     _room_temp(hass, 19.3)
     await _run(hass, coordinator)
     assert services.to("number.set_value", VALVE_INPUT)[-1]["value"] == 19.3
+
+
+async def test_a_valve_not_fed_goes_back_to_its_own_sensor(
+    hass: HomeAssistant, services: Services
+) -> None:
+    _register_trvzb(hass)
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _valve(hass)
+    _emma(hass)
+    hass.states.async_set(
+        VALVE_SELECT, "remote_temperature",
+        {"options": ["local_temperature", "remote_temperature"]},
+    )
+    await _run(hass, coordinator)
+    assert services.to("number.set_value", VALVE_INPUT) == []
+    assert services.to("select.select_option", VALVE_SELECT) == [
+        {"entity_id": VALVE_SELECT, "option": "local_temperature"}
+    ]
 
 
 # -- Radiator valves under position control --------------------------------------

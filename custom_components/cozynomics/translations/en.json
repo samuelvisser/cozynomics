@@ -402,7 +402,7 @@
               "data_description": {
                 "comfort_band": "Leave empty to use the house default.",
                 "window_override_minutes": "Leave empty to use the house default.",
-                "feed_valve_temperature": "For valves that accept an external reading (SONOFF TRVZB), so they regulate on this room's sensor instead of the warm radiator.",
+                "feed_valve_temperature": "For valves that accept an external reading (SONOFF TRVZB), so they regulate on this room's temperature instead of the warm radiator. Only matters for frost standby and a valve turned by hand when CozyNomics sets the opening. Off puts the valve back on its own sensor.",
                 "valve_control": "Follow the boiler settings, or choose for this room.",
                 "window_open_delay": "Seconds. Leave empty to use the house default.",
                 "window_close_delay": "Seconds. Leave empty to use the house default.",

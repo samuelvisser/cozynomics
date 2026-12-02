@@ -396,7 +396,7 @@ ROOM_SETTINGS_FIELDS: tuple[Field, ...] = (
     Field("window_override_minutes", number(0, 1440, 1, "min"), section="advanced"),
     Field("window_open_delay", number(0, 3600, 5, "s"), section="advanced"),
     Field("window_close_delay", number(0, 3600, 5, "s"), section="advanced"),
-    Field("feed_valve_temperature", TOGGLE, section="advanced", required=True, default=True),
+    Field("feed_valve_temperature", TOGGLE, section="advanced", required=True, default=False),
     Field("valve_control", choice([VALVE_CONTROL_INHERIT, *VALVE_CONTROLS], "room_valve_control"),
           section="advanced", required=True, default=VALVE_CONTROL_INHERIT),
     Field("radiator_base_opening", number(0, 100, 5, "%"), section="advanced"),

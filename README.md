@@ -267,10 +267,14 @@ a valve gets the room's target; otherwise it gets the **valve standby
 temperature** (12 °C), never off, so it still protects the room if CozyNomics
 stops. A valve heating on its own also makes the boiler fire.
 
-A valve's own sensor sits next to the radiator and reads warm. Valves that
-accept an external reading get the room's temperature sensor instead (turn
-this off per room under Advanced). Supported today: SONOFF TRVZB in
-Zigbee2MQTT.
+A valve's own sensor sits next to the radiator and reads warm. A valve that
+accepts an external reading can be given the room's temperature instead:
+turn on **Give radiator valves the room temperature** per room under
+Advanced. It is off by default, because under position control (below)
+CozyNomics sets the opening itself and the reading only matters for frost
+standby and for a valve someone turns by hand. With it off, CozyNomics
+puts the valve back on its own sensor, so the valve's own reading stays
+visible for calibration. Supported today: SONOFF TRVZB in Zigbee2MQTT.
 
 **Position control.** Set **How radiator valves are driven** (boiler
 settings, or per room under Advanced) to *Position*, and CozyNomics decides how
