@@ -43,6 +43,7 @@ from homeassistant.core import Context, State
 
 KIND_AC = "ac"
 KIND_VALVE = "valve"
+KIND_HEATER = "heater"
 
 # Climate states that don't say anything about what a person wants.
 _NO_DATA = (None, "unknown", "unavailable")

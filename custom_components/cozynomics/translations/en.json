@@ -343,6 +343,7 @@
             "ac_entities": "AC units",
             "radiator_entities": "Smart radiators",
             "manual_radiator": "Has a radiator that must be opened by hand",
+            "heater_entities": "Electric heaters",
             "mode": "Heat source",
             "window_drop_detection": "Detect open windows from a temperature drop"
           },
@@ -352,6 +353,7 @@
             "temperature_entities": "Everything in this room that measures its temperature: sensors, the AC, a radiator valve. The next step sets how much each counts. Leave empty to use the thermostat's own temperature.",
             "window_entities": "Climate pauses while any of these is open.",
             "manual_radiator": "A radiator only you can turn. CozyNomics advises one setting to leave it on, and revises it at most once a week.",
+            "heater_entities": "Smart electric heaters, or the smart plug or switch a heater is plugged into. Used when they are the cheapest heat, when nothing else can heat the room, and on full blast.",
             "mode": "Auto lets CozyNomics pick the cheapest source.",
             "window_drop_detection": "Pauses the room when its temperature suddenly drops, as when a window is opened. For rooms without window sensors."
           }
@@ -361,7 +363,7 @@
           "description": "What do you want to change?",
           "menu_options": {
             "room": "Name and areas",
-            "devices": "Devices: thermostat, sensors, AC units and radiators",
+            "devices": "Devices: thermostat, sensors, AC units, radiators and heaters",
             "calibration": "Temperature sensors: how much each counts",
             "settings": "Room settings: size, valves, windows, schedules"
           }
@@ -393,7 +395,8 @@
                 "radiator_base_opening": "Radiator base under the AC",
                 "boiler_off_above": "Keep the boiler off above",
                 "valve_idle": "Radiator valves while no heat is needed",
-                "override_window_hours": "Hand changes before a schedule change"
+                "override_window_hours": "Hand changes before a schedule change",
+                "heater_power": "Power of the electric heaters"
               },
               "data_description": {
                 "comfort_band": "Leave empty to use the house default.",
@@ -405,7 +408,8 @@
                 "radiator_base_opening": "In Auto, how far this room's radiator valves open while its AC heats. Empty follows the boiler setting; 0 means AC only.",
                 "boiler_off_above": "Only for a room with a manual radiator. While this room is warmer than this, the boiler isn't used for other rooms. Empty follows the boiler setting.",
                 "valve_idle": "Frost standby keeps the valves at the boiler's valve standby temperature, so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection.",
-                "override_window_hours": "A target set by hand this close before a schedule change also holds through the block after it. Empty follows the house setting."
+                "override_window_hours": "A target set by hand this close before a schedule change also holds through the block after it. Empty follows the house setting.",
+                "heater_power": "All of this room's electric heaters together, from their labels. For the cost estimates; empty if unknown."
               }
             }
           }
@@ -474,6 +478,7 @@
         "auto": "Auto (cheapest)",
         "ac": "AC only",
         "boiler": "Boiler only",
+        "heater": "Electric heaters only",
         "off": "Off"
       }
     },

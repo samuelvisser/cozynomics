@@ -50,16 +50,20 @@ from .const import (
     MODE_AC,
     MODE_AUTO,
     MODE_BOILER,
+    MODE_HEATER,
     MODE_OFF,
     SOURCE_AC,
     SOURCE_BOILER,
+    SOURCE_HEATER,
 )
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available, target_data
 from .guard import BoilerGuard
+from .cost import cheapest, heat_prices
 from .full_blast import RULE_BY_DIRECTION, RULES, FullBlast
+from .heaters import heater_available
 from .manual_radiator import RadiatorAdvisor
-from .overrides import KIND_AC, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
+from .overrides import KIND_AC, KIND_HEATER, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
 from .roomtemp import room_current
 from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
 from .windows import RoomWindow, WindowSettings
@@ -118,7 +122,7 @@ def _helper_direction(
     """Which way a helping device may work, from the mode it was set to."""
     if current is None:
         return None
-    if mode == "heat":
+    if mode in ("heat", "on"):  # "on": a heater on a smart plug
         return DIRECTION_HEAT if low is not None else None
     if mode == "cool":
         return DIRECTION_COOL if (high if high is not None else low) is not None else None
@@ -296,7 +300,11 @@ class CozyNomicsCoordinator:
         """Follow every device a room can use, to notice changes made by hand."""
         rooms: dict[str, str] = {}
         for room in config.get("rooms", []):
-            for entity_id in (*room.get("ac_entities", []), *room.get("radiator_entities", [])):
+            for entity_id in (
+                *room.get("ac_entities", []),
+                *room.get("radiator_entities", []),
+                *room.get("heater_entities", []),
+            ):
                 rooms.setdefault(entity_id, room["id"])
         if rooms == self._device_rooms and self._unsub_devices is not None:
             return
@@ -331,7 +339,12 @@ class CozyNomicsCoordinator:
             # followed, and the next cycle puts it back to off or standby.
             _LOGGER.debug("%s changed while away: ignored", entity_id)
             return
-        kind = KIND_AC if entity_id in room.get("ac_entities", []) else KIND_VALVE
+        if entity_id in room.get("ac_entities", []):
+            kind = KIND_AC
+        elif entity_id in room.get("heater_entities", []):
+            kind = KIND_HEATER
+        else:
+            kind = KIND_VALVE
         target = climate_target(new)
         now = dt_util.utcnow()
         self.schedule.manual_change(room["id"], now)
@@ -731,6 +744,8 @@ class CozyNomicsCoordinator:
         # AC only: no room uses the boiler, unless it's too cold (below).
         self._can_use_boiler = can_use_boiler and house != HEAT_SOURCE_AC_ONLY
         floor = general.get("heat_source_floor")
+        # What a kWh of heat costs from each source now (cost.py).
+        prices = heat_prices(hass, general)
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
@@ -748,6 +763,7 @@ class CozyNomicsCoordinator:
                 ac_unit_ids=list(room.get("ac_unit_ids", [])),
                 radiator_entities=list(room.get("radiator_entities", [])),
                 manual_radiator=bool(room.get("manual_radiator", False)),
+                heater_entities=list(room.get("heater_entities", [])),
             )
             decisions.append(decision)
             decision.schedule_hold = self.schedule.describe(room_id)
@@ -901,7 +917,18 @@ class CozyNomicsCoordinator:
             has_radiator = radiator_wired and room_can_use_boiler
             decision.mode = source_pref  # the effective mode, for the Arbitrator and sensors
 
-            if source_pref == MODE_AC:
+            has_heater = direction == DIRECTION_HEAT and any(
+                heater_available(hass, e) for e in decision.heater_entities
+            )
+            if source_pref == MODE_HEATER:
+                if has_heater:
+                    decision.source = SOURCE_HEATER
+                    decision.note = f"{forced_by} electric heaters only"
+                else:
+                    decision.note = (
+                        f"{forced_by} electric heaters only, but none can serve this request"
+                    )
+            elif source_pref == MODE_AC:
                 if has_ac and self._group_supports(
                     decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
                 ):
@@ -925,7 +952,24 @@ class CozyNomicsCoordinator:
                     base = room.get("radiator_base_opening")
                     if base is None:
                         base = boiler.get("radiator_base_opening") or 0
-                    if ac_ok and decision.radiator_entities and room_can_use_boiler and base > 0:
+                    candidates = [
+                        source
+                        for source, usable in (
+                            (SOURCE_AC, ac_ok),
+                            (SOURCE_BOILER, has_radiator),
+                            (SOURCE_HEATER, has_heater),
+                        )
+                        if usable
+                    ]
+                    if (
+                        has_heater
+                        and len(candidates) > 1
+                        and cheapest(prices, candidates) == SOURCE_HEATER
+                    ):
+                        # Cheap (or negative) electricity: resistive heat wins.
+                        decision.source = SOURCE_HEATER
+                        decision.note = "electricity is so cheap now that the electric heater is the cheapest heat"
+                    elif ac_ok and decision.radiator_entities and room_can_use_boiler and base > 0:
                         # Radiator heat lingers and feels better; the AC is
                         # cheaper and fast. The valve gives a base, the AC
                         # heats to the target.
@@ -947,6 +991,13 @@ class CozyNomicsCoordinator:
                             "the AC can't heat right now, so heat comes from the radiator"
                             if has_ac
                             else "heat comes from the radiator"
+                        )
+                    elif has_heater:
+                        decision.source = SOURCE_HEATER
+                        decision.note = (
+                            "nothing else can heat right now, so heat comes from the electric heater"
+                            if has_ac or radiator_wired
+                            else "heat comes from the electric heater"
                         )
                     else:
                         decision.note = f"{guarded}nothing capable is wired up for this request"
@@ -1036,6 +1087,11 @@ class CozyNomicsCoordinator:
                 decision.radiator_assist = 100.0
         elif radiators:
             decision.source = SOURCE_BOILER
+        elif direction == DIRECTION_HEAT and any(
+            heater_available(hass, e) for e in decision.heater_entities
+        ):
+            decision.source = SOURCE_HEATER
+        # Heaters run on full blast heating whatever the source (drivers.py).
         verb = "heating" if direction == DIRECTION_HEAT else "cooling"
         decision.note = (
             (
@@ -1064,11 +1120,12 @@ class CozyNomicsCoordinator:
         helping: list[ManualOverride] = []
         for helper in override.helpers:
             direction = _helper_direction(helper.mode, low, high, current)
-            usable = (
-                _available(hass, helper.device)
-                if helper.kind == KIND_AC
-                else self._can_use_boiler and direction == DIRECTION_HEAT
-            )
+            if helper.kind == KIND_AC:
+                usable = _available(hass, helper.device)
+            elif helper.kind == KIND_HEATER:
+                usable = heater_available(hass, helper.device) and direction == DIRECTION_HEAT
+            else:
+                usable = self._can_use_boiler and direction == DIRECTION_HEAT
             if direction is None or current is None or not usable:
                 helper.helping = False
                 continue
@@ -1085,12 +1142,15 @@ class CozyNomicsCoordinator:
         if not helping:
             return f"{names} help when the room falls behind"
         decision.helper_devices = [h.device for h in helping]
+        # Heaters among the helpers run whatever the source (drivers.py).
         if any(h.kind == KIND_AC for h in helping):
             decision.source = SOURCE_AC
             if any(h.kind == KIND_VALVE for h in helping):
                 decision.radiator_assist = 100.0
-        else:
+        elif any(h.kind == KIND_VALVE for h in helping):
             decision.source = SOURCE_BOILER
+        else:
+            decision.source = SOURCE_HEATER
         return f"{', '.join(_friendly_name(hass, h.device) for h in helping)} helping now"
 
     def _hysteresis_direction(
@@ -1203,6 +1263,14 @@ class CozyNomicsCoordinator:
                 ):
                     decision.source = SOURCE_BOILER
                     decision.note = "lost the shared AC unit to a room with a conflicting request"
+                elif decision.direction == DIRECTION_HEAT and any(
+                    heater_available(self._hass, e) for e in decision.heater_entities
+                ):
+                    decision.source = SOURCE_HEATER
+                    decision.note = (
+                        "lost the shared AC unit to a room with a conflicting request, "
+                        "so heat comes from the electric heater"
+                    )
                 else:
                     decision.note = "lost the shared AC unit to a room with a conflicting request, and nothing else is wired up here"
                 _LOGGER.info(

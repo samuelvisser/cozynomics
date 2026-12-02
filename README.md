@@ -45,6 +45,7 @@ The architecture behind this, and the steps still to come, are in
 | A device changed by hand serves its room alone until the room's next target | ✅ 0.3.1 |
 | A second device changed by hand helps the first, only where needed | ✅ 0.3.3 |
 | Full blast: a setpoint past the limits heats (or cools) at full, then as normal | ✅ 0.3.3 |
+| Electric space heaters (smart, or on a smart plug), used when cheapest or needed | ✅ 0.3.3 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
 | Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
@@ -309,6 +310,29 @@ use their AC. It stops applying to a room once its radiators are controlled
 it calls for heat for its own room, the boiler fires anyway. The guard lifts
 once the room is 0.3 °C under the limit. The boiler status sensor's `guard`
 attribute says why the boiler is held off.
+
+### Electric space heaters
+
+A room can list **Electric heaters** with its devices: smart heaters (climate
+entities), or the smart plug or switch a plain heater is plugged into. Their
+total power (W) goes under the room's settings, for the cost estimates.
+CozyNomics switches them on, heating to the room's target, and off again:
+
+- **When they are the cheapest heat.** A heater turns a kWh of electricity
+  into a kWh of heat. With the prices in the house settings, CozyNomics
+  compares a kWh of heat from each source (`cost.py`): gas ÷ (9.77 kWh/m³ ×
+  90 % boiler efficiency), electricity ÷ 3 for an AC, electricity ÷ 1 for a
+  heater. With fixed prices that's rarely the heater; with very cheap or
+  negative dynamic prices it can be.
+- **When nothing else can heat the room**, such as the AC being offline, or
+  the AC lost to another room on the same outdoor unit and there's no
+  radiator.
+- **On full blast heating**, every available heater, always.
+- **Electric heaters only**, as the room's heat source.
+
+A heater switched on by hand is followed like any other device, and helps a
+device set by hand when switched on after it. Away, an open window or the
+room switching off turns heaters CozyNomics (or anyone) switched on back off.
 
 ### Manual radiators: set once, leave it
 
@@ -599,6 +623,8 @@ valves.py         external temperature inputs on radiator valves
 roomtemp.py       a room's temperature, blended and calibrated from its sensors
 overrides.py      telling a person's device change from CozyNomics' own
 windows.py        open windows from sensors and from a sudden temperature drop
+heaters.py        electric space heaters: smart ones and smart plugs
+cost.py           what a kWh of heat costs from each source
 full_blast.py     setpoints past the limits: heat or cool at full for a while
 guard.py          keeping the boiler off while a room with a manual radiator is warm
 manual_radiator.py the set-and-leave setting for each manual radiator

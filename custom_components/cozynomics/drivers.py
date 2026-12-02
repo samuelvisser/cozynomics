@@ -39,11 +39,13 @@ from .const import (
     DOMAIN,
     SOURCE_AC,
     SOURCE_BOILER,
+    SOURCE_HEATER,
     VALVE_IDLE_OFF,
     VALVE_CONTROL_POSITION,
 )
 from .decision import BoilerStatus, RoomDecision, float_attr, float_state
 from .full_blast import DEVICE_SETPOINT as FULL_BLAST_SETPOINT
+from .heaters import heater_available, heater_on, is_switched, set_switched
 from .overrides import OWN_COMMANDS, climate_target
 from .roomtemp import room_current, room_sources
 from .valves import (
@@ -394,15 +396,22 @@ class Drivers:
         # The boiler thermostat's own setpoint while demand has raised it.
         self._boiler_restore: float | None = None
         self._switched_off: set[str] = set()
+        # Electric heaters CozyNomics switched on, released like the ACs.
+        self._driven_heaters: set[str] = set()
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self._driven_ac = set(data.get("driven_ac", []))
+        self._driven_heaters = set(data.get("driven_heaters", []))
         self._boiler_restore = data.get("boiler_restore")
 
     def _save(self) -> None:
         self._store.async_delay_save(
-            lambda: {"driven_ac": sorted(self._driven_ac), "boiler_restore": self._boiler_restore},
+            lambda: {
+                "driven_ac": sorted(self._driven_ac),
+                "driven_heaters": sorted(self._driven_heaters),
+                "boiler_restore": self._boiler_restore,
+            },
             5,
         )
 
@@ -417,6 +426,7 @@ class Drivers:
         """Drive every device. `hold_off` (Away) switches off any AC that is
         on, also ones CozyNomics didn't turn on (a schedule or automation)."""
         await self._drive_ac(config, decisions, contexts, hold_off)
+        await self._drive_heaters(decisions, contexts, hold_off)
         await self._drive_valves(config, decisions, contexts)
         return await self._drive_boiler(config, decisions)
 
@@ -489,6 +499,65 @@ class Drivers:
             await set_climate(hass, entity_id, None, None)
         self._driven_ac &= configured
         if self._driven_ac != before:
+            self._save()
+
+    # -- Electric heaters ----------------------------------------------------------
+
+    async def _drive_heaters(
+        self, decisions: list[RoomDecision], contexts: dict[str, Context], hold_off: bool
+    ) -> None:
+        """On while the room's decision wants them (the heater source, a
+        heater helping a device set by hand, or full blast heating), else
+        off if CozyNomics turned them on, or if anything holds them off."""
+        hass = self._hass
+        before = set(self._driven_heaters)
+        for decision in decisions:
+            ctx = contexts.get(decision.room_id)
+            for heater in decision.heater_entities:
+                if heater == decision.pinned_device:
+                    # Set by hand: leave it, take it back once that ends.
+                    if heater_on(hass, heater):
+                        self._driven_heaters.add(heater)
+                    else:
+                        self._driven_heaters.discard(heater)
+                    continue
+                blast = decision.full_blast == DIRECTION_HEAT
+                wanted = (
+                    decision.direction == DIRECTION_HEAT
+                    and decision.target is not None
+                    and heater_available(hass, heater)
+                    and (
+                        blast
+                        or heater in decision.helper_devices
+                        or (decision.source == SOURCE_HEATER and not decision.pinned_device)
+                    )
+                )
+                if wanted:
+                    if is_switched(heater):
+                        await set_switched(hass, heater, True, ctx)
+                    else:
+                        target = FULL_BLAST_SETPOINT[DIRECTION_HEAT] if blast else decision.target
+                        await set_climate(
+                            hass, heater, DIRECTION_HEAT,
+                            fit_to_device(hass, heater, target, DIRECTION_HEAT), ctx,
+                        )
+                    self._driven_heaters.add(heater)
+                elif heater in self._driven_heaters or (
+                    (hold_off or decision.pinned_device) and heater_on(hass, heater)
+                ):
+                    if is_switched(heater):
+                        await set_switched(hass, heater, False, ctx)
+                    else:
+                        await set_climate(hass, heater, None, None, ctx)
+                    self._driven_heaters.discard(heater)
+        configured = {h for d in decisions for h in d.heater_entities}
+        for heater in self._driven_heaters - configured:
+            if is_switched(heater):
+                await set_switched(hass, heater, False)
+            else:
+                await set_climate(hass, heater, None, None)
+        self._driven_heaters &= configured
+        if self._driven_heaters != before:
             self._save()
 
     # -- Radiator valves ----------------------------------------------------------

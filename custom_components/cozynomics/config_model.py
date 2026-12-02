@@ -279,6 +279,10 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
             raw.get("valve_control") if raw.get("valve_control") in VALVE_CONTROLS else None
         ),
         "ac_entities": as_entity_list(raw.get("ac_entities")),
+        # Electric space heaters: climate entities, or switches (heaters.py).
+        "heater_entities": as_entity_list(raw.get("heater_entities")),
+        # Their combined rated power in W, for the cost model; None = unknown.
+        "heater_power": as_float(raw.get("heater_power")),
         # None means "inherit the house-wide default".
         "comfort_band": as_float(raw.get("comfort_band")),
         "window_override_minutes": as_int(raw.get("window_override_minutes")),

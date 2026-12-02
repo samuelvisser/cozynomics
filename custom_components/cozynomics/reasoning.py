@@ -16,6 +16,7 @@ from .const import (
     MODE_OFF,
     SOURCE_AC,
     SOURCE_BOILER,
+    SOURCE_HEATER,
 )
 
 
@@ -55,6 +56,10 @@ def describe(
         elif source == SOURCE_AC:
             verb = "heating" if direction == DIRECTION_HEAT else "cooling"
             message = f"{verb} via the AC unit{temps}"
+            if note:
+                message = f"{message} — {note}"
+        elif source == SOURCE_HEATER:
+            message = f"heating via the electric heater{temps}"
             if note:
                 message = f"{message} — {note}"
         elif direction is None:

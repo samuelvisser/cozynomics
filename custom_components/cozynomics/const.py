@@ -59,8 +59,9 @@ HEAT_SOURCES = [HEAT_SOURCE_AUTO, HEAT_SOURCE_AC_ONLY, HEAT_SOURCE_BOILER_ONLY]
 MODE_OFF = "off"
 MODE_AC = "ac"
 MODE_BOILER = "boiler"
+MODE_HEATER = "heater"
 MODE_AUTO = "auto"
-ROOM_MODES = [MODE_OFF, MODE_AC, MODE_BOILER, MODE_AUTO]
+ROOM_MODES = [MODE_OFF, MODE_AC, MODE_BOILER, MODE_HEATER, MODE_AUTO]
 
 # A room's thermostat can be an entity the user already has (a physical
 # display, an input_number, a climate entity) or one CozyNomics generates and
@@ -268,6 +269,8 @@ EVENT_DECISION = f"{DOMAIN}_decision"
 
 SOURCE_BOILER = "boiler"
 SOURCE_AC = "ac"
+# An electric space heater (heaters.py).
+SOURCE_HEATER = "heater"
 
 DIRECTION_HEAT = "heat"
 DIRECTION_COOL = "cool"
@@ -279,7 +282,16 @@ STATUS_WINDOW_OPEN = "window_open"
 STATUS_UNAVAILABLE = "unavailable"
 STATUS_IDLE = "idle"
 STATUS_AWAY = "away"
-ROOM_STATUS_OPTIONS = [STATUS_OFF, STATUS_AWAY, STATUS_WINDOW_OPEN, STATUS_UNAVAILABLE, STATUS_IDLE, SOURCE_BOILER, SOURCE_AC]
+ROOM_STATUS_OPTIONS = [
+    STATUS_OFF,
+    STATUS_AWAY,
+    STATUS_WINDOW_OPEN,
+    STATUS_UNAVAILABLE,
+    STATUS_IDLE,
+    SOURCE_BOILER,
+    SOURCE_AC,
+    SOURCE_HEATER,
+]
 
 # Boiler status sensor states
 BOILER_STATUS_DISABLED = "disabled"

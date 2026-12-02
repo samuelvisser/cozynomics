@@ -383,6 +383,7 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("ac_entities", entity("climate", multiple=True)),
     Field("radiator_entities", entity("climate", multiple=True)),
     Field("manual_radiator", TOGGLE, required=True, default=False),
+    Field("heater_entities", entity(["climate", "switch", "input_boolean"], multiple=True)),
     Field("mode", choice(ROOM_MODES, "room_mode"), required=True, default=MODE_AUTO),
 )
 # The room's settings, on a step of their own (open, not tucked away).
@@ -390,6 +391,7 @@ ROOM_SETTINGS_SECTIONS = (Section("size", collapsed=False), Section("advanced", 
 ROOM_SETTINGS_FIELDS: tuple[Field, ...] = (
     Field("floor_area", number(1, 500, 0.1, "m²"), section="size"),
     Field("ceiling_height", number(1, 10, 0.01, "m"), section="size"),
+    Field("heater_power", number(0, 10000, 50, "W"), section="advanced"),
     Field("comfort_band", number(0.1, 3, 0.1, "°C"), section="advanced"),
     Field("window_override_minutes", number(0, 1440, 1, "min"), section="advanced"),
     Field("window_open_delay", number(0, 3600, 5, "s"), section="advanced"),

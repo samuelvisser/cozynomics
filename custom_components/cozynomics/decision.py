@@ -25,6 +25,7 @@ class RoomDecision:
     ac_unit_ids: list[str] = field(default_factory=list)
     radiator_entities: list[str] = field(default_factory=list)
     manual_radiator: bool = False  # room has a radiator CozyNomics can't control
+    heater_entities: list[str] = field(default_factory=list)  # electric heaters
     note: str = ""
     # A device someone changed by hand (see overrides.py): it alone serves
     # the room, and the drivers leave it exactly as it was set.

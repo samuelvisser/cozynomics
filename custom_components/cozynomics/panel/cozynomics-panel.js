@@ -138,6 +138,7 @@ class CozyNomicsPanel extends HTMLElement {
     const cool = d.direction === "cool";
     if (d.source === "ac" && d.radiator_assist !== null && d.radiator_assist !== undefined)
       return { label: `AC + radiator ${Math.round(d.radiator_assist)}%`, tone: "heat" };
+    if (d.source === "heater") return { label: "Heating with the electric heater", tone: "heat" };
     if (d.source === "ac") return { label: cool ? "Cooling with the AC" : "Heating with the AC", tone: cool ? "cool" : "heat" };
     if (d.source === "boiler") return { label: "Heating with the radiator", tone: "heat" };
     if (d.blocked) return { label: "Waiting", tone: "warn" };
