@@ -240,6 +240,9 @@ DEFAULT_GENERAL: dict = {
     "heat_source_floor": 16.0,
     # Named targets a schedule can pick per room (see presets in number.py).
     "schedule_presets": ["Comfort", "Eco", "Sleep"],
+    # Notify services (notify.mobile_app_phone, ...) for emergencies only,
+    # such as a room far below its target (see manual_radiator.py).
+    "notify_services": [],
     # History: from when recorded data counts fully (an ISO date; empty means
     # the first midnight after CozyNomics was added), and how long older data
     # keeps helping. See history.TrustPolicy.
@@ -279,5 +282,3 @@ BOILER_STATUS_OPTIONS = [BOILER_STATUS_DISABLED, BOILER_STATUS_IDLE, BOILER_STAT
 # A manual radiator's urgency: the room's only heat source (primary,
 # essential) vs alongside already-commanded smart radiators (supplemental,
 # optional extra heat).
-MANUAL_RADIATOR_PRIMARY = "primary"
-MANUAL_RADIATOR_SUPPLEMENTAL = "supplemental"

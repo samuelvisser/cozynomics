@@ -51,6 +51,7 @@ The architecture behind this, and the steps still to come, are in
 | Boiler guard: no boiler heat while a room with a manual radiator is warm enough | ✅ 0.3.1 |
 | Sidebar overview page: every room's setup and decision on one screen | ✅ 0.3.1 |
 | Away switch: everything off, boiler thermostat lowered, restored afterwards | ✅ 0.3.1 |
+| Manual radiators: one set-and-leave setting, revised at most weekly | ✅ 0.3.3 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
@@ -301,6 +302,36 @@ it calls for heat for its own room, the boiler fires anyway. The guard lifts
 once the room is 0.3 °C under the limit. The boiler status sensor's `guard`
 attribute says why the boiler is held off.
 
+### Manual radiators: set once, leave it
+
+CozyNomics never asks you to open or close a manual radiator as heat comes and
+goes. Instead each room with a manual radiator gets one advised valve setting,
+`sensor.<room>_radiator_setting` (in %). Set the valve there once and leave
+it; the boiler and the room's other heat sources do the rest. It starts at
+50 %, and a notification in Home Assistant tells you once.
+
+CozyNomics looks back at most once a week, and only changes the advice when
+the week clearly asks for it:
+
+- **one step down** (25 %) when the room got too warm while the boiler ran
+  (more than 30 % of that time, with at least 3 hours of boiler time), or
+  when it asked for heat less than 5 % of the time it was on;
+- **one step up** when it asked for heat at least 30 % of the time and stayed
+  more than 0.5 °C below its target for at least 30 % of that, so the
+  radiator can help the AC or the other radiators out.
+
+A week needs at least a day with the room switched on to count; otherwise it
+runs on. The advice never goes below 25 %, so the radiator keeps the room
+frost-safe. Each change shows once as a notification (replacing the last one
+for that room) and as a `cozynomics_radiator_advice` event. The sensor's
+attributes say why, since when, and when the next review is.
+
+**Emergency.** If a room stays more than 2 °C below its target for 3 hours
+while asking for heat, CozyNomics raises the advice a step straight away and
+also pushes it to the **Emergency notifications** services in the house
+settings (such as `notify.mobile_app_your_phone`). This shows at most once
+every 3 days per room.
+
 ### Schedules, presets and changes by hand
 
 A schedule (the Scheduler integration, an automation) doesn't write a room's
@@ -530,6 +561,7 @@ roomtemp.py       a room's temperature, blended and calibrated from its sensors
 overrides.py      telling a person's device change from CozyNomics' own
 windows.py        open windows from sensors and from a sudden temperature drop
 guard.py          keeping the boiler off while a room with a manual radiator is warm
+manual_radiator.py the set-and-leave setting for each manual radiator
 away.py           the Away switch
 overview.py       the sidebar page: its websocket feed and registration
 panel/            the sidebar page itself (a plain web component)
@@ -572,21 +604,22 @@ Whenever a room's decision changes, CozyNomics fires a `cozynomics_decision`
 event under a fresh context, and reuses that context for the device commands
 it causes. The Logbook shows those as "triggered by CozyNomics" with the
 reason. The event carries the room, source, direction, target, current
-temperature, window state, whether a manual radiator should be opened, and
-whether the room is blocked, so automations can react to it.
+temperature, window state and whether the room is blocked, so automations
+can react to it.
 
-Example: tell everyone when a manual radiator should be opened.
+Example: tell everyone when a room is blocked (it wants heat or cooling and
+nothing can give it).
 
 ```yaml
 triggers:
   - trigger: event
     event_type: cozynomics_decision
     event_data:
-      manual_radiator_needed: true
+      blocked: true
 actions:
   - action: notify.notify
     data:
-      message: "Open the radiator in {{ trigger.event.data.room_name }}."
+      message: "{{ trigger.event.data.room_name }}: {{ trigger.event.data.reason }}"
 ```
 
 ---

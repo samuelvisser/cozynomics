@@ -25,13 +25,6 @@ class RoomDecision:
     ac_unit_ids: list[str] = field(default_factory=list)
     radiator_entities: list[str] = field(default_factory=list)
     manual_radiator: bool = False  # room has a radiator CozyNomics can't control
-    manual_radiator_needed: bool = False  # true this cycle: someone should open it by hand
-    # "primary": the manual radiator is this room's only heat source this
-    # cycle (radiator_entities is empty) — essential. "supplemental": the
-    # room also has smart radiator_entities already being commanded, and the
-    # manual one is just extra/optional heat — worth mentioning, lower
-    # priority. None when manual_radiator_needed is False.
-    manual_radiator_priority: str | None = None
     note: str = ""
     # A device someone changed by hand (see overrides.py): it alone serves
     # the room, and the drivers leave it exactly as it was set.

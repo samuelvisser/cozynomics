@@ -163,6 +163,11 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     general["schedule_presets"] = list(dict.fromkeys(names)) if "schedule_presets" in raw else list(
         DEFAULT_GENERAL["schedule_presets"]
     )
+    general["notify_services"] = list(
+        dict.fromkeys(
+            s.strip() for s in raw.get("notify_services") or [] if str(s).strip()
+        )
+    )
     general["data_trusted_from"] = as_date(raw.get("data_trusted_from"))
     general["learning_days"] = as_int(raw.get("learning_days"), DEFAULT_GENERAL["learning_days"])
     return general

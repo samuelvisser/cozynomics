@@ -40,9 +40,6 @@ def _reason_message(data: dict[str, Any]) -> str:
         target=data.get("target"),
         current=data.get("current"),
         note=data.get("note"),
-        manual_radiator_needed=bool(data.get("manual_radiator_needed")),
-        manual_radiator_priority=data.get("manual_radiator_priority"),
-        manual_radiator_needed_prev=bool(data.get("manual_radiator_needed_prev")),
     )
 
 

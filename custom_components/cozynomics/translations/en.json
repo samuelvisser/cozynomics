@@ -52,6 +52,7 @@
               "heating_check_minutes": "Check heating after",
               "override_window_hours": "Hand changes before a schedule change",
               "schedule_presets": "Presets",
+              "notify_services": "Emergency notifications",
               "heat_source_floor": "Lowest temperature with one heat source",
               "heating_check_rise": "Heating should warm a room by at least"
             },
@@ -63,6 +64,7 @@
               "override_window_hours": "A target set by hand holds until the next schedule change. Set this close before a schedule change, it also holds through the block after it. Rooms can set their own.",
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
+              "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only: a room with a manual radiator that stays far below its target for hours. Everything else stays in Home Assistant's notifications.",
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
@@ -165,6 +167,7 @@
               "heating_check_minutes": "Check heating after",
               "override_window_hours": "Hand changes before a schedule change",
               "schedule_presets": "Presets",
+              "notify_services": "Emergency notifications",
               "heat_source_floor": "Lowest temperature with one heat source",
               "heating_check_rise": "Heating should warm a room by at least"
             },
@@ -176,6 +179,7 @@
               "override_window_hours": "A target set by hand holds until the next schedule change. Set this close before a schedule change, it also holds through the block after it. Rooms can set their own.",
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
+              "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only: a room with a manual radiator that stays far below its target for hours. Everything else stays in Home Assistant's notifications.",
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },

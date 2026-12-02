@@ -1003,7 +1003,10 @@ async def test_manual_radiator_rooms_work_with_every_house_heat_source(
     await coordinator.async_set_heat_source("boiler_only")
     await hass.async_block_till_done()
     decision = coordinator.room_decisions["room"]
-    assert decision.source == "boiler" and decision.manual_radiator_needed
+    assert decision.source == "boiler"
+    # No asking to open or close the valve: it has one setting to leave it on.
+    assert "radiator" not in decision.reason
+    assert coordinator.radiator_advice.rooms["room"].setting == 50
 
     await coordinator.async_set_heat_source("ac_only")
     await hass.async_block_till_done()

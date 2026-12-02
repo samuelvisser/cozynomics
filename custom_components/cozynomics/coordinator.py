@@ -18,9 +18,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.core import (
@@ -47,8 +47,6 @@ from .const import (
     HEAT_SOURCE_AC_ONLY,
     HEAT_SOURCE_AUTO,
     HEAT_SOURCE_BOILER_ONLY,
-    MANUAL_RADIATOR_PRIMARY,
-    MANUAL_RADIATOR_SUPPLEMENTAL,
     MODE_AC,
     MODE_AUTO,
     MODE_BOILER,
@@ -59,6 +57,7 @@ from .const import (
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available, target_data
 from .guard import BoilerGuard
+from .manual_radiator import RadiatorAdvisor
 from .overrides import KIND_AC, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
 from .roomtemp import room_current
 from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
@@ -228,10 +227,13 @@ class CozyNomicsCoordinator:
         self.boiler_guard: str | None = None
         self._can_use_boiler = False
         self._heating_checks: dict[str, HeatingCheck] = {}
+        # One set-and-leave setting per manual radiator (manual_radiator.py).
+        self.radiator_advice = RadiatorAdvisor(hass)
 
     async def async_setup(self) -> None:
         """Load what the drivers remember across restarts."""
         await self._drivers.async_load()
+        await self.radiator_advice.async_load()
 
     def add_listener(self, callback_fn) -> None:
         self._listeners.append(callback_fn)
@@ -561,6 +563,11 @@ class CozyNomicsCoordinator:
             hold_off=self.away or self.heat_source == HEAT_SOURCE_BOILER_ONLY,
         )
         self.boiler_status.guard = self.boiler_guard
+        self.radiator_advice.update(
+            decisions,
+            self.boiler_status.firing,
+            notify_services=config.get("general", {}).get("notify_services") or [],
+        )
         self._notify_listeners()
 
     def _check_heating(self, config: dict, decisions: list[RoomDecision]) -> None:
@@ -606,8 +613,6 @@ class CozyNomicsCoordinator:
                 target=decision.target,
                 current=decision.current,
                 note=decision.note,
-                manual_radiator_needed=decision.manual_radiator_needed,
-                manual_radiator_priority=decision.manual_radiator_priority,
                 pinned_device=decision.pinned_device,
             )
             if decision.problem:
@@ -640,7 +645,6 @@ class CozyNomicsCoordinator:
             prev_key = (
                 (prev.mode, prev.source, prev.direction, prev.window_open) if prev else None
             )
-            prev_manual_needed = prev.manual_radiator_needed if prev else False
             if key == prev_key:
                 continue
 
@@ -659,9 +663,6 @@ class CozyNomicsCoordinator:
                     "current": decision.current,
                     "window_open": decision.window_open,
                     "note": decision.note,
-                    "manual_radiator_needed": decision.manual_radiator_needed,
-                    "manual_radiator_needed_prev": prev_manual_needed,
-                    "manual_radiator_priority": decision.manual_radiator_priority,
                     "blocked": decision.blocked,
                     "reason": decision.reason,
                 },
@@ -790,12 +791,11 @@ class CozyNomicsCoordinator:
                 )
                 continue
 
-            # A manual radiator can still receive heat from the boiler — it
-            # just needs a person to open the valve, rather than a service
-            # call — so it counts as "has a radiator" the same as a smart one
-            # for every routing decision below; only the driver step (which
-            # only ever touches radiator_entities) and manual_radiator_needed
-            # below know the difference.
+            # A manual radiator gets heat from the boiler at the setting a
+            # person left it on (manual_radiator.py advises which), so it
+            # counts as "has a radiator" the same as a smart one for every
+            # routing decision below; only the drivers (which only ever
+            # touch radiator_entities) know the difference.
             radiator_wired = bool(decision.radiator_entities) or decision.manual_radiator
             # An AC that is offline can't heat: the room falls back to its
             # radiator rather than going cold.
@@ -898,14 +898,6 @@ class CozyNomicsCoordinator:
             if fallback is not None:
                 label = house.replace("_", " ").replace("ac", "AC")
                 decision.note = f"{label} is set aside because {fallback}; {decision.note}"
-
-            if decision.source == SOURCE_BOILER and decision.manual_radiator:
-                decision.manual_radiator_needed = True
-                decision.manual_radiator_priority = (
-                    MANUAL_RADIATOR_SUPPLEMENTAL
-                    if decision.radiator_entities
-                    else MANUAL_RADIATOR_PRIMARY
-                )
 
         return decisions
 
@@ -1013,13 +1005,6 @@ class CozyNomicsCoordinator:
                 ):
                     decision.source = SOURCE_BOILER
                     decision.note = "lost the shared AC unit to a room with a conflicting request"
-                    if decision.manual_radiator:
-                        decision.manual_radiator_needed = True
-                        decision.manual_radiator_priority = (
-                            MANUAL_RADIATOR_SUPPLEMENTAL
-                            if decision.radiator_entities
-                            else MANUAL_RADIATOR_PRIMARY
-                        )
                 else:
                     decision.note = "lost the shared AC unit to a room with a conflicting request, and nothing else is wired up here"
                 _LOGGER.info(

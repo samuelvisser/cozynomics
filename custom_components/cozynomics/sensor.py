@@ -110,8 +110,6 @@ class CozyNomicsRoomStatusSensor(SensorEntity):
             "direction": decision.direction if decision else None,
             "window_open": decision.window_open if decision else False,
             "note": decision.note if decision else "",
-            "manual_radiator_needed": decision.manual_radiator_needed if decision else False,
-            "manual_radiator_priority": decision.manual_radiator_priority if decision else None,
         }
         if self.hass is not None:
             self.async_write_ha_state()
@@ -344,6 +342,55 @@ class CozyNomicsLearningProgressSensor(SensorEntity):
             self.async_write_ha_state()
 
 
+class CozyNomicsRadiatorSettingSensor(SensorEntity):
+    """Where to leave a room's manual radiator valve (manual_radiator.py).
+    Changes rarely: at most once a week, or in an emergency."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Radiator setting"
+    _attr_should_poll = False
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_icon = "mdi:radiator"
+
+    def __init__(self, coordinator: CozyNomicsCoordinator, room_id: str, room_name: str) -> None:
+        self._coordinator = coordinator
+        self._room_id = room_id
+        self._attr_unique_id = f"{DOMAIN}_radiator_setting_{room_id}"
+        self._attr_native_value: int | None = None
+        self._attr_extra_state_attributes: dict = {}
+        self.update_room(room_name, write_state=False)
+
+    def update_room(self, room_name: str, *, write_state: bool = True) -> None:
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"room_{self._room_id}")},
+            name=room_name or "Room",
+            manufacturer=NAME,
+            model="Room",
+        )
+        if write_state and self.hass is not None:
+            self.async_write_ha_state()
+
+    @callback
+    def update_from_advisor(self) -> None:
+        advice = self._coordinator.radiator_advice.rooms.get(self._room_id)
+        value = advice.setting if advice else None
+        attributes = (
+            {
+                "reason": advice.reason,
+                "since": advice.since,
+                "next_review": advice.next_review.isoformat() if advice.next_review else None,
+            }
+            if advice
+            else {}
+        )
+        if (value, attributes) == (self._attr_native_value, self._attr_extra_state_attributes):
+            return
+        self._attr_native_value = value
+        self._attr_extra_state_attributes = attributes
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+
 class _StatusSensorManager:
     """Keeps status-sensor entities in sync with the config, and their state
     in sync with the coordinator's latest decisions."""
@@ -360,6 +407,7 @@ class _StatusSensorManager:
         self._room_entities: dict[str, CozyNomicsRoomStatusSensor] = {}
         self._room_reasoning_entities: dict[str, CozyNomicsRoomReasoningSensor] = {}
         self._room_temperature_entities: dict[str, CozyNomicsRoomTemperatureSensor] = {}
+        self._radiator_entities: dict[str, CozyNomicsRadiatorSettingSensor] = {}
         self._boiler_entity: CozyNomicsBoilerStatusSensor | None = None
         self._system_reasoning_entity: CozyNomicsSystemReasoningSensor | None = None
         self._learning_entity: CozyNomicsLearningProgressSensor | None = None
@@ -406,6 +454,25 @@ class _StatusSensorManager:
                 self._room_temperature_entities[room_id] = temperature_entity
                 new_entities.append(temperature_entity)
 
+        manual = {
+            room_id: room for room_id, room in wanted.items() if room.get("manual_radiator")
+        }
+        for room_id in set(self._radiator_entities) - set(manual):
+            stale_radiator = self._radiator_entities.pop(room_id)
+            self._hass.async_create_task(
+                stale_radiator.async_remove(force_remove=True),
+                f"cozynomics_remove_radiator_setting_{room_id}",
+            )
+        for room_id, room in manual.items():
+            if (radiator := self._radiator_entities.get(room_id)) is not None:
+                radiator.update_room(room.get("name", room_id))
+                continue
+            radiator = CozyNomicsRadiatorSettingSensor(
+                self._coordinator, room_id, room.get("name", room_id)
+            )
+            self._radiator_entities[room_id] = radiator
+            new_entities.append(radiator)
+
         boiler_enabled = bool(config.get("boiler", {}).get("enabled"))
         if boiler_enabled and self._boiler_entity is None:
             self._boiler_entity = CozyNomicsBoilerStatusSensor()
@@ -436,6 +503,8 @@ class _StatusSensorManager:
             decision = self._coordinator.room_decisions.get(room_id)
             entity.update_from_decision(decision)
             self._room_reasoning_entities[room_id].update_from_decision(decision)
+        for radiator in self._radiator_entities.values():
+            radiator.update_from_advisor()
         if self._boiler_entity is not None:
             self._boiler_entity.update_from_status(self._coordinator.boiler_status)
         if self._system_reasoning_entity is not None:
