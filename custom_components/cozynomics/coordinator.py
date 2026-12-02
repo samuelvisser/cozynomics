@@ -714,6 +714,7 @@ class CozyNomicsCoordinator:
             if (mode == MODE_OFF and house == HEAT_SOURCE_AUTO) or self.away:
                 self._calling[room_id] = None
                 self.overrides.pop(room_id, None)
+                decision.mode = MODE_OFF
                 decision.note = "everyone is away" if self.away else "room is off"
                 continue
 
@@ -740,7 +741,12 @@ class CozyNomicsCoordinator:
             decision.current = current
             if low is None or high is None or current is None:
                 self._calling[room_id] = None
-                decision.note = "no target or current temperature"
+                thermostat = hass.states.get(room.get("thermostat_entity") or "")
+                if thermostat is not None and thermostat.state == "off":
+                    decision.mode = MODE_OFF
+                    decision.note = "the thermostat is off"
+                else:
+                    decision.note = "no target or current temperature"
                 continue
 
             window = self._windows.setdefault(room_id, RoomWindow())

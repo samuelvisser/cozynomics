@@ -42,7 +42,7 @@ def describe(
     note = note or ""
 
     if mode == MODE_OFF:
-        message = "turned off"
+        message = note or "turned off"
     elif window_open:
         message = f"paused — {note or 'a window is open'}"
     elif pinned_device:
