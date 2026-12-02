@@ -34,6 +34,7 @@ The architecture behind this, and the steps still to come, are in
 | Decision loop: comfort band, source routing, compressor arbitration, drivers | ✅ |
 | Logbook "triggered by CozyNomics" reasoning | ✅ |
 | HomeKit-safe room thermostats: mode and target only, no fan, live `hvac_action` | ✅ 0.3 |
+| Heat/cool range on room thermostats (heating and cooling setpoints) | ✅ 0.3.1 |
 | AC held at target while it serves a room; released once, then left alone | ✅ 0.3 |
 | Smart radiator valves, fed the room's temperature (SONOFF TRVZB and others) | ✅ 0.3 |
 | Radiator valves opened by percentage, room by room (position control) | ✅ 0.3.1 |
@@ -187,6 +188,12 @@ The room thermostat (`climate.cozynomics_<room>`) has a mode (off, heat, cool,
 auto) and a target temperature, and nothing else. It has no fan mode or swing,
 so the Home app has no fan to switch on by accident. Its `hvac_action` shows
 whether CozyNomics is heating or cooling the room right now.
+
+A room with an AC also gets **Heat/Cool**: a range with a heating and a
+cooling setpoint, like a Plugwise Emma. Below the low setpoint the room is
+heated, above the high one it is cooled, and in between nothing runs. The
+Home app shows this as Auto with two setpoints. **Auto** keeps one setpoint
+and heats or cools toward it.
 
 In the HomeKit Bridge options, include the room thermostats and leave out the
 AC units' own climate entities. Keep the AC units' fan, vane and night mode

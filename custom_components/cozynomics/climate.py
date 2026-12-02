@@ -34,6 +34,8 @@ from typing import Any
 from homeassistant.components.climate import (
     ATTR_HVAC_MODE,
     ATTR_PRESET_MODE,
+    ATTR_TARGET_TEMP_HIGH,
+    ATTR_TARGET_TEMP_LOW,
     ClimateEntity,
     ClimateEntityFeature,
     HVACAction,
@@ -57,6 +59,8 @@ from .const import (
     SOURCE_AC,
     SOURCE_BOILER,
     THERMOSTAT_SOURCE_VIRTUAL,
+    VIRTUAL_THERMOSTAT_DEFAULT_HIGH,
+    VIRTUAL_THERMOSTAT_DEFAULT_LOW,
     VIRTUAL_THERMOSTAT_DEFAULT_TARGET,
     VIRTUAL_THERMOSTAT_MAX_TEMP,
     VIRTUAL_THERMOSTAT_MIN_TEMP,
@@ -79,11 +83,14 @@ def _hvac_modes_for_room(room: dict) -> list[HVACMode]:
     doesn't, and nothing needs to be kept in sync by hand. Auto is always
     offered: "let CozyNomics decide whether this room needs heat or cool
     right now", which is meaningful even for a heat-only room (it just never
-    picks cool).
+    picks cool). A room that can cool also gets Heat/Cool: a range, heating
+    below its low setpoint and cooling above its high one, as a wall
+    thermostat like the Plugwise Emma offers (and the Home app's Auto with
+    two setpoints).
     """
     modes = [HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO]
     if room.get("ac_unit_ids"):
-        modes.append(HVACMode.COOL)
+        modes += [HVACMode.COOL, HVACMode.HEAT_COOL]
     return modes
 
 
@@ -114,6 +121,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
     _attr_max_temp = VIRTUAL_THERMOSTAT_MAX_TEMP
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
+        | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
         | ClimateEntityFeature.TURN_ON
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.PRESET_MODE
@@ -128,6 +136,8 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._attr_unique_id = f"{DOMAIN}_virtual_thermostat_{self._room_id}"
         self._attr_temperature_unit = hass.config.units.temperature_unit
         self._attr_target_temperature = VIRTUAL_THERMOSTAT_DEFAULT_TARGET
+        self._attr_target_temperature_low = VIRTUAL_THERMOSTAT_DEFAULT_LOW
+        self._attr_target_temperature_high = VIRTUAL_THERMOSTAT_DEFAULT_HIGH
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_preset_mode = MODE_AUTO
         self._attr_preset_modes: list[str] = [MODE_AUTO]
@@ -250,6 +260,14 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
                     self._attr_target_temperature = float(last_target)
                 except (TypeError, ValueError):
                     pass
+            for key, attr in (
+                (ATTR_TARGET_TEMP_LOW, "_attr_target_temperature_low"),
+                (ATTR_TARGET_TEMP_HIGH, "_attr_target_temperature_high"),
+            ):
+                try:
+                    setattr(self, attr, float(last_state.attributes[key]))
+                except (KeyError, TypeError, ValueError):
+                    pass
             last_preset = last_state.attributes.get(ATTR_PRESET_MODE)
             if last_preset in self._attr_preset_modes:
                 self._attr_preset_mode = last_preset
@@ -265,12 +283,23 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
     async def async_set_temperature(self, **kwargs: Any) -> None:
         if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
             await self.async_set_hvac_mode(HVACMode(hvac_mode))
+        clamp = lambda value: max(self.min_temp, min(self.max_temp, float(value)))  # noqa: E731
         temperature = kwargs.get(ATTR_TEMPERATURE)
-        if temperature is None:
+        low, high = kwargs.get(ATTR_TARGET_TEMP_LOW), kwargs.get(ATTR_TARGET_TEMP_HIGH)
+        if temperature is None and low is None and high is None:
             return
-        self._attr_target_temperature = max(
-            self.min_temp, min(self.max_temp, float(temperature))
-        )
+        if temperature is not None:
+            self._attr_target_temperature = clamp(temperature)
+        if low is not None:
+            self._attr_target_temperature_low = clamp(low)
+        if high is not None:
+            self._attr_target_temperature_high = clamp(high)
+        if self._attr_target_temperature_low > self._attr_target_temperature_high:
+            # Never a range that asks for heat and cool at once.
+            if high is not None and low is None:
+                self._attr_target_temperature_low = self._attr_target_temperature_high
+            else:
+                self._attr_target_temperature_high = self._attr_target_temperature_low
         self._thermostat_changed()
         self.async_write_ha_state()
         self._request_decision()

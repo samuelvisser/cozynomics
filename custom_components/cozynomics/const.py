@@ -62,6 +62,9 @@ VIRTUAL_THERMOSTAT_MIN_TEMP = 7.0
 VIRTUAL_THERMOSTAT_MAX_TEMP = 35.0
 VIRTUAL_THERMOSTAT_STEP = 0.5
 VIRTUAL_THERMOSTAT_DEFAULT_TARGET = 20.0
+# The heat/cool range a thermostat starts with in heat_cool mode.
+VIRTUAL_THERMOSTAT_DEFAULT_LOW = 19.0
+VIRTUAL_THERMOSTAT_DEFAULT_HIGH = 25.0
 
 
 def virtual_thermostat_entity_id(room_id: str) -> str:

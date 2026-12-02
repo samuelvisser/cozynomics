@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import Any
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -65,25 +66,46 @@ def _available(hass: HomeAssistant, entity_id: str | None) -> bool:
     return state is not None and state.state not in ("unknown", "unavailable")
 
 
-def _room_target(hass: HomeAssistant, room: dict) -> float | None:
-    """The target temperature a room is asking for, or None if it isn't
-    asking for anything right now (thermostat unavailable, or — for a
-    climate-domain thermostat — turned off)."""
+def _as_float(value: Any) -> float | None:
+    try:
+        return float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _room_targets(hass: HomeAssistant, room: dict) -> tuple[float | None, float | None]:
+    """The temperatures a room heats up to and cools down to, or (None,
+    None) if it isn't asking for anything right now (thermostat
+    unavailable, or — for a climate-domain thermostat — turned off).
+
+    One setpoint gives the same value twice. A climate thermostat in
+    heat_cool mode with a range (`target_temp_low` / `target_temp_high`)
+    gives both edges: heat below the low one, cool above the high one,
+    nothing in between."""
     entity_id = room.get("thermostat_entity")
     if not entity_id:
-        return None
+        return None, None
     state = hass.states.get(entity_id)
     if state is None or state.state in (None, "unknown", "unavailable"):
-        return None
-    if entity_id.startswith("climate."):
-        if state.state == "off":
-            return None
-        temp = state.attributes.get("temperature")
-        try:
-            return float(temp) if temp is not None else None
-        except (TypeError, ValueError):
-            return None
-    return float_state(hass, entity_id)
+        return None, None
+    if not entity_id.startswith("climate."):
+        target = float_state(hass, entity_id)
+        return target, target
+    if state.state == "off":
+        return None, None
+    low = _as_float(state.attributes.get("target_temp_low"))
+    high = _as_float(state.attributes.get("target_temp_high"))
+    if state.state == "heat_cool" and low is not None and high is not None:
+        return min(low, high), max(low, high)
+    target = _as_float(state.attributes.get("temperature"))
+    if target is None:
+        target = low if low is not None else high
+    return target, target
+
+
+def _room_target(hass: HomeAssistant, room: dict) -> float | None:
+    """The room's heating target (its only target, unless it has a range)."""
+    return _room_targets(hass, room)[0]
 
 
 def _room_current(hass: HomeAssistant, room: dict) -> float | None:
@@ -480,11 +502,11 @@ class CozyNomicsCoordinator:
                 ) + " until its next target change"
                 continue
 
-            target = _room_target(hass, room)
+            low, high = _room_targets(hass, room)
             current = _room_current(hass, room)
-            decision.target = target
+            decision.target = low
             decision.current = current
-            if target is None or current is None:
+            if low is None or high is None or current is None:
                 self._calling[room_id] = None
                 decision.note = "no target or current temperature"
                 continue
@@ -513,13 +535,15 @@ class CozyNomicsCoordinator:
             direction_limit = _room_direction_limit(hass, room)
             direction = self._hysteresis_direction(
                 room_id,
-                target,
+                (low, high),
                 current,
                 band,
                 direction_limit,
                 hold=self._served_by.get(room_id) == SOURCE_AC,
             )
             decision.direction = direction
+            # The edge of the range the room is heading for.
+            decision.target = high if direction == DIRECTION_COOL else low
             if direction is None:
                 decision.note = (
                     f"thermostat is set to {direction_limit} only"
@@ -625,7 +649,7 @@ class CozyNomicsCoordinator:
     def _hysteresis_direction(
         self,
         room_id: str,
-        target: float,
+        target: float | tuple[float, float],
         current: float,
         band: float,
         direction_limit: str | None = None,
@@ -641,16 +665,20 @@ class CozyNomicsCoordinator:
         `hold` is for a room an AC is serving. An inverter AC holds a room
         at its setpoint by modulating, and its heat is gone the moment it
         switches off, so it keeps calling across the whole band and only
-        lets go once the room overshoots to the band's far edge."""
+        lets go once the room overshoots to the band's far edge.
+
+        `target` is one setpoint, or a (heat, cool) range: heat toward the
+        low edge, cool toward the high one, nothing in between."""
+        low, high = target if isinstance(target, tuple) else (target, target)
         previous = self._calling.get(room_id)
         release = band if hold else 0.0
-        if current <= target - band and not (hold and previous == DIRECTION_COOL):
+        if current <= low - band and not (hold and previous == DIRECTION_COOL):
             direction = DIRECTION_HEAT
-        elif current >= target + band and not (hold and previous == DIRECTION_HEAT):
+        elif current >= high + band and not (hold and previous == DIRECTION_HEAT):
             direction = DIRECTION_COOL
-        elif previous == DIRECTION_HEAT and current < target + release:
+        elif previous == DIRECTION_HEAT and current < low + release:
             direction = DIRECTION_HEAT
-        elif previous == DIRECTION_COOL and current > target - release:
+        elif previous == DIRECTION_COOL and current > high - release:
             direction = DIRECTION_COOL
         else:
             direction = None

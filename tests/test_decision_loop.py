@@ -780,3 +780,32 @@ async def test_room_can_switch_its_valves_off(hass: HomeAssistant, services: Ser
     _room_temp(hass, 19.0)
     await _run(hass, coordinator)
     assert services.to("climate.set_hvac_mode", VALVE) == [{"entity_id": VALVE, "hvac_mode": "heat"}]
+
+
+# -- Heat/cool range ------------------------------------------------------------------
+
+
+async def test_range_heats_below_and_cools_above(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
+    hass.states.async_set(
+        THERMOSTAT, "heat_cool", {"target_temp_low": 19, "target_temp_high": 25}
+    )
+    _ac(hass)
+
+    _room_temp(hass, 22.0)  # in between: nothing
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].direction is None
+    assert services.to("climate.set_hvac_mode", AC) == []
+
+    _room_temp(hass, 18.0)
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert (decision.direction, decision.target) == ("heat", 19)
+    assert services.to("climate.set_hvac_mode", AC)[-1]["hvac_mode"] == "heat"
+
+    _room_temp(hass, 26.0)
+    await _run(hass, coordinator)  # lets go of heat first, never straight to cool
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert (decision.direction, decision.target) == ("cool", 25)
+    assert services.to("climate.set_hvac_mode", AC)[-1]["hvac_mode"] == "cool"

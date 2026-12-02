@@ -85,3 +85,29 @@ async def test_setting_the_thermostat_routes_the_room_and_shows_heating(
     decision = entry.runtime_data.coordinator.room_decisions["bedroom"]
     assert (decision.source, decision.direction) == ("ac", "heat")
     assert hass.states.get(THERMOSTAT).attributes["hvac_action"] == HVACAction.HEATING
+
+
+async def test_thermostat_takes_a_heat_cool_range(hass: HomeAssistant) -> None:
+    await _setup(hass)
+    state = hass.states.get(THERMOSTAT)
+    assert "heat_cool" in state.attributes["hvac_modes"]
+    assert ClimateEntityFeature.TARGET_TEMPERATURE_RANGE in ClimateEntityFeature(
+        state.attributes["supported_features"]
+    )
+
+    await hass.services.async_call(
+        "climate",
+        "set_temperature",
+        {
+            "entity_id": THERMOSTAT,
+            "hvac_mode": "heat_cool",
+            "target_temp_low": 19,
+            "target_temp_high": 24,
+        },
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+    state = hass.states.get(THERMOSTAT)
+    assert state.state == "heat_cool"
+    assert (state.attributes["target_temp_low"], state.attributes["target_temp_high"]) == (19, 24)
