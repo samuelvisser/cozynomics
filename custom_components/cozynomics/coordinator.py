@@ -210,6 +210,8 @@ class CozyNomicsCoordinator:
         self._unsub_devices = None
         self._windows: dict[str, RoomWindow] = {}
         self._guard = BoilerGuard()
+        # Away (see away.py): every room off, the boiler's thermostat lowered.
+        self.away = False
         # Why the boiler is held off this cycle (see guard.py), or None.
         self.boiler_guard: str | None = None
         self._can_use_boiler = False
@@ -334,6 +336,25 @@ class CozyNomicsCoordinator:
                     blocking=True, context=OWN_COMMANDS.context(),
                 )
         await self.async_run_once()
+
+    async def async_set_away(self, away: bool, restore: float | None = None) -> float | None:
+        """Switch away on or off. On: every room stops, and the boiler's own
+        thermostat goes down to the boiler's `away_setpoint`; returns the
+        setpoint it had, to give back later. Off: `restore` goes back on the
+        thermostat and the rooms carry on."""
+        self.away = away
+        boiler = self._config.data.get("boiler", {})
+        entity_id, setpoint = boiler.get("climate_entity"), boiler.get("away_setpoint")
+        state = self._hass.states.get(entity_id) if entity_id else None
+        previous = climate_target(state)
+        value = setpoint if away else restore
+        if state is not None and setpoint is not None and value is not None:
+            await self._hass.services.async_call(
+                "climate", "set_temperature", {"entity_id": entity_id, "temperature": value},
+                blocking=True, context=OWN_COMMANDS.context(),
+            )
+        await self.async_run_once()
+        return previous if away else None
 
     @callback
     def room_thermostat_changed(self, room_id: str, context: Context | None) -> None:
@@ -502,10 +523,10 @@ class CozyNomicsCoordinator:
             )
             decisions.append(decision)
 
-            if mode == MODE_OFF:
+            if mode == MODE_OFF or self.away:
                 self._calling[room_id] = None
                 self.overrides.pop(room_id, None)
-                decision.note = "room is off"
+                decision.note = "everyone is away" if self.away else "room is off"
                 continue
 
             if override := self.overrides.get(room_id):

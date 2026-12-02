@@ -201,6 +201,7 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     ):
         boiler[key] = as_float(raw.get(key), DEFAULT_BOILER[key])
     boiler["boiler_off_above"] = as_float(raw.get("boiler_off_above"))
+    boiler["away_setpoint"] = as_float(raw.get("away_setpoint"))
     control = raw.get("valve_control")
     boiler["valve_control"] = control if control in VALVE_CONTROLS else DEFAULT_BOILER["valve_control"]
     for key in (

@@ -809,3 +809,53 @@ async def test_range_heats_below_and_cools_above(hass: HomeAssistant, services: 
     decision = coordinator.room_decisions["room"]
     assert (decision.direction, decision.target) == ("cool", 25)
     assert services.to("climate.set_hvac_mode", AC)[-1]["hvac_mode"] == "cool"
+
+
+# -- Away and the boiler's own thermostat -----------------------------------------------
+
+
+async def test_away_stops_every_room_and_lowers_the_emma(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(
+        hass, boiler=_emma_boiler(valve_control="position", away_setpoint=12)
+    )
+    _emma(hass, own=20.0, target=19)
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].source == "ac"
+    services.clear()
+    _ac(hass, mode="heat")
+
+    previous = await coordinator.async_set_away(True)
+    await hass.async_block_till_done()
+
+    assert previous == 19
+    assert coordinator.room_decisions["room"].source is None
+    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 12}]
+    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
+
+    services.clear()
+    await coordinator.async_set_away(False, previous)
+    await hass.async_block_till_done()
+    # Given back first; then the room's radiator base raises it as usual.
+    assert services.to("climate.set_temperature", EMMA)[0] == {"entity_id": EMMA, "temperature": 19}
+    assert coordinator.room_decisions["room"].source == "ac"
+
+
+async def test_emma_off_keeps_the_boiler_off(hass: HomeAssistant, services: Services) -> None:
+    flow = "number.living_room_thermostat_external_heat_demand"
+    hass.states.async_set(flow, "0", {"min": 0, "max": 90})
+    coordinator = await _hybrid_room(
+        hass,
+        boiler=_emma_boiler(
+            valve_control="position", demand_strategy="flow_setpoint", flow_entity=flow
+        ),
+    )
+    _emma(hass, mode="off")
+
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "ac"
+    assert decision.radiator_assist is None
+    assert services.to("number.set_value", flow) == []

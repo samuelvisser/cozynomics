@@ -169,6 +169,7 @@ BOILER_FIELDS: tuple[Field, ...] = (
     Field("radiator_base_opening", number(0, 100, 5, "%"), section="demand", required=True,
           default=DEFAULT_BOILER["radiator_base_opening"]),
     Field("boiler_off_above", number(10, 30, 0.5, "°C"), section="demand"),
+    Field("away_setpoint", number(5, 25, 0.5, "°C"), section="demand"),
     Field("flame_entity", entity("binary_sensor"), section="telemetry"),
     Field("water_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
     Field("return_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),

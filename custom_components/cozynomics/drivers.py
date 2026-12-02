@@ -185,6 +185,12 @@ def boiler_available(hass: HomeAssistant, boiler: dict[str, Any]) -> bool:
         return False
     if boiler.get("demand_strategy") == BOILER_DEMAND_THERMOSTAT_SETPOINT:
         return state.state in _THERMOSTAT_HEATING_MODES
+    if flow and (thermostat := boiler.get("climate_entity")):
+        # The boiler's own thermostat switched off by hand is a master
+        # switch: no boiler heat from CozyNomics either. Rooms use their AC.
+        own = hass.states.get(thermostat)
+        if own is not None and own.state == "off":
+            return False
     return True
 
 

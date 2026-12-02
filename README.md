@@ -50,6 +50,7 @@ The architecture behind this, and the steps still to come, are in
 | Radiator base under the AC: both heat a room together, the AC first | ✅ 0.3.1 |
 | Boiler guard: no boiler heat while a room with a manual radiator is warm enough | ✅ 0.3.1 |
 | Sidebar overview page: every room's setup and decision on one screen | ✅ 0.3.1 |
+| Away switch: everything off, boiler thermostat lowered, restored afterwards | ✅ 0.3.1 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
@@ -296,6 +297,21 @@ it calls for heat for its own room, the boiler fires anyway. The guard lifts
 once the room is 0.3 °C under the limit. The boiler status sensor's `guard`
 attribute says why the boiler is held off.
 
+### Away
+
+`switch.cozynomics_away` stops all heating and cooling in one go, for
+leaving the house. Every room stops: its ACs go off and its radiator valves go
+to their idle state (frost standby, unless the room switches them off). The
+boiler's own thermostat goes down to **Thermostat while away** (boiler
+settings, empty leaves it alone), so a wall thermostat like a Plugwise Emma
+doesn't keep heating its own room. Switching Away off gives that thermostat
+back its setpoint and the rooms carry on. Away survives a restart. Share it
+with HomeKit to have it in the Home app.
+
+With **Set the boiler's flow temperature**, switching the boiler's own
+thermostat off also keeps CozyNomics from using the boiler: rooms that need
+heat use their AC.
+
 ### The CozyNomics page
 
 CozyNomics adds a page to the sidebar (admins only) with every room on one
@@ -460,6 +476,7 @@ roomtemp.py       a room's temperature, blended and calibrated from its sensors
 overrides.py      telling a person's device change from CozyNomics' own
 windows.py        open windows from sensors and from a sudden temperature drop
 guard.py          keeping the boiler off while a room with a manual radiator is warm
+away.py           the Away switch
 overview.py       the sidebar page: its websocket feed and registration
 panel/            the sidebar page itself (a plain web component)
 history.py        reads history: trusted data from the trusted-from date, backfill before it

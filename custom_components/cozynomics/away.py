@@ -1,0 +1,79 @@
+"""Away: one switch that stops all heating and cooling.
+
+For leaving the house: every room stops (its ACs go off, its radiator valves
+go to their idle state, frost standby by default), the boiler isn't asked for
+heat, and the boiler's own thermostat (a wall thermostat like a Plugwise
+Emma, which heats its own room by itself) goes down to the boiler's
+`away_setpoint`. Switching Away off gives that thermostat back the setpoint
+it had and the rooms carry on with their own settings. The switch survives a
+restart, and so does the setpoint it will give back.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from homeassistant.components.switch import SwitchEntity
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.restore_state import RestoreEntity
+
+from . import CozyNomicsConfigEntry
+from .const import DOMAIN, NAME
+from .coordinator import CozyNomicsCoordinator
+
+ATTR_RESTORE_SETPOINT = "restore_setpoint"
+
+
+class CozyNomicsAwaySwitch(SwitchEntity, RestoreEntity):
+    _attr_has_entity_name = True
+    _attr_translation_key = "away"
+    _attr_icon = "mdi:home-export-outline"
+    _attr_unique_id = f"{DOMAIN}_away"
+    _attr_should_poll = False
+    _attr_device_info = DeviceInfo(
+        identifiers={(DOMAIN, "system")}, name=NAME, manufacturer=NAME, model="System"
+    )
+
+    def __init__(self, coordinator: CozyNomicsCoordinator) -> None:
+        self._coordinator = coordinator
+        self._attr_is_on = False
+        self._restore: float | None = None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {ATTR_RESTORE_SETPOINT: self._restore}
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None and last.state == "on":
+            # Still away after a restart: the thermostat was lowered already.
+            self._attr_is_on = True
+            self._restore = last.attributes.get(ATTR_RESTORE_SETPOINT)
+            self._coordinator.away = True
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        if self._attr_is_on:
+            return
+        self._attr_is_on = True
+        self.async_write_ha_state()
+        self._restore = await self._coordinator.async_set_away(True)
+        self.async_write_ha_state()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        if not self._attr_is_on:
+            return
+        self._attr_is_on = False
+        restore, self._restore = self._restore, None
+        self.async_write_ha_state()
+        await self._coordinator.async_set_away(False, restore)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: CozyNomicsConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+) -> None:
+    async_add_entities([CozyNomicsAwaySwitch(entry.runtime_data.coordinator)])

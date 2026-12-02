@@ -240,7 +240,8 @@
               "min_off_minutes": "Burner off for at least",
               "flow_refresh_seconds": "Rewrite the flow temperature every",
               "radiator_base_opening": "Radiator base under the AC",
-              "boiler_off_above": "Keep the boiler off above"
+              "boiler_off_above": "Keep the boiler off above",
+              "away_setpoint": "Thermostat while away"
             },
             "data_description": {
               "standby_setpoint": "Thermostat setpoint only: what it is set to while no room needs boiler heat. Leave empty to return to the setpoint it had before CozyNomics raised it, so your own setting and schedule stay in charge.",
@@ -256,7 +257,8 @@
               "min_off_minutes": "Flow temperature only: once it stops, it stays off at least this long.",
               "flow_refresh_seconds": "Flow temperature only: keep this well below the device's own timeout (900 s on a Plugwise Emma), after which it takes back control.",
               "radiator_base_opening": "In Auto, a room with both an AC and controlled radiator valves is heated by the AC, with its valves held this far open as a base. Radiator heat lingers after the AC stops. 0 turns this off. Rooms can set their own.",
-              "boiler_off_above": "For rooms with a manual radiator, which the boiler heats whether they need it or not. While such a room is warmer than this, CozyNomics doesn't ask the boiler for heat and rooms that still need heat use their AC. The boiler's own thermostat calling for its own room still fires it. Empty means no limit; rooms can set their own."
+              "boiler_off_above": "For rooms with a manual radiator, which the boiler heats whether they need it or not. While such a room is warmer than this, CozyNomics doesn't ask the boiler for heat and rooms that still need heat use their AC. The boiler's own thermostat calling for its own room still fires it. Empty means no limit; rooms can set their own.",
+              "away_setpoint": "While the Away switch is on, the boiler's own thermostat is set to this, and back to its own setpoint when Away ends. Empty leaves it alone."
             }
           }
         }
@@ -449,6 +451,13 @@
       "options": {
         "standby": "Frost standby",
         "off": "Off"
+      }
+    }
+  },
+  "entity": {
+    "switch": {
+      "away": {
+        "name": "Away"
       }
     }
   }

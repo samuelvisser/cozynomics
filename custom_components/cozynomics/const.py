@@ -38,7 +38,12 @@ LEGACY_STORAGE_KEY = f"{DOMAIN}.config"
 LEGACY_STORAGE_VERSION = 1
 
 # Entity platforms this integration provides
-PLATFORMS: list[Platform] = [Platform.CLIMATE, Platform.SENSOR, Platform.BINARY_SENSOR]
+PLATFORMS: list[Platform] = [
+    Platform.CLIMATE,
+    Platform.SENSOR,
+    Platform.BINARY_SENSOR,
+    Platform.SWITCH,
+]
 
 # Room modes
 MODE_OFF = "off"
@@ -159,6 +164,9 @@ DEFAULT_BOILER: dict = {
     # above this (°C), CozyNomics doesn't ask the boiler for heat. Rooms can
     # set their own. None = no limit.
     "boiler_off_above": None,
+    # While Away is on (away.py), the boiler's own thermostat is set to this
+    # (°C), and back to what it had when Away ends. None = left alone.
+    "away_setpoint": None,
     # The one entity every protocol needs: what CozyNomics will eventually
     # turn heat on/off through and send a setpoint to (an OpenTherm Gateway
     # or Plugwise Emma/Anna climate entity in external-control mode, a plain
