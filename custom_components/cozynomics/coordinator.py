@@ -40,6 +40,7 @@ from homeassistant.util import dt as dt_util
 from . import reasoning
 from .config_model import RuntimeConfig
 from .const import (
+    VALVE_CONTROL_POSITION,
     COORDINATOR_UPDATE_INTERVAL_SECONDS,
     DIRECTION_COOL,
     DIRECTION_HEAT,
@@ -67,6 +68,7 @@ from .heaters import heater_available
 from .coast import DEFAULT_COAST_MINUTES, RoomTrend, will_coast_to
 from .manual_radiator import RadiatorAdvisor
 from .overrides import KIND_AC, KIND_HEATER, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
+from .valves import find_position_control
 from .roomtemp import room_current
 from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
 from .windows import RoomWindow, WindowSettings
@@ -849,7 +851,20 @@ class CozyNomicsCoordinator:
 
             self._check_full_blast(room, general)
 
-            if override := self.overrides.get(room_id):
+            override = self.overrides.get(room_id)
+            # A radiator valve set by hand under position control: its
+            # setpoint became the room's, and CozyNomics heats the room with
+            # its radiators only, still setting how far the valves open.
+            radiator_pin = (
+                override is not None
+                and override.kind == KIND_VALVE
+                and override.mode != "off"
+                and not override.helpers
+                and (room.get("valve_control") or boiler.get("valve_control"))
+                == VALVE_CONTROL_POSITION
+                and find_position_control(hass, override.device) is not None
+            )
+            if override is not None and not radiator_pin:
                 self._calling[room_id] = None
                 decision.target = _room_target(hass, room)
                 decision.current = _room_current(hass, room)
@@ -1009,6 +1024,12 @@ class CozyNomicsCoordinator:
                     _LOGGER.info(
                         "%s: house heat source %s set aside, %s", room_id, house, fallback
                     )
+            if radiator_pin:
+                source_pref = MODE_BOILER
+                forced_by = (
+                    f"{_friendly_name(hass, override.device)} was set by hand, "
+                    "so heat comes from"
+                )
             has_radiator = radiator_wired and room_can_use_boiler
             decision.mode = source_pref  # the effective mode, for the Arbitrator and sensors
 

@@ -131,6 +131,12 @@ the AC's remote or the valve's knob. CozyNomics notices, and:
   target from anywhere else (a schedule, the Home app, a dashboard), or the
   room is switched off. Then CozyNomics is in charge again.
 
+A radiator valve under position control is the exception to "alone": its
+setpoint becomes the room's target and the room heats with its radiators
+only, but CozyNomics still sets how far they open, and closes them once
+the room is warm (frost standby, or fully off for a room set to Off). The
+valve's own temperature regulation is never used then.
+
 The room's reasoning sensor says when a room is following a device set by
 hand.
 

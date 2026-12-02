@@ -610,14 +610,33 @@ class Drivers:
             else:
                 opening = valve_opening(decision.target, room_temp, boiler)
             room_wants_heat, room_opening = wants_heat, opening
+            # A valve set by hand, with helpers: under position control the
+            # room's radiators still heat to its target by opening.
+            valve_leads = (
+                decision.pinned_device in decision.radiator_entities
+                and _is_on(hass, decision.pinned_device)
+                and control == VALVE_CONTROL_POSITION
+                and find_position_control(hass, decision.pinned_device) is not None
+            )
+            if valve_leads:
+                room_wants_heat = (
+                    decision.target is not None
+                    and room_temp is not None
+                    and room_temp < decision.target
+                )
+                room_opening = (
+                    valve_opening(decision.target, room_temp, boiler) if room_wants_heat else 0.0
+                )
             for valve in decision.radiator_entities:
                 # Following a device set by hand: only its helpers heat.
                 wants_heat, opening = (
                     (False, 0.0)
-                    if decision.pinned_device and valve not in decision.helper_devices
+                    if decision.pinned_device
+                    and not valve_leads
+                    and valve not in decision.helper_devices
                     else (room_wants_heat, room_opening)
                 )
-                if valve == decision.pinned_device:
+                if valve == decision.pinned_device and not valve_leads:
                     # Set by hand: it regulates itself on the setpoint it was
                     # given, so any opening CozyNomics held is let go.
                     if held := find_position_control(hass, valve):

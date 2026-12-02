@@ -139,14 +139,18 @@ async def test_a_second_device_by_hand_helps_the_first(
     await hass.async_block_till_done()
     assert coordinator.overrides == {}
 
-    # The valve knob turned up to 22.5: the radiator alone serves the room.
+    # The valve knob turned up to 22.5: the radiators alone serve the room,
+    # and CozyNomics still sets how far they open.
+    services.clear()
     _valve(hass, action="heating", target=22.5)
     await hass.async_block_till_done()
     _thermostat(hass, 22.5)  # the room follows the valve
-    services.clear()
     await _run(hass, coordinator)
     assert coordinator.overrides["room"].device == VALVE
-    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
+    assert {"entity_id": AC, "hvac_mode": "off"} in services.to("climate.set_hvac_mode", AC)
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "boiler" and "set by hand" in decision.note
+    assert services.to("climate.set_temperature", VALVE)[-1]["temperature"] == 35
     _ac(hass, "off", 21)
     await hass.async_block_till_done()
 
@@ -160,7 +164,8 @@ async def test_a_second_device_by_hand_helps_the_first(
     decision = coordinator.room_decisions["room"]
     assert decision.pinned_device == VALVE and decision.helper_devices == [AC]
     assert services.to("climate.set_temperature", AC) == [{"entity_id": AC, "temperature": 23.0}]
-    assert services.to("climate.set_temperature", VALVE) == []  # the valve is left as set
+    # Still on position control: pushed open, not left to regulate itself.
+    assert all(c["temperature"] == 35 for c in services.to("climate.set_temperature", VALVE))
     assert "leads" in decision.reason and "helping now" in decision.reason
     _ac(hass, "heat", 23)  # CozyNomics' own setting confirmed
     await hass.async_block_till_done()
@@ -215,3 +220,31 @@ async def test_switching_the_leading_device_off_hands_the_lead_on(
     await hass.async_block_till_done()
     override = coordinator.overrides["room"]
     assert override.device == AC and override.helpers == []
+
+
+async def test_a_valve_set_by_hand_stays_on_position_control(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """Its setpoint becomes the room's; the radiators heat by opening, and
+    close once the room is warm, as with any other target."""
+    from .test_decision_loop import _hybrid_room, _thermostat
+
+    coordinator = await _hybrid_room(hass)
+    await _run(hass, coordinator)
+    _ac(hass, "heat", 21)
+    await hass.async_block_till_done()
+
+    _valve(hass, action="heating", target=22.0)
+    await hass.async_block_till_done()
+    _thermostat(hass, 22.0)
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "boiler" and decision.direction == "heat"
+    assert services.to("climate.set_temperature", VALVE)[-1]["temperature"] == 35
+
+    services.clear()
+    _room_temp(hass, 22.1)
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].direction is None
+    assert services.to("climate.set_temperature", VALVE)[-1]["temperature"] != 35
+    assert coordinator.overrides["room"].device == VALVE  # still held until the schedule
