@@ -73,9 +73,8 @@ BOILER_PROTOCOL_GENERIC = "generic"
 BOILER_PROTOCOLS = [BOILER_PROTOCOL_OPENTHERM, BOILER_PROTOCOL_GENERIC]
 
 # How CozyNomics turns room demand into the boiler firing. Each strategy is a
-# driver in drivers.py (`BOILER_DEMAND_DRIVERS`); adding one (say, direct flow
-# temperature control once Plugwise's External Control is unlocked, or an
-# OpenTherm gateway) is adding an id here and a driver there.
+# driver in drivers.py (`BOILER_DEMAND_DRIVERS`); adding one is adding an id
+# here and a driver there.
 #   * hvac_mode: the boiler's climate entity is a master switch kept in
 #     "heat"; something else (a gateway aggregating radiator valves) decides
 #     when the flame actually fires.
@@ -85,9 +84,20 @@ BOILER_PROTOCOLS = [BOILER_PROTOCOL_OPENTHERM, BOILER_PROTOCOL_GENERIC]
 #     that setpoint while any room needs boiler heat and drops it to a
 #     standby setpoint otherwise. If CozyNomics stops, the thermostat keeps
 #     its last setpoint and keeps the house heated on its own.
+#   * flow_setpoint: CozyNomics asks the boiler for a flow temperature
+#     through a number entity (a Plugwise Emma or Anna with External Control:
+#     `number.*_external_heat_demand`, or an OpenTherm gateway's control
+#     setpoint) while rooms need heat, and 0 otherwise, which hands the
+#     boiler back to its own thermostat. The value is rewritten well within
+#     the device's timeout, so if CozyNomics stops, the thermostat takes over.
 BOILER_DEMAND_HVAC_MODE = "hvac_mode"
 BOILER_DEMAND_THERMOSTAT_SETPOINT = "thermostat_setpoint"
-BOILER_DEMAND_STRATEGIES = [BOILER_DEMAND_HVAC_MODE, BOILER_DEMAND_THERMOSTAT_SETPOINT]
+BOILER_DEMAND_FLOW_SETPOINT = "flow_setpoint"
+BOILER_DEMAND_STRATEGIES = [
+    BOILER_DEMAND_HVAC_MODE,
+    BOILER_DEMAND_THERMOSTAT_SETPOINT,
+    BOILER_DEMAND_FLOW_SETPOINT,
+]
 
 # How CozyNomics drives smart radiator valves.
 #   thermostatic: the valve gets the room's target and regulates itself.
@@ -121,6 +131,16 @@ DEFAULT_BOILER: dict = {
     # and never opens less than `valve_min_opening` while the room calls.
     "valve_full_open_below": 1.0,
     "valve_min_opening": 20,
+    # flow_setpoint only: the number entity that takes the flow temperature,
+    # the flow temperature asked for while rooms need heat, how long the
+    # burner stays on or off at least (External Control switches off the
+    # thermostat's own anti-cycling), and how often the value is rewritten
+    # (well within the device's timeout; Plugwise's default is 900 s).
+    "flow_entity": None,
+    "flow_setpoint": 55.0,
+    "min_on_minutes": 10.0,
+    "min_off_minutes": 10.0,
+    "flow_refresh_seconds": 300.0,
     # The one entity every protocol needs: what CozyNomics will eventually
     # turn heat on/off through and send a setpoint to (an OpenTherm Gateway
     # or Plugwise Emma/Anna climate entity in external-control mode, a plain
@@ -164,6 +184,18 @@ DEFAULT_GENERAL: dict = {
     # Behavioural defaults, inherited by rooms unless overridden
     "default_comfort_band": 0.4,
     "default_window_override_minutes": 120,
+    # Open windows (see windows.py).
+    "default_window_open_delay": 30,
+    "default_window_close_delay": 60,
+    "default_window_drop_rate": 3.0,
+    "default_window_drop_min": 1.0,
+    "default_window_drop_max_minutes": 30,
+    # A temperature sensor that hasn't reported for this long is left out of
+    # its room's temperature (0 = never). See roomtemp.py.
+    "sensor_max_age_minutes": 180,
+    # Heating that doesn't warm the room (see coordinator.HeatingCheck).
+    "heating_check_minutes": 60,
+    "heating_check_rise": 0.3,
     # History: from when recorded data counts fully (an ISO date; empty means
     # the first midnight after CozyNomics was added), and how long older data
     # keeps helping. See history.TrustPolicy.

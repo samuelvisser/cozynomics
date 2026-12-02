@@ -32,6 +32,7 @@ import logging
 from typing import Any
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     ATTR_PRESET_MODE,
     ClimateEntity,
     ClimateEntityFeature,
@@ -64,7 +65,7 @@ from .const import (
 )
 from .coordinator import CozyNomicsCoordinator
 from .device_control import DeviceControlManager
-from .roomtemp import TemperatureSource, room_sources, room_temperature
+from .roomtemp import TemperatureSource, room_max_age, room_sources, room_temperature
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -131,6 +132,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._attr_preset_mode = MODE_AUTO
         self._attr_preset_modes: list[str] = [MODE_AUTO]
         self._sources: list[TemperatureSource] = []
+        self._max_age = None
         self._remove_temp_tracker = None
         self._attr_hvac_action = HVACAction.OFF
         self.update_room(room, write_state=False)
@@ -154,6 +156,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         if self._attr_preset_mode not in presets:
             self._attr_preset_mode = MODE_AUTO
 
+        self._max_age = room_max_age(room)
         sources = room_sources(room)
         if sources != self._sources:
             self._sources = sources
@@ -182,7 +185,9 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
     def _read_current_temp(self) -> None:
         """The room's blended temperature (see roomtemp.py)."""
         self._attr_current_temperature = (
-            room_temperature(self.hass, self._sources) if self.hass is not None else None
+            room_temperature(self.hass, self._sources, self._max_age)
+            if self.hass is not None
+            else None
         )
 
     @property
@@ -258,6 +263,8 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         await super().async_will_remove_from_hass()
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
+        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+            await self.async_set_hvac_mode(HVACMode(hvac_mode))
         temperature = kwargs.get(ATTR_TEMPERATURE)
         if temperature is None:
             return

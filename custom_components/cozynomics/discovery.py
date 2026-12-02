@@ -16,7 +16,11 @@ import logging
 import re
 from typing import Any
 
-from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_FRIENDLY_NAME, ATTR_UNIT_OF_MEASUREMENT
+from homeassistant.const import (
+    ATTR_DEVICE_CLASS,
+    ATTR_FRIENDLY_NAME,
+    ATTR_UNIT_OF_MEASUREMENT,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -185,7 +189,9 @@ def _classify(hass: HomeAssistant, entity_id: str) -> list[tuple[str, int, str]]
         hits.append((ROLE_WINDOW, 50, "Cover reports open/closed"))
 
     # --- Radiators / TRVs -------------------------------------------------
-    if domain in ("climate", "valve", "number", "switch"):
+    # Only the valve's climate entity: its switches and numbers (child lock,
+    # opening degree) share the valve's name but aren't radiators.
+    if domain == "climate":
         if hint(_RADIATOR_HINTS):
             hits.append((ROLE_RADIATOR, 85, "Name suggests a radiator or valve"))
         elif domain == "climate":

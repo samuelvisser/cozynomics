@@ -27,6 +27,7 @@ from homeassistant.util import slugify
 from . import discovery, roomtemp
 from .config_model import room_id_for
 from .const import (
+    BOILER_DEMAND_FLOW_SETPOINT,
     BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
     DEFAULT_BOILER,
@@ -82,6 +83,7 @@ GENERAL_SECTIONS = (
     Section("gas", collapsed=False),
     Section("electricity", collapsed=False),
     Section("defaults"),
+    Section("windows"),
     Section("history"),
 )
 GENERAL_FIELDS: tuple[Field, ...] = (
@@ -107,6 +109,22 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["default_comfort_band"]),
     Field("default_window_override_minutes", number(0, 1440, 1, "min"), section="defaults",
           default=DEFAULT_GENERAL["default_window_override_minutes"]),
+    Field("sensor_max_age_minutes", number(0, 1440, 5, "min"), section="defaults",
+          default=DEFAULT_GENERAL["sensor_max_age_minutes"]),
+    Field("heating_check_minutes", number(0, 480, 5, "min"), section="defaults",
+          default=DEFAULT_GENERAL["heating_check_minutes"]),
+    Field("heating_check_rise", number(0.1, 3, 0.1, "°C"), section="defaults",
+          default=DEFAULT_GENERAL["heating_check_rise"]),
+    Field("default_window_open_delay", number(0, 3600, 5, "s"), section="windows",
+          default=DEFAULT_GENERAL["default_window_open_delay"]),
+    Field("default_window_close_delay", number(0, 3600, 5, "s"), section="windows",
+          default=DEFAULT_GENERAL["default_window_close_delay"]),
+    Field("default_window_drop_rate", number(0.5, 20, 0.5, "°C/h"), section="windows",
+          default=DEFAULT_GENERAL["default_window_drop_rate"]),
+    Field("default_window_drop_min", number(0.2, 5, 0.1, "°C"), section="windows",
+          default=DEFAULT_GENERAL["default_window_drop_min"]),
+    Field("default_window_drop_max_minutes", number(5, 240, 5, "min"), section="windows",
+          default=DEFAULT_GENERAL["default_window_drop_max_minutes"]),
     Field("data_trusted_from", DATE, section="history"),
     Field("learning_days", number(0, 1095, 1, "d"), section="history",
           default=DEFAULT_GENERAL["learning_days"]),
@@ -137,6 +155,15 @@ BOILER_FIELDS: tuple[Field, ...] = (
           required=True, default=DEFAULT_BOILER["valve_full_open_below"]),
     Field("valve_min_opening", number(0, 100, 5, "%"), section="demand",
           required=True, default=DEFAULT_BOILER["valve_min_opening"]),
+    Field("flow_entity", entity(["number", "input_number"]), section="demand"),
+    Field("flow_setpoint", number(20, 90, 1, "°C"), section="demand", required=True,
+          default=DEFAULT_BOILER["flow_setpoint"]),
+    Field("min_on_minutes", number(0, 60, 1, "min"), section="demand", required=True,
+          default=DEFAULT_BOILER["min_on_minutes"]),
+    Field("min_off_minutes", number(0, 60, 1, "min"), section="demand", required=True,
+          default=DEFAULT_BOILER["min_off_minutes"]),
+    Field("flow_refresh_seconds", number(30, 3600, 30, "s"), section="demand", required=True,
+          default=DEFAULT_BOILER["flow_refresh_seconds"]),
     Field("flame_entity", entity("binary_sensor"), section="telemetry"),
     Field("water_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
     Field("return_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
@@ -166,7 +193,12 @@ def _validate_general(values: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _validate_boiler(values: Mapping[str, Any]) -> dict[str, str]:
-    if values.get("enabled") and not values.get("climate_entity"):
+    if not values.get("enabled"):
+        return {}
+    if values.get("demand_strategy") == BOILER_DEMAND_FLOW_SETPOINT:
+        if not values.get("flow_entity"):
+            return {"demand": "flow_entity_required"}
+    elif not values.get("climate_entity"):
         return {"climate_entity": "boiler_entity_required"}
     return {}
 
@@ -324,6 +356,7 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("thermostat_entity", entity(["climate", "number", "input_number"])),
     Field("temperature_entities", entity(["sensor", "climate"], multiple=True)),
     Field("window_entities", WINDOW_SENSORS),
+    Field("window_drop_detection", TOGGLE, required=True, default=False),
     Field("ac_entities", entity("climate", multiple=True)),
     Field("radiator_entities", entity("climate", multiple=True)),
     Field("manual_radiator", TOGGLE, required=True, default=False),
@@ -332,6 +365,8 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("ceiling_height", number(1, 10, 0.01, "m"), section="size"),
     Field("comfort_band", number(0.1, 3, 0.1, "°C"), section="advanced"),
     Field("window_override_minutes", number(0, 1440, 1, "min"), section="advanced"),
+    Field("window_open_delay", number(0, 3600, 5, "s"), section="advanced"),
+    Field("window_close_delay", number(0, 3600, 5, "s"), section="advanced"),
     Field("feed_valve_temperature", TOGGLE, section="advanced", required=True, default=True),
     Field("valve_control", choice([VALVE_CONTROL_INHERIT, *VALVE_CONTROLS], "room_valve_control"),
           section="advanced", required=True, default=VALVE_CONTROL_INHERIT),

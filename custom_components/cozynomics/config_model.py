@@ -144,6 +144,17 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         raw.get("default_window_override_minutes"),
         DEFAULT_GENERAL["default_window_override_minutes"],
     )
+    for key in (
+        "default_window_open_delay",
+        "default_window_close_delay",
+        "default_window_drop_rate",
+        "default_window_drop_min",
+        "default_window_drop_max_minutes",
+        "sensor_max_age_minutes",
+        "heating_check_minutes",
+        "heating_check_rise",
+    ):
+        general[key] = as_float(raw.get(key), DEFAULT_GENERAL[key])
     general["data_trusted_from"] = as_date(raw.get("data_trusted_from"))
     general["learning_days"] = as_int(raw.get("learning_days"), DEFAULT_GENERAL["learning_days"])
     return general
@@ -180,12 +191,17 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "valve_standby_temp",
         "valve_full_open_below",
         "valve_min_opening",
+        "flow_setpoint",
+        "min_on_minutes",
+        "min_off_minutes",
+        "flow_refresh_seconds",
     ):
         boiler[key] = as_float(raw.get(key), DEFAULT_BOILER[key])
     control = raw.get("valve_control")
     boiler["valve_control"] = control if control in VALVE_CONTROLS else DEFAULT_BOILER["valve_control"]
     for key in (
         "climate_entity",
+        "flow_entity",
         "flame_entity",
         "water_temp_entity",
         "return_temp_entity",
@@ -246,6 +262,10 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         # None means "inherit the house-wide default".
         "comfort_band": as_float(raw.get("comfort_band")),
         "window_override_minutes": as_int(raw.get("window_override_minutes")),
+        # None follows the house default (see windows.WindowSettings).
+        "window_open_delay": as_float(raw.get("window_open_delay")),
+        "window_close_delay": as_float(raw.get("window_close_delay")),
+        "window_drop_detection": bool(raw.get("window_drop_detection", False)),
         **room_size(raw),
     }
 
@@ -383,6 +403,8 @@ def build_config(entry: ConfigEntry) -> dict[str, Any]:
         else:
             _LOGGER.debug("Ignoring unknown subentry type %s", subentry.subentry_type)
     _resolve_ac_units(config)
+    for room in config["rooms"]:
+        room["sensor_max_age_minutes"] = config["general"]["sensor_max_age_minutes"]
     if config["general"]["data_trusted_from"] is None:
         config["general"]["data_trusted_from"] = default_trusted_from(entry)
     return config

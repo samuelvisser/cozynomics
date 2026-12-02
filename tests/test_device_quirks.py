@@ -74,3 +74,20 @@ async def test_setpoint_sensor_is_not_the_room_temperature(hass: HomeAssistant) 
         for entity_id in ("sensor.living_room_ac_setpoint", "sensor.living_room_thermostat_temperature")
     }
     assert score["sensor.living_room_thermostat_temperature"] > score["sensor.living_room_ac_setpoint"]
+
+
+async def test_only_a_valves_climate_entity_is_a_radiator(hass: HomeAssistant) -> None:
+    hass.states.async_set(
+        "climate.bathroom_radiator_valve",
+        "heat",
+        {"hvac_modes": ["off", "heat", "auto"], "friendly_name": "Bathroom radiator valve"},
+    )
+    for entity_id in (
+        "switch.bathroom_radiator_valve_child_lock",
+        "number.bathroom_radiator_valve_valve_opening_degree",
+    ):
+        hass.states.async_set(entity_id, "on", {"friendly_name": "Bathroom radiator valve"})
+        roles = {role for role, _, _ in discovery._classify(hass, entity_id)}
+        assert discovery.ROLE_RADIATOR not in roles
+    roles = {role for role, _, _ in discovery._classify(hass, "climate.bathroom_radiator_valve")}
+    assert discovery.ROLE_RADIATOR in roles

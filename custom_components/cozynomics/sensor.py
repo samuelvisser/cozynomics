@@ -44,7 +44,7 @@ from .const import (
 )
 from .coordinator import BoilerStatus, CozyNomicsCoordinator, RoomDecision
 from .history import TrustPolicy
-from .roomtemp import reading, room_sources, room_temperature
+from .roomtemp import reading, room_max_age, room_sources, room_temperature
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -286,7 +286,7 @@ class CozyNomicsRoomTemperatureSensor(SensorEntity):
         if self.hass is None:
             return
         sources = room_sources(self._room)
-        self._attr_native_value = room_temperature(self.hass, sources)
+        self._attr_native_value = room_temperature(self.hass, sources, room_max_age(self._room))
         self._attr_extra_state_attributes = {
             "sources": [
                 {

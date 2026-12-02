@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from homeassistant.core import (
@@ -53,6 +54,7 @@ from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available
 from .overrides import KIND_AC, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
 from .roomtemp import room_current
+from .windows import RoomWindow, WindowSettings
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -119,12 +121,38 @@ def _friendly_name(hass: HomeAssistant, entity_id: str) -> str:
     return (state.attributes.get("friendly_name") if state else None) or entity_id
 
 
-def _window_open(hass: HomeAssistant, room: dict) -> bool:
-    for entity_id in room.get("window_entities", []):
-        state = hass.states.get(entity_id)
-        if state is not None and state.state == "on":
-            return True
-    return False
+@dataclass
+class HeatingCheck:
+    """Whether heating (or cooling) actually changes a room's temperature.
+
+    While a room is being served, it should get warmer (or cooler) by
+    `heating_check_rise` within `heating_check_minutes`. If it doesn't, the
+    room is flagged: a valve that doesn't open, a boiler that doesn't fire,
+    an AC that has stopped, or a window nobody noticed. Each time the room
+    gets there, the clock starts again. Nothing is switched off for it; it
+    only asks a person to look.
+    """
+
+    direction: str
+    since: datetime
+    start: float
+
+    def problem(
+        self, now: datetime, current: float, minutes: float, rise: float
+    ) -> tuple[HeatingCheck | None, str | None]:
+        """This check, carried on or restarted, and the problem if any."""
+        sign = 1 if self.direction == DIRECTION_HEAT else -1
+        if (current - self.start) * sign >= rise:
+            return HeatingCheck(self.direction, now, current), None
+        elapsed = now - self.since
+        if elapsed < timedelta(minutes=minutes):
+            return self, None
+        verb = "heated" if self.direction == DIRECTION_HEAT else "cooled"
+        warmer = "warmer" if self.direction == DIRECTION_HEAT else "cooler"
+        return self, (
+            f"{verb} for {round(elapsed.total_seconds() / 60)} minutes but not getting "
+            f"{warmer} ({self.start:.1f}°C → {current:.1f}°C); check the devices and windows"
+        )
 
 
 class CozyNomicsCoordinator:
@@ -148,6 +176,8 @@ class CozyNomicsCoordinator:
         self.overrides: dict[str, ManualOverride] = {}
         self._device_rooms: dict[str, str] = {}
         self._unsub_devices = None
+        self._windows: dict[str, RoomWindow] = {}
+        self._heating_checks: dict[str, HeatingCheck] = {}
 
     async def async_setup(self) -> None:
         """Load what the drivers remember across restarts."""
@@ -275,12 +305,37 @@ class CozyNomicsCoordinator:
         previous = self.room_decisions
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
+        self._check_heating(config, decisions)
         self._served_by = {d.room_id: d.source for d in decisions}
         self._compute_reasoning(decisions)
         self.room_decisions = {d.room_id: d for d in decisions}
         contexts = self._fire_decision_events(previous, decisions)
         self.boiler_status = await self._drivers.async_drive(config, decisions, contexts)
         self._notify_listeners()
+
+    def _check_heating(self, config: dict, decisions: list[RoomDecision]) -> None:
+        general = config.get("general", {})
+        minutes = float(general.get("heating_check_minutes") or 0)
+        rise = float(general.get("heating_check_rise") or 0.3)
+        now = dt_util.utcnow()
+        for decision in decisions:
+            served = (
+                minutes > 0
+                and decision.source is not None
+                and decision.direction is not None
+                and decision.current is not None
+            )
+            check = self._heating_checks.get(decision.room_id)
+            if not served:
+                self._heating_checks.pop(decision.room_id, None)
+                continue
+            if check is None or check.direction != decision.direction:
+                self._heating_checks[decision.room_id] = HeatingCheck(
+                    decision.direction, now, decision.current
+                )
+                continue
+            check, decision.problem = check.problem(now, decision.current, minutes, rise)
+            self._heating_checks[decision.room_id] = check
 
     # -- Reasoning ------------------------------------------------------------
 
@@ -305,6 +360,9 @@ class CozyNomicsCoordinator:
                 manual_radiator_priority=decision.manual_radiator_priority,
                 pinned_device=decision.pinned_device,
             )
+            if decision.problem:
+                decision.blocked = True
+                decision.reason = f"{decision.reason} — {decision.problem}"
 
     # -- Logbook reasoning --------------------------------------------------
 
@@ -416,10 +474,24 @@ class CozyNomicsCoordinator:
                 decision.note = "no target or current temperature"
                 continue
 
-            if _window_open(hass, room):
+            window = self._windows.setdefault(room_id, RoomWindow())
+            now = dt_util.utcnow()
+            window.add_sample(now, current)
+            cause = window.update(
+                hass,
+                room.get("window_entities", []),
+                now,
+                WindowSettings.for_room(room, config.get("general", {})),
+                cooling=self._calling.get(room_id) == DIRECTION_COOL,
+            )
+            if cause is not None:
                 decision.window_open = True
                 self._calling[room_id] = None
-                decision.note = "window open"
+                decision.note = (
+                    "a window is open"
+                    if cause == "sensor"
+                    else "the temperature dropped suddenly, so a window is probably open"
+                )
                 continue
 
             band = room.get("comfort_band") or default_band

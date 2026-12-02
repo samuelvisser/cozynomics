@@ -31,6 +31,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    BOILER_DEMAND_FLOW_SETPOINT,
     BOILER_DEMAND_HVAC_MODE,
     BOILER_DEMAND_THERMOSTAT_SETPOINT,
     DIRECTION_COOL,
@@ -174,7 +175,8 @@ def fit_to_device(
 
 def boiler_available(hass: HomeAssistant, boiler: dict[str, Any]) -> bool:
     """Whether rooms can be routed to the boiler right now."""
-    entity_id = boiler.get("climate_entity")
+    flow = boiler.get("demand_strategy") == BOILER_DEMAND_FLOW_SETPOINT
+    entity_id = boiler.get("flow_entity" if flow else "climate_entity")
     if not (boiler.get("enabled") and entity_id):
         return False
     state = hass.states.get(entity_id)
@@ -261,9 +263,72 @@ class ThermostatSetpointDemand:
         await set_target(hass, entity_id, wanted, direction=DIRECTION_HEAT)
 
 
+class FlowSetpointDemand:
+    """CozyNomics asks the boiler for a flow temperature through a number
+    entity while rooms need heat, and for 0 otherwise.
+
+    0 hands the boiler back to its own thermostat (Plugwise External
+    Control), so does a value that isn't refreshed in time, so a stopped
+    CozyNomics never leaves the house unheated. While the value is set, the
+    thermostat's own anti-cycling is off, so the burner is held on for
+    `min_on_minutes` and off for `min_off_minutes` at least.
+    """
+
+    def __init__(self) -> None:
+        self._on = False
+        self._since: datetime | None = None
+        self._written: tuple[float, datetime] | None = None
+
+    def _wanted(self, now: datetime, demand: bool, boiler: dict[str, Any]) -> bool:
+        if demand == self._on:
+            return self._on
+        if self._since is not None:
+            hold = boiler["min_on_minutes"] if self._on else boiler["min_off_minutes"]
+            if (now - self._since).total_seconds() < float(hold) * 60:
+                return self._on
+        self._on, self._since = demand, now
+        return self._on
+
+    async def async_apply(
+        self, hass: HomeAssistant, boiler: dict[str, Any], status: BoilerStatus
+    ) -> None:
+        entity_id = boiler["flow_entity"]
+        if not boiler_available(hass, boiler):
+            self._written = None
+            return
+        now = dt_util.utcnow()
+        on = self._wanted(now, status.firing, boiler)
+        status.firing = on
+        value = float(boiler["flow_setpoint"]) if on else 0.0
+        status.setpoint = value
+        current = float_state(hass, entity_id)
+        stale = (
+            self._written is None
+            or self._written[0] != value
+            or (now - self._written[1]).total_seconds() >= float(boiler["flow_refresh_seconds"])
+        )
+        # 0 needs no refresh: lapsing hands control back just the same.
+        if (value == 0 and current == 0) or (value > 0 and not stale and current == value):
+            return
+        await self._set(hass, entity_id, value)
+        self._written = (value, now)
+
+    @staticmethod
+    async def _set(hass: HomeAssistant, entity_id: str, value: float) -> None:
+        domain = entity_id.split(".", 1)[0]
+        await hass.services.async_call(
+            domain,
+            "set_value",
+            {"entity_id": entity_id, "value": value},
+            blocking=False,
+            context=OWN_COMMANDS.context(),
+        )
+
+
 BOILER_DEMAND_DRIVERS: dict[str, Callable[[], BoilerDemandDriver]] = {
     BOILER_DEMAND_HVAC_MODE: HvacModeDemand,
     BOILER_DEMAND_THERMOSTAT_SETPOINT: ThermostatSetpointDemand,
+    BOILER_DEMAND_FLOW_SETPOINT: FlowSetpointDemand,
 }
 
 
@@ -560,11 +625,25 @@ class Drivers:
             if (state := hass.states.get(valve)) is not None
             and state.attributes.get("hvac_action") == "heating"
         ]
-        if not (status.enabled and boiler.get("climate_entity")):
+        flow = boiler.get("demand_strategy") == BOILER_DEMAND_FLOW_SETPOINT
+        if not (status.enabled and boiler.get("flow_entity" if flow else "climate_entity")):
             return status
 
         status.firing = bool(status.room_ids or status.valve_entities)
         strategy = boiler.get("demand_strategy", BOILER_DEMAND_HVAC_MODE)
+        if (
+            strategy != BOILER_DEMAND_THERMOSTAT_SETPOINT
+            and self._boiler_restore is not None
+            and boiler.get("climate_entity")
+        ):
+            # Moved away from raising the thermostat's setpoint: give it
+            # back the setpoint the household had.
+            await set_target(
+                hass, boiler["climate_entity"], self._boiler_restore, direction=DIRECTION_HEAT
+            )
+            self._boiler_demand.pop(BOILER_DEMAND_THERMOSTAT_SETPOINT, None)
+            self._boiler_restore = None
+            self._save()
         if strategy not in self._boiler_demand:
             self._boiler_demand[strategy] = BOILER_DEMAND_DRIVERS[strategy]()
             if hasattr(self._boiler_demand[strategy], "restore"):

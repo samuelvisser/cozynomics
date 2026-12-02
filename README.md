@@ -43,6 +43,9 @@ The architecture behind this, and the steps still to come, are in
 | Room temperature blended from all the room's sensors, calibrated per sensor | ✅ 0.3.1 |
 | A device changed by hand serves its room alone until the room's next target | ✅ 0.3.1 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
+| Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
+| Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
+| Boiler flow temperature (Plugwise External Control), with minimum on/off times | ✅ 0.3.1 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
@@ -126,6 +129,35 @@ and a target temperature: no fan, no swing, no dry. That makes it safe to
 share with HomeKit in place of the device's own entity. A change made through
 it is a change by hand, as described above.
 
+### Open windows
+
+A room pauses while a window is open, and its valves fall back to their
+standby temperature, so it stays frost-safe. Two ways to notice:
+
+- **Window sensors** (Window and door sensors in the room). A window counts
+  as open after it has been open for 30 s, so walking through a door doesn't
+  pause the room. Heating resumes once every window has been shut for 60 s.
+- **A sudden temperature drop**, for rooms without sensors: tick **Detect
+  open windows from a temperature drop**. Falling at 3 °C per hour or faster,
+  by at least 1 °C over the last 15 minutes, pauses the room until the
+  temperature stops falling, or for 30 minutes at most. Rooms being cooled
+  are left out.
+
+After a window has been open for 2 hours the room is heated again anyway. All
+of these are house-wide settings under **Open windows** in the options; the
+delays and the 2 hours can also be set per room.
+
+### Safety checks
+
+- **Silent sensors.** A temperature sensor that hasn't reported for 3 hours
+  is left out of its room's temperature, so a sensor with a flat battery
+  can't keep a room heating on its last reading. With no sensor left, the
+  room stops calling and its valves go to standby.
+- **Heating that doesn't warm the room.** A room that is heated (or cooled)
+  for an hour without getting 0.3 °C warmer (or cooler) is flagged: its
+  attention sensor turns on and its reasoning says what's wrong. Nothing is
+  switched off for it. Both numbers are in the options.
+
 To change a room later, open it from the integration page and choose
 **Reconfigure**. Changes apply right away, without a restart.
 
@@ -175,6 +207,20 @@ the boiler's demand strategy:
 
 The thermostat's own room is heated whenever the boiler fires, so give that
 room a radiator valve too, or the highest setpoint is what bounds it.
+
+### Boilers with a flow temperature input (Plugwise External Control, OpenTherm)
+
+With **Set the boiler's flow temperature**, CozyNomics writes a flow
+temperature (55 °C by default) to a number entity while rooms need heat, and 0
+when they don't. On a Plugwise Emma or Anna with External Control that number
+is `number.<thermostat>_external_heat_demand`. 0 hands the boiler back to the
+thermostat, and so does a value that isn't rewritten in time (900 s by
+default on the thermostat), so if CozyNomics stops, the thermostat heats the
+house on its own again. CozyNomics rewrites it every 5 minutes. External
+Control switches off the thermostat's own anti-cycling, so CozyNomics keeps
+the burner on and off for at least 10 minutes each. The thermostat's own
+setpoint is left alone; switching to this strategy from **Raise the
+thermostat's setpoint** puts back the setpoint it had.
 
 ### Radiator valves
 
@@ -358,6 +404,7 @@ drivers.py        AC, radiator valve and boiler drivers; boiler demand strategie
 valves.py         external temperature inputs on radiator valves
 roomtemp.py       a room's temperature, blended and calibrated from its sensors
 overrides.py      telling a person's device change from CozyNomics' own
+windows.py        open windows from sensors and from a sudden temperature drop
 history.py        reads history: trusted data from the trusted-from date, backfill before it
 backfill/         older data Home Assistant already has, weighted below trusted data
 samples.py        the shapes history is passed around in
@@ -376,7 +423,8 @@ change. Each cycle, per room:
 
 1. **Comfort band.** Compares the thermostat's target with the room's
    temperature, with hysteresis so a room doesn't chatter at the band's edge.
-2. **Window pause.** Any open window pauses the room.
+2. **Window pause.** An open window, or a sudden temperature drop, pauses
+   the room (see "Open windows").
 3. **Source routing.** Boiler or AC. The thermostat's preset (`ac`, `boiler`,
    `auto`) wins; otherwise the room's configured mode decides. In `auto`, heat
    prefers the boiler when the room has a radiator and cooling is always AC.

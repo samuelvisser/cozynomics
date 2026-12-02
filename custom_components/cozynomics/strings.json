@@ -47,11 +47,17 @@
             "name": "Room defaults",
             "data": {
               "default_comfort_band": "Comfort band",
-              "default_window_override_minutes": "Window override timeout"
+              "default_window_override_minutes": "Heat again after a window is open for",
+              "sensor_max_age_minutes": "Ignore temperature sensors silent for",
+              "heating_check_minutes": "Check heating after",
+              "heating_check_rise": "Heating should warm a room by at least"
             },
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
-              "default_window_override_minutes": "How long climate may be forced on while a window is open."
+              "default_window_override_minutes": "After a window has been open this long, the room is heated or cooled again anyway. 0 keeps it paused while the window is open.",
+              "sensor_max_age_minutes": "A sensor that hasn't reported for this long is left out of its room's temperature, so a dead battery can't keep a room heating. 0 never ignores one.",
+              "heating_check_minutes": "How long a room may be heated without getting warmer before CozyNomics flags it. 0 turns the check off.",
+              "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
           "history": {
@@ -63,6 +69,23 @@
             "data_description": {
               "data_trusted_from": "From this day on, the sensors CozyNomics uses are recorded and their data counts fully. Leave empty for the day after CozyNomics was added.",
               "learning_days": "Older data from Home Assistant helps CozyNomics from day one, but counts for less and fades out over this many days as its own data builds up. 0 uses only data from the date above."
+            }
+          },
+          "windows": {
+            "name": "Open windows",
+            "data": {
+              "default_window_open_delay": "Pause after a window is open for",
+              "default_window_close_delay": "Resume after windows are closed for",
+              "default_window_drop_rate": "Temperature drop that means an open window",
+              "default_window_drop_min": "Smallest drop that counts",
+              "default_window_drop_max_minutes": "Pause on a drop for at most"
+            },
+            "data_description": {
+              "default_window_open_delay": "So walking through a door doesn't pause the room.",
+              "default_window_close_delay": "So the air settles before heating or cooling starts again.",
+              "default_window_drop_rate": "For rooms with open window detection by temperature: falling this fast, in °C per hour, pauses the room.",
+              "default_window_drop_min": "The drop must also be at least this big, so a sensor's rounding doesn't count as one.",
+              "default_window_drop_max_minutes": "The pause ends when the temperature stops falling, or after this long."
             }
           }
         }
@@ -131,11 +154,17 @@
             "name": "Room defaults",
             "data": {
               "default_comfort_band": "Comfort band",
-              "default_window_override_minutes": "Window override timeout"
+              "default_window_override_minutes": "Heat again after a window is open for",
+              "sensor_max_age_minutes": "Ignore temperature sensors silent for",
+              "heating_check_minutes": "Check heating after",
+              "heating_check_rise": "Heating should warm a room by at least"
             },
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
-              "default_window_override_minutes": "How long climate may be forced on while a window is open."
+              "default_window_override_minutes": "After a window has been open this long, the room is heated or cooled again anyway. 0 keeps it paused while the window is open.",
+              "sensor_max_age_minutes": "A sensor that hasn't reported for this long is left out of its room's temperature, so a dead battery can't keep a room heating. 0 never ignores one.",
+              "heating_check_minutes": "How long a room may be heated without getting warmer before CozyNomics flags it. 0 turns the check off.",
+              "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
           "history": {
@@ -147,6 +176,23 @@
             "data_description": {
               "data_trusted_from": "From this day on, the sensors CozyNomics uses are recorded and their data counts fully. Leave empty for the day after CozyNomics was added.",
               "learning_days": "Older data from Home Assistant helps CozyNomics from day one, but counts for less and fades out over this many days as its own data builds up. 0 uses only data from the date above."
+            }
+          },
+          "windows": {
+            "name": "Open windows",
+            "data": {
+              "default_window_open_delay": "Pause after a window is open for",
+              "default_window_close_delay": "Resume after windows are closed for",
+              "default_window_drop_rate": "Temperature drop that means an open window",
+              "default_window_drop_min": "Smallest drop that counts",
+              "default_window_drop_max_minutes": "Pause on a drop for at most"
+            },
+            "data_description": {
+              "default_window_open_delay": "So walking through a door doesn't pause the room.",
+              "default_window_close_delay": "So the air settles before heating or cooling starts again.",
+              "default_window_drop_rate": "For rooms with open window detection by temperature: falling this fast, in °C per hour, pauses the room.",
+              "default_window_drop_min": "The drop must also be at least this big, so a sensor's rounding doesn't count as one.",
+              "default_window_drop_max_minutes": "The pause ends when the temperature stops falling, or after this long."
             }
           }
         }
@@ -187,7 +233,12 @@
               "valve_standby_temp": "Valve standby temperature",
               "valve_control": "How radiator valves are driven",
               "valve_full_open_below": "Fully open at",
-              "valve_min_opening": "Smallest opening"
+              "valve_min_opening": "Smallest opening",
+              "flow_entity": "Flow temperature control",
+              "flow_setpoint": "Flow temperature",
+              "min_on_minutes": "Burner on for at least",
+              "min_off_minutes": "Burner off for at least",
+              "flow_refresh_seconds": "Rewrite the flow temperature every"
             },
             "data_description": {
               "standby_setpoint": "Thermostat setpoint only: what it is set to while no room needs boiler heat. Leave empty to return to the setpoint it had before CozyNomics raised it, so your own setting and schedule stay in charge.",
@@ -196,7 +247,12 @@
               "valve_standby_temp": "What smart radiator valves are set to while their room doesn't need boiler heat. Also their frost protection: a closed valve still opens below this.",
               "valve_control": "Thermostatic: each valve gets the room's target and regulates itself. Position: CozyNomics sets how far each valve opens, so only the rooms that need heat get hot water. Valves that can't take a position stay thermostatic.",
               "valve_full_open_below": "Position control: how far below its target a room must be for its valves to open fully. Closer to the target they open proportionally less.",
-              "valve_min_opening": "Position control: the least a valve opens while its room calls for heat, so water still flows."
+              "valve_min_opening": "Position control: the least a valve opens while its room calls for heat, so water still flows.",
+              "flow_entity": "Flow temperature only: the number that takes the boiler's flow temperature, such as a Plugwise thermostat's External heat demand (needs External Control) or an OpenTherm gateway's control setpoint.",
+              "flow_setpoint": "Flow temperature only: the water temperature asked for while rooms need heat.",
+              "min_on_minutes": "Flow temperature only: once the burner is asked to fire, it keeps firing at least this long, so it doesn't cycle on and off.",
+              "min_off_minutes": "Flow temperature only: once it stops, it stays off at least this long.",
+              "flow_refresh_seconds": "Flow temperature only: keep this well below the device's own timeout (900 s on a Plugwise Emma), after which it takes back control."
             }
           }
         }
@@ -205,7 +261,8 @@
     "error": {
       "price_entity_required": "Pick a price sensor, or choose a different price source.",
       "price_value_required": "Enter a fixed price, or choose a different price source.",
-      "boiler_entity_required": "Pick the boiler's climate entity, or turn off boiler management."
+      "boiler_entity_required": "Pick the boiler's climate entity, or turn off boiler management.",
+      "flow_entity_required": "Pick the number that takes the flow temperature, or choose another strategy."
     }
   },
   "config_subentries": {
@@ -246,7 +303,8 @@
             "ac_entities": "AC units",
             "radiator_entities": "Smart radiators",
             "manual_radiator": "Has a radiator that must be opened by hand",
-            "mode": "Heat source"
+            "mode": "Heat source",
+            "window_drop_detection": "Detect open windows from a temperature drop"
           },
           "data_description": {
             "thermostat_source": "Let CozyNomics create a thermostat for this room, or use one you already have.",
@@ -254,33 +312,38 @@
             "temperature_entities": "Everything in this room that measures its temperature: sensors, the AC, a radiator valve. The next step sets how much each counts. Leave empty to use the thermostat's own temperature.",
             "window_entities": "Climate pauses while any of these is open.",
             "manual_radiator": "CozyNomics then tells you when to open or close it.",
-            "mode": "Auto lets CozyNomics pick the cheapest source."
+            "mode": "Auto lets CozyNomics pick the cheapest source.",
+            "window_drop_detection": "Pauses the room when its temperature suddenly drops, as when a window is opened. For rooms without window sensors."
           },
           "sections": {
             "size": {
-            "name": "Room size",
-            "data": {
-              "floor_area": "Floor area",
-              "ceiling_height": "Ceiling height"
+              "name": "Room size",
+              "data": {
+                "floor_area": "Floor area",
+                "ceiling_height": "Ceiling height"
+              },
+              "data_description": {
+                "floor_area": "From a floor plan. Lets CozyNomics compare rooms and estimate how much heat or cooling each needs. For an open-plan room, include the open part (an open kitchen).",
+                "ceiling_height": "Leave empty for 2.5 m. With a sloped ceiling, use the average height."
+              }
             },
-            "data_description": {
-              "floor_area": "From a floor plan. Lets CozyNomics compare rooms and estimate how much heat or cooling each needs. For an open-plan room, include the open part (an open kitchen).",
-              "ceiling_height": "Leave empty for 2.5 m. With a sloped ceiling, use the average height."
-            }
-          },
-          "advanced": {
+            "advanced": {
               "name": "Advanced",
               "data": {
                 "comfort_band": "Comfort band",
-                "window_override_minutes": "Window override timeout",
+                "window_override_minutes": "Heat again after a window is open for",
                 "feed_valve_temperature": "Give radiator valves the room temperature",
-                "valve_control": "How this room's valves are driven"
+                "valve_control": "How this room's valves are driven",
+                "window_open_delay": "Pause after a window is open for",
+                "window_close_delay": "Resume after windows are closed for"
               },
               "data_description": {
                 "comfort_band": "Leave empty to use the house default.",
                 "window_override_minutes": "Leave empty to use the house default.",
                 "feed_valve_temperature": "For valves that accept an external reading (SONOFF TRVZB), so they regulate on this room's sensor instead of the warm radiator.",
-                "valve_control": "Follow the boiler settings, or choose for this room."
+                "valve_control": "Follow the boiler settings, or choose for this room.",
+                "window_open_delay": "Seconds. Leave empty to use the house default.",
+                "window_close_delay": "Seconds. Leave empty to use the house default."
               }
             }
           }
@@ -355,7 +418,8 @@
     "boiler_demand_strategy": {
       "options": {
         "hvac_mode": "Keep it in heat (a gateway decides)",
-        "thermostat_setpoint": "Raise the thermostat's setpoint"
+        "thermostat_setpoint": "Raise the thermostat's setpoint",
+        "flow_setpoint": "Set the boiler's flow temperature (External Control, OpenTherm)"
       }
     },
     "valve_control": {
