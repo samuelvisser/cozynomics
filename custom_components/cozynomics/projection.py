@@ -19,8 +19,15 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .const import SOURCE_AC, SOURCE_BOILER
-from .cost import price_outlook
-from .heat_yield import DaySummary, HeatYield
+from .cost import (
+    DEFAULT_AC_COP,
+    DEFAULT_BOILER_EFFICIENCY,
+    GAS_KWH_PER_M3,
+    prefers_gas,
+    price_outlook,
+    radiator_base,
+)
+from .heat_yield import MIN_DIFFERENCE, DaySummary, HeatYield
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,6 +44,8 @@ class Forecast:
     outside: float
     hours: int
     fetched: datetime
+    # Hour by hour: (start, °C). A daily forecast repeats its mean.
+    hourly: tuple[tuple[datetime, float], ...] = ()
 
 
 async def async_forecast(hass: HomeAssistant, weather_entity: str | None) -> Forecast | None:
@@ -58,7 +67,8 @@ async def async_forecast(hass: HomeAssistant, weather_entity: str | None) -> For
             _LOGGER.debug("No %s forecast from %s", kind, weather_entity, exc_info=True)
             continue
         entries = (response or {}).get(weather_entity, {}).get("forecast") or []
-        temps = []
+        temps: list[float] = []
+        hourly: list[tuple[datetime, float]] = []
         for entry in entries:
             when = dt_util.parse_datetime(str(entry.get("datetime", "")))
             if when is None or not now <= dt_util.as_utc(when) < now + timedelta(hours=24):
@@ -66,9 +76,14 @@ async def async_forecast(hass: HomeAssistant, weather_entity: str | None) -> For
             high, low = entry.get("temperature"), entry.get("templow")
             if high is None:
                 continue
-            temps.append((float(high) + float(low)) / 2 if kind == "daily" and low is not None else float(high))
+            value = (float(high) + float(low)) / 2 if kind == "daily" and low is not None else float(high)
+            temps.append(value)
+            hourly.append((dt_util.as_utc(when), value))
         if temps:
-            return Forecast(sum(temps) / len(temps), len(temps), now)
+            mean = sum(temps) / len(temps)
+            if kind == "daily":
+                hourly = [(now + timedelta(hours=h), mean) for h in range(24)]
+            return Forecast(mean, len(temps), now, tuple(sorted(hourly)))
     return None
 
 
@@ -143,4 +158,140 @@ def cost_overview(
         },
         "days": days,
         "coming_day": coming_day(heat_yield, forecast, prices),
+    }
+
+
+# -- What-if: the coming day under other preferences -------------------------------
+
+# The fixed estimates, as heat (kWh) per unit of fuel.
+_ESTIMATED_HEAT = {
+    SOURCE_BOILER: GAS_KWH_PER_M3 * DEFAULT_BOILER_EFFICIENCY,
+    SOURCE_AC: DEFAULT_AC_COP,
+}
+
+
+def effective_yields(heat_yield: HeatYield | None) -> tuple[dict[str, float], float, str] | None:
+    """Degree-hours per unit of fuel for gas and the AC, the free
+    degree-hours a day, and whether they are measured. Until both are
+    measured, the fixed efficiencies stand in, scaled to this house by what
+    its meters used on the recent heating days."""
+    if heat_yield is None:
+        return None
+    if SOURCE_BOILER in heat_yield.per_unit and SOURCE_AC in heat_yield.per_unit:
+        return dict(heat_yield.per_unit), heat_yield.free or 0.0, "measured"
+    heat = degree_hours = 0.0
+    for day in heat_yield.recent:
+        if day.degree_hours / 24 < MIN_DIFFERENCE:
+            continue
+        heat += sum(day.fuel.get(s, 0.0) * kwh for s, kwh in _ESTIMATED_HEAT.items())
+        degree_hours += day.degree_hours
+    if heat <= 0 or degree_hours <= 0:
+        return None
+    per_degree_hour = heat / degree_hours  # kWh of heat per degree-hour
+    return {s: kwh / per_degree_hour for s, kwh in _ESTIMATED_HEAT.items()}, 0.0, "estimated"
+
+
+@dataclass(frozen=True, slots=True)
+class HouseShares:
+    """How the heated volume splits by what can heat it."""
+
+    both: float  # an AC and controlled radiators
+    ac_only: float
+    radiator_only: float
+
+    @classmethod
+    def from_rooms(cls, rooms: list[dict[str, Any]]) -> HouseShares:
+        volumes = {"both": 0.0, "ac_only": 0.0, "radiator_only": 0.0}
+        for room in rooms:
+            volume = float(room.get("volume") or 1.0)
+            ac = bool(room.get("ac_entities"))
+            radiator = bool(room.get("radiator_entities"))
+            if ac and radiator:
+                volumes["both"] += volume
+            elif ac:
+                volumes["ac_only"] += volume
+            elif radiator or room.get("manual_radiator"):
+                volumes["radiator_only"] += volume
+        total = sum(volumes.values()) or 1.0
+        return cls(**{k: v / total for k, v in volumes.items()})
+
+
+def simulate(
+    forecast: Forecast,
+    inside: float,
+    yields: dict[str, float],
+    free_per_day: float,
+    prices: dict[str, float | None],
+    shares: HouseShares,
+    tuning: dict[str, float],
+) -> dict[str, Any] | None:
+    """The coming day hour by hour under `tuning`: cumulative cost, and the
+    choices CozyNomics would make.
+
+    A model, kept simple and stated: the heat a house needs follows the
+    degree-hours; rooms with only radiators use gas, rooms with only an AC
+    the AC; in a room with both, a radiator held at X % under the AC
+    supplies X % of that room's heat, and when gas is preferred, all of it.
+    """
+    gas_price, ac_price = prices.get(SOURCE_BOILER), prices.get(SOURCE_AC)
+    per_gas, per_ac = yields.get(SOURCE_BOILER), yields.get(SOURCE_AC)
+    if None in (gas_price, ac_price) or not per_gas or not per_ac or not forecast.hourly:
+        return None
+    gas_cost, ac_cost = gas_price / per_gas, ac_price / per_ac  # per degree-hour
+    ratio = ac_cost / gas_cost
+    value = tuning.get("radiator_value", 0.0)
+    gas_first = prefers_gas(ratio, value)
+    base = radiator_base(ratio, value)
+    gas_in_both = 1.0 if gas_first else base / 100
+    gas_share = shares.radiator_only + shares.both * gas_in_both
+    hours, cumulative, gas_total, ac_total = [], [], 0.0, 0.0
+    for start, outside in forecast.hourly:
+        need = max(0.0, inside - outside - free_per_day / 24)
+        gas_total += need * gas_share * gas_cost
+        ac_total += need * (1 - gas_share) * ac_cost
+        hours.append(start.isoformat())
+        cumulative.append(round(gas_total + ac_total, 3))
+    return {
+        "hours": hours,
+        "cost": cumulative,
+        "total": round(gas_total + ac_total, 2),
+        "gas": round(gas_total, 2),
+        "ac": round(ac_total, 2),
+        "ratio": round(ratio, 3),
+        "radiator_base": base,
+        "gas_first": gas_first,
+        "gas_share": round(gas_share, 3),
+    }
+
+
+def preview(
+    hass: HomeAssistant,
+    config: dict[str, Any],
+    heat_yield: HeatYield | None,
+    forecast: Forecast | None,
+    current: dict[str, float],
+    proposed: dict[str, float],
+) -> dict[str, Any]:
+    """The coming day under the current and the proposed preferences."""
+    effective = effective_yields(heat_yield)
+    if forecast is None or not forecast.hourly:
+        return {"available": False, "reason": "no weather forecast yet"}
+    if effective is None or heat_yield is None or not heat_yield.recent:
+        return {"available": False, "reason": "no days of gas and AC use measured yet"}
+    yields, free, basis = effective
+    general = config.get("general", {})
+    prices = {source: price_outlook(hass, general, fuel) for source, fuel in _FUEL.items()}
+    recent = heat_yield.recent[-INSIDE_FROM_DAYS:]
+    inside = sum(d.inside for d in recent) / len(recent)
+    shares = HouseShares.from_rooms(config.get("rooms", []))
+    now = simulate(forecast, inside, yields, free, prices, shares, current)
+    then = simulate(forecast, inside, yields, free, prices, shares, proposed)
+    if now is None or then is None:
+        return {"available": False, "reason": "gas and electricity prices are needed"}
+    return {
+        "available": True,
+        "basis": basis,
+        "inside": round(inside, 1),
+        "current": now,
+        "proposed": then,
     }

@@ -60,6 +60,7 @@ The architecture behind this, and the steps still to come, are in
 | Boiler guard: no boiler heat while a room with a manual radiator is warm enough | ✅ 0.3.1 |
 | Sidebar overview page: every room's setup and decision on one screen | ✅ 0.3.1 |
 | Sidebar page leads with cost: price gap, the coming day, the last 14 days | ✅ 0.4.0 |
+| Preferences on the sidebar page, previewed on the coming day's cost | ✅ 0.4.0 |
 | Away switch: everything off, boiler thermostat lowered, restored afterwards | ✅ 0.3.1 |
 | Manual radiators: one set-and-leave setting, revised at most weekly | ✅ 0.4.0 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
@@ -328,10 +329,14 @@ While the room calls, its valves are held a little open as a base: radiator
 warmth lingers after the AC stops and feels better than the AC alone.
 
 How far is not a setting: CozyNomics chooses it from what the AC's heat
-costs next to the boiler's over the coming day (`cost.radiator_base`). When
-the AC's heat costs 40 % of gas heat or less, the gap is too big and the
-valves stay shut. From there the base grows with the ratio, to 50 % once the
-AC's heat costs as much as gas heat. Without prices it is 30 %. Prices for
+costs next to the boiler's over the coming day (`cost.radiator_base`),
+weighed by one preference on the CozyNomics page, **Radiator warmth is worth
+more** (25 % by default): gas heat counts at its price minus that. The base
+follows the valued ratio smoothly, as its cube, so there is no threshold: it
+stays near shut while AC heat is far cheaper (a valued ratio of 0.5 gives
+about 10 %), opens as the two near each other (0.8 gives 50 %), and once
+radiator warmth, so valued, costs no more than the AC's, rooms with both heat
+with gas alone. Without prices the base is 30 %. Prices for
 the coming day come from the price sensor's forecast where it has one (Nord
 Pool, ENTSO-E, Tibber and the like), else today's price. The ratio itself is
 measured once there is enough data (see *What heat really costs*). A room's
@@ -575,7 +580,18 @@ over the coming day (measured or estimated, and the radiator base that
 follows), what the coming day will cost from the weather forecast if gas or
 the AC supplied all the heat, what heating cost each of the last 14 days at
 today's prices (with a table view), and how far the measurement is
-(`projection.py`). Below that, every room on one screen: its temperature and
+(`projection.py`).
+
+Then **Your preferences**: how CozyNomics weighs cost against comfort
+(`tuning.py`). These are preferences, not thresholds: each says what
+something is worth to you, and CozyNomics keeps deciding from the prices and
+measurements of the moment. Moving a slider previews the coming day hour by
+hour, the current projection and the new one as two lines, with the
+difference in cost, before you save. Hardware (rooms, the boiler, outdoor
+units) stays in Home Assistant's settings; preferences live here, stored by
+CozyNomics. Adding one is an entry in `tuning.SETTINGS`: the page draws it.
+
+Below that, every room on one screen: its temperature and
 target, what heats or cools it and why, and how
 it is set up (thermostat, ACs and their outdoor unit, radiators, windows,
 temperature sensors). Below that the boiler and the outdoor units. Tap a
@@ -741,7 +757,8 @@ coast.py          radiator rooms stop early when stored heat will finish the job
 heaters.py        electric space heaters: smart ones and smart plugs
 cost.py           what heat costs from each source, and the radiator base
 heat_yield.py     measuring what gas and AC electricity really buy
-projection.py     what heating cost lately and will cost the coming day
+projection.py     what heating cost lately, will cost the coming day, and what-if
+tuning.py         the preferences tuned on the CozyNomics page
 full_blast.py     setpoints past the limits: heat or cool at full for a while
 guard.py          keeping the boiler off while a room with a manual radiator is warm
 manual_radiator.py the set-and-leave setting for each manual radiator

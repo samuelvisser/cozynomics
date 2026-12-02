@@ -376,13 +376,16 @@ class CozyNomicsPanel extends HTMLElement {
   _render() {
     this._lastRender = Date.now();
     const content = this.shadowRoot.querySelector(".content");
-    if (this._error) {
-      content.innerHTML = `<div class="card"><div class="problem">${esc(this._error)}</div></div>`;
+    if (this._error || !this._data || !this._hass) {
+      this._tuningBuilt = false;
+      content.innerHTML = this._error
+        ? `<div class="card"><div class="problem">${esc(this._error)}</div></div>`
+        : `<div class="dim pad">Loading…</div>`;
       return;
     }
-    if (!this._data || !this._hass) {
-      content.innerHTML = `<div class="dim pad">Loading…</div>`;
-      return;
+    if (!content.querySelector(".main")) {
+      content.innerHTML = `<div class="costs"></div><div class="tuning"></div><div class="main"></div>`;
+      this._tuningBuilt = false;
     }
     // Keep open "Setup" sections open across redraws.
     const open = new Set(
@@ -390,15 +393,20 @@ class CozyNomicsPanel extends HTMLElement {
     );
     const rooms = this._data.rooms;
     const costs = this._data.costs;
-    content.innerHTML = `
-      ${costs ? `
+    content.querySelector(".costs").innerHTML = costs
+      ? `
       <h2>Costs</h2>
       <div class="grid">
         ${this._priceCard(costs)}
         ${this._comingCard(costs)}
         ${this._measureCard(costs)}
         ${this._daysCard(costs)}
-      </div>` : ""}
+      </div>`
+      : "";
+    // The preferences are built once and then left alone, so a redraw never
+    // takes a slider from under a finger.
+    if (!this._tuningBuilt && this._data.tuning) this._buildTuning(content.querySelector(".tuning"));
+    content.querySelector(".main").innerHTML = `
       <h2>Rooms</h2>
       <div class="grid">
         ${rooms.map((r) => this._roomCard(r).replace('<div class="card">', `<div class="card" data-key="room-${esc(r.id)}">`)).join("")}
@@ -410,7 +418,7 @@ class CozyNomicsPanel extends HTMLElement {
         ${this._groupsCard().replace('<div class="card">', '<div class="card" data-key="groups">')}
         <div class="card">
           <div class="card-head"><div class="room-name">Change the setup</div></div>
-          <div class="reason">Rooms, outdoor units, prices and the boiler are set up in Home Assistant's own settings.</div>
+          <div class="reason">Rooms, outdoor units, prices and the boiler are set up in Home Assistant's own settings. How CozyNomics weighs cost against comfort is tuned above.</div>
           <div class="actions">
             <button class="action" data-nav="${INTEGRATION_PATH}">Open CozyNomics settings</button>
           </div>
@@ -419,6 +427,155 @@ class CozyNomicsPanel extends HTMLElement {
     for (const key of open) {
       content.querySelector(`.card[data-key="${key}"] details`)?.setAttribute("open", "");
     }
+  }
+
+  // -- Preferences (tuning.py) with a what-if preview ---------------------------
+
+  _buildTuning(host) {
+    const t = this._data.tuning;
+    this._tuningBuilt = true;
+    this._saved = { ...t.values };
+    this._proposed = { ...t.values };
+    const sliders = t.settings
+      .map(
+        (s) => `
+        <label class="setting">
+          <div class="setting-head">
+            <span class="setting-label">${esc(s.label)}</span>
+            <span class="setting-value" data-value="${esc(s.key)}"></span>
+          </div>
+          <input type="range" min="${s.minimum}" max="${s.maximum}" step="${s.step}"
+            value="${esc(t.values[s.key])}" data-key="${esc(s.key)}" aria-label="${esc(s.label)}">
+          <div class="dim">${esc(s.description)}</div>
+        </label>`,
+      )
+      .join("");
+    host.innerHTML = `
+      <h2>Your preferences</h2>
+      <div class="grid">
+        <div class="card wide" data-key="tuning">
+          <div class="tuning-grid">
+            <div class="settings">
+              ${sliders}
+              <div class="actions">
+                <button class="action" data-tuning="save" disabled>Save</button>
+                <button class="action quiet" data-tuning="undo" disabled>Undo</button>
+                <button class="action quiet" data-tuning="reset">Defaults</button>
+              </div>
+            </div>
+            <div class="preview"><div class="dim">Working out the coming day…</div></div>
+          </div>
+        </div>
+      </div>`;
+    host.addEventListener("input", (ev) => {
+      const key = ev.target?.dataset?.key;
+      if (!key) return;
+      this._proposed[key] = Number(ev.target.value);
+      this._syncTuning(host);
+      clearTimeout(this._previewTimer);
+      this._previewTimer = setTimeout(() => this._preview(host), 200);
+    });
+    host.addEventListener("click", (ev) => {
+      const action = ev.target?.dataset?.tuning;
+      if (action) this._tuningAction(host, action);
+    });
+    this._syncTuning(host);
+    this._preview(host);
+  }
+
+  _syncTuning(host) {
+    const defs = Object.fromEntries(this._data.tuning.settings.map((s) => [s.key, s]));
+    for (const el of host.querySelectorAll("[data-value]")) {
+      const key = el.dataset.value;
+      const changed = this._proposed[key] !== this._saved[key];
+      el.textContent = `${this._proposed[key]}${defs[key]?.unit || ""}${changed ? ` (was ${this._saved[key]}${defs[key]?.unit || ""})` : ""}`;
+    }
+    for (const input of host.querySelectorAll("input[data-key]")) input.value = this._proposed[input.dataset.key];
+    const dirty = Object.keys(this._proposed).some((k) => this._proposed[k] !== this._saved[k]);
+    host.querySelector('[data-tuning="save"]').disabled = !dirty;
+    host.querySelector('[data-tuning="undo"]').disabled = !dirty;
+  }
+
+  async _tuningAction(host, action) {
+    if (action === "undo") {
+      this._proposed = { ...this._saved };
+    } else {
+      try {
+        const result = await this._hass.callWS({
+          type: "cozynomics/tuning/save",
+          ...(action === "reset" ? { reset: true } : { values: this._proposed }),
+        });
+        this._saved = { ...result.values };
+        this._proposed = { ...result.values };
+      } catch (err) {
+        host.querySelector(".preview").innerHTML = `<div class="problem">${esc(err?.message || "Couldn't save.")}</div>`;
+        return;
+      }
+    }
+    this._syncTuning(host);
+    this._preview(host);
+  }
+
+  async _preview(host) {
+    const target = host.querySelector(".preview");
+    let result;
+    try {
+      result = await this._hass.callWS({ type: "cozynomics/tuning/preview", values: this._proposed });
+    } catch (err) {
+      target.innerHTML = `<div class="problem">${esc(err?.message || "No preview.")}</div>`;
+      return;
+    }
+    target.innerHTML = this._previewHtml(result);
+  }
+
+  _previewHtml(r) {
+    if (!r.available) {
+      return `<div class="reason">The preview needs ${esc(r.reason)}. Your preferences still apply as soon as you save them.</div>`;
+    }
+    const cur = this._data.costs?.currency;
+    const now = r.current;
+    const then = r.proposed;
+    const changed = now.total !== then.total || now.radiator_base !== then.radiator_base || now.gas_first !== then.gas_first;
+    const series = [{ name: "Now", cls: "s1", data: now.cost, dash: false }];
+    if (changed) series.push({ name: "With your change", cls: "s2", data: then.cost, dash: true });
+    const choice = (x) => (x.gas_first ? "rooms with both heat with gas" : `radiators at ${Math.round(x.radiator_base)}% under the AC`);
+    const delta = then.total - now.total;
+    return `
+      <div class="card-head"><div class="room-name">The coming day</div><span class="dim">${esc(r.basis)}, cumulative</span></div>
+      <div class="totals">
+        <div><div class="big">${esc(money(now.total, cur))}</div><div class="dim">now: ${esc(choice(now))}</div></div>
+        ${changed ? `<div class="arrow">→</div><div><div class="big">${esc(money(then.total, cur))}</div><div class="dim">${esc(`${delta >= 0 ? "+" : ""}${money(delta, cur)}: ${choice(then)}`)}</div></div>` : ""}
+      </div>
+      ${this._lineChart(r.current.hours, series, cur)}
+      <div class="legend">${series.map((s) => `<span><i class="key ${s.cls}${s.dash ? " dashed" : ""}"></i>${esc(s.name)}</span>`).join("")}</div>
+      <div class="dim">A model: the heat the house needs follows the forecast; a radiator at X% under the AC gives X% of that room's heat. AC heat costs ${esc(Math.round(now.ratio * 100))}% of gas heat over the coming day.</div>`;
+  }
+
+  _lineChart(hours, series, currency) {
+    const W = 560, H = 200, L = 52, R = 12, T = 10, B = 26;
+    const max = Math.max(0.01, ...series.flatMap((s) => s.data));
+    const x = (i) => L + (i / Math.max(1, hours.length - 1)) * (W - L - R);
+    const y = (v) => T + (1 - v / max) * (H - T - B);
+    const ticks = [0, max / 2, max];
+    const grid = ticks
+      .map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${L - 6}" y="${y(v) + 4}" class="axis" text-anchor="end">${esc(money(v, currency))}</text>`)
+      .join("");
+    const hourLabel = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    const xticks = [0, 6, 12, 18, hours.length - 1]
+      .filter((i) => i < hours.length)
+      .map((i) => `<text x="${x(i)}" y="${H - 6}" class="axis" text-anchor="${i === 0 ? "start" : i === hours.length - 1 ? "end" : "middle"}">${esc(hourLabel(hours[i]))}</text>`)
+      .join("");
+    const lines = series
+      .map((s) => `<polyline class="line ${s.cls}-stroke${s.dash ? " dashed" : ""}" points="${s.data.map((v, i) => `${x(i)},${y(v)}`).join(" ")}"/>`)
+      .join("");
+    const hits = hours
+      .map((h, i) => {
+        const tip = `${hourLabel(h)}: ${series.map((s) => `${s.name} ${money(s.data[i], currency)}`).join(", ")}`;
+        const w = (W - L - R) / Math.max(1, hours.length - 1);
+        return `<rect x="${x(i) - w / 2}" y="${T}" width="${w}" height="${H - T - B}" class="hit"><title>${esc(tip)}</title></rect>`;
+      })
+      .join("");
+    return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Cumulative cost over the coming day">${grid}${xticks}${lines}${hits}</svg>`;
   }
 }
 
@@ -492,7 +649,27 @@ CozyNomicsPanel.styles = `
   }
   .chip.plain { cursor: default; }
   .chip.missing { color: var(--error-color, #db4437); }
-  .actions { margin-top: 10px; }
+  .actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .action:disabled { opacity: 0.4; cursor: default; }
+  .action.quiet { background: var(--secondary-background-color); color: var(--primary-text-color); }
+  .tuning-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 20px; }
+  @media (max-width: 760px) { .tuning-grid { grid-template-columns: 1fr; } }
+  .setting { display: block; margin-bottom: 14px; }
+  .setting-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+  .setting-label { font-weight: 500; }
+  .setting-value { color: var(--secondary-text-color); white-space: nowrap; }
+  .setting input { width: 100%; margin: 6px 0; accent-color: var(--primary-color); }
+  .totals { display: flex; align-items: center; gap: 12px; margin: 10px 0; flex-wrap: wrap; }
+  .chart { width: 100%; height: auto; display: block; }
+  .chart .grid { stroke: var(--divider-color, #e0e0e0); stroke-width: 1; }
+  .chart .axis { fill: var(--secondary-text-color); font-size: 11px; }
+  .chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .dashed { stroke-dasharray: 6 4; }
+  .chart .hit { fill: transparent; }
+  .chart .hit:hover { fill: rgba(127, 127, 127, 0.08); }
+  .s1-stroke { stroke: #257de0; }
+  .s2-stroke { stroke: #f47230; }
+  .key.s2.dashed { background: repeating-linear-gradient(90deg, #f47230 0 4px, transparent 4px 6px); }
   .wide { grid-column: 1 / -1; }
   .hero { font-size: 40px; font-weight: 400; margin: 8px 0 2px; }
   .strong { font-weight: 600; }
@@ -501,6 +678,8 @@ CozyNomicsPanel.styles = `
   @media (prefers-color-scheme: dark) {
     .s1 { background: #338ced; }
     .s2 { background: #e76624; }
+    .s1-stroke { stroke: #338ced; }
+    .s2-stroke { stroke: #e76624; }
   }
   .legend { display: flex; gap: 14px; font-size: 12px; color: var(--secondary-text-color); margin: 8px 0; }
   .legend span { display: inline-flex; align-items: center; gap: 6px; }

@@ -699,14 +699,14 @@ async def test_ac_heats_with_a_radiator_base(hass: HomeAssistant, services: Serv
 async def test_the_radiator_base_follows_the_price_gap(
     hass: HomeAssistant, services: Services
 ) -> None:
-    """Gas far dearer than AC heat: no radiator under the AC. A small gap: a
-    bigger base, for the radiator's pleasant warmth."""
+    """Gas far dearer than AC heat: no radiator under the AC. Closer: a
+    bigger base. Gas, with radiator warmth valued, no dearer: gas only."""
     coordinator = await _hybrid_room(hass)
     general = coordinator._config.data["general"]
     general.update(
-        electricity_price_source="static", electricity_static_price=0.20,
+        electricity_price_source="static", electricity_static_price=0.10,
         gas_price_source="static", gas_static_price=1.80,
-    )  # AC heat at 0.067 €/kWh, gas heat at 0.205: 33 %
+    )  # AC heat at 0.033 €/kWh, gas heat at 0.205: 16 %
 
     await _run(hass, coordinator)
 
@@ -714,20 +714,32 @@ async def test_the_radiator_base_follows_the_price_gap(
     assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "heat"}]
     assert coordinator.boiler_status.room_ids == []
 
-    general.update(electricity_static_price=0.45, gas_static_price=1.20)  # 110 %
+    general.update(electricity_static_price=0.30, gas_static_price=1.40)  # 63 %
     await _run(hass, coordinator)
     decision = coordinator.room_decisions["room"]
-    assert decision.radiator_assist == 50
-    assert "AC heat costs 110% of gas heat, estimated" in decision.note
+    assert decision.source == "ac" and decision.radiator_assist == 50  # valued 25 % up: 0.785³
+    assert "AC heat costs 63% of gas heat, estimated" in decision.note
+
+    general.update(electricity_static_price=0.45, gas_static_price=1.40)  # 94 %, valued 118 %
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "boiler" and decision.radiator_assist is None
+
+    await coordinator.tuning.async_save({"radiator_value": 0})  # pure cost: the AC again
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].source == "ac"
 
 
 def test_radiator_base_from_the_cost_ratio() -> None:
-    from custom_components.cozynomics.cost import radiator_base
+    from custom_components.cozynomics.cost import prefers_gas, radiator_base
 
     assert radiator_base(None) == 30  # no prices: a modest base
-    assert radiator_base(0.3) == 0  # the AC's heat costs under 40 % of gas
-    assert radiator_base(0.63) == 20
-    assert radiator_base(1.0) == radiator_base(1.5) == 50
+    assert radiator_base(0.3) == 5
+    assert radiator_base(0.5) == 10  # 12.5 %, rounded to 5 %
+    assert radiator_base(0.8) == 50
+    assert radiator_base(0.8, radiator_value=25) == 100
+    assert not prefers_gas(0.9) and prefers_gas(0.9, radiator_value=25)
+    assert not prefers_gas(None, radiator_value=100)
 
 
 async def test_thermostatic_valve_base_sits_under_the_target(

@@ -62,10 +62,18 @@ from .drivers import Drivers, boiler_available, target_data
 from .guard import BoilerGuard
 from .auto_level import DEFAULT_LEVEL
 from .auto_level import level as auto_level
-from .cost import ac_cost_ratio, cheapest, heat_prices, measured_heat_prices, radiator_base
+from .cost import (
+    ac_cost_ratio,
+    cheapest,
+    heat_prices,
+    measured_heat_prices,
+    prefers_gas,
+    radiator_base,
+)
 from .heat_yield import HeatYield, async_measure, heat_inputs
 from .history import TrustPolicy
 from .projection import Forecast, async_forecast
+from .tuning import Tuning
 from .full_blast import MANUAL_MARGIN, RULE_BY_DIRECTION, RULES, FullBlast
 from .heaters import heater_available
 from .coast import DEFAULT_COAST_MINUTES, RoomTrend, will_coast_to
@@ -246,6 +254,9 @@ class CozyNomicsCoordinator:
         self.ac_cost_ratio: float | None = None
         self.ac_cost_basis = "unknown"
         self.radiator_base = 0.0
+        # How the person weighs cost against comfort (tuning.py), set on the
+        # CozyNomics page.
+        self.tuning = Tuning(hass)
         # The outside temperature expected over the coming day (projection.py).
         self.forecast: Forecast | None = None
         self._calling: dict[str, str | None] = {}
@@ -290,6 +301,7 @@ class CozyNomicsCoordinator:
         """Load what the drivers remember across restarts."""
         await self._drivers.async_load()
         await self.radiator_advice.async_load()
+        await self.tuning.async_load()
 
     def add_listener(self, callback_fn) -> None:
         self._listeners.append(callback_fn)
@@ -882,7 +894,9 @@ class CozyNomicsCoordinator:
         # The radiator base under a heating AC follows the price gap over
         # the coming day (cost.radiator_base).
         self.ac_cost_ratio, self.ac_cost_basis = ac_cost_ratio(hass, general, self.heat_yield)
-        self.radiator_base = radiator_base(self.ac_cost_ratio)
+        radiator_value = self.tuning["radiator_value"]
+        self.radiator_base = radiator_base(self.ac_cost_ratio, radiator_value)
+        gas_first = prefers_gas(self.ac_cost_ratio, radiator_value)
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
@@ -1151,6 +1165,11 @@ class CozyNomicsCoordinator:
                         # Cheap (or negative) electricity: resistive heat wins.
                         decision.source = SOURCE_HEATER
                         decision.note = "electricity is so cheap now that the electric heater is the cheapest heat"
+                    elif gas_first and ac_ok and has_radiator and room_can_use_boiler:
+                        # Gas heat, with radiator warmth valued as the person
+                        # set it, costs no more than the AC's: radiators only.
+                        decision.source = SOURCE_BOILER
+                        decision.note = "heat comes from the radiator" + self._cost_reason()
                     elif ac_ok and decision.radiator_entities and room_can_use_boiler and base > 0:
                         # Radiator heat lingers and feels better; the AC is
                         # cheaper and fast. The valve gives a base, the AC

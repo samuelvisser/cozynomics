@@ -20,7 +20,8 @@ from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN, NAME
 from .guard import guard_limit
-from .projection import cost_overview
+from .projection import cost_overview, preview
+from .tuning import definitions as tuning_definitions
 
 PANEL_URL_PATH = DOMAIN
 PANEL_ICON = "mdi:home-thermometer"
@@ -84,6 +85,11 @@ def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
             basis=coordinator.ac_cost_basis,
             radiator_base=coordinator.radiator_base,
         ),
+        # The preferences the page tunes (tuning.py).
+        "tuning": {
+            "settings": tuning_definitions(),
+            "values": dict(coordinator.tuning.values),
+        },
         "rooms": rooms,
         "compressor_groups": [
             {
@@ -134,6 +140,66 @@ def ws_subscribe_overview(
     push()
 
 
+def _tuning_entry(hass: HomeAssistant, connection, msg) -> Any:
+    entry = _entry(hass)
+    if entry is None:
+        connection.send_error(msg["id"], "not_loaded", f"{NAME} isn't loaded")
+    return entry
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/tuning/preview", vol.Required("values"): dict}
+)
+@websocket_api.require_admin
+@callback
+def ws_tuning_preview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The coming day under the current and the proposed preferences."""
+    if (entry := _tuning_entry(hass, connection, msg)) is None:
+        return
+    coordinator = entry.runtime_data.coordinator
+    from .tuning import validate
+
+    current = dict(coordinator.tuning.values)
+    connection.send_result(
+        msg["id"],
+        preview(
+            hass,
+            entry.runtime_data.config.data,
+            coordinator.heat_yield,
+            coordinator.forecast,
+            current,
+            validate(msg["values"], current),
+        ),
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/tuning/save",
+        vol.Optional("values"): dict,
+        vol.Optional("reset", default=False): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_tuning_save(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Keep the proposed preferences (or go back to the defaults), and decide
+    again with them straight away."""
+    if (entry := _tuning_entry(hass, connection, msg)) is None:
+        return
+    coordinator = entry.runtime_data.coordinator
+    if msg["reset"]:
+        values = await coordinator.tuning.async_reset()
+    else:
+        values = await coordinator.tuning.async_save(msg.get("values") or {})
+    await coordinator.async_run_once()
+    connection.send_result(msg["id"], {"values": values})
+
+
 async def async_register_panel(hass: HomeAssistant) -> None:
     """Add the page to the sidebar. The files and the websocket command are
     registered once per Home Assistant run; the sidebar entry comes and goes
@@ -142,7 +208,8 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         return  # no frontend (tests, headless setups): nothing to show it in
     data = hass.data.setdefault(_DATA_REGISTERED, {"static": False, "panel": False})
     if not data["static"]:
-        websocket_api.async_register_command(hass, ws_subscribe_overview)
+        for command in (ws_subscribe_overview, ws_tuning_preview, ws_tuning_save):
+            websocket_api.async_register_command(hass, command)
         await hass.http.async_register_static_paths(
             [StaticPathConfig(STATIC_URL, str(PANEL_DIR), cache_headers=False)]
         )
