@@ -19,6 +19,7 @@ from .config_model import RuntimeConfig
 from .const import PLATFORMS
 from .coordinator import CozyNomicsCoordinator
 from .migration import async_migrate_entry
+from .overview import async_register_panel, async_remove_panel
 
 __all__ = ["CozyNomicsConfigEntry", "CozyNomicsData", "async_migrate_entry"]
 
@@ -53,6 +54,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: CozyNomicsConfigEntry) -
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     coordinator.async_start()
     entry.async_on_unload(coordinator.async_stop)
+
+    await async_register_panel(hass)
+    entry.async_on_unload(lambda: async_remove_panel(hass))
     return True
 
 

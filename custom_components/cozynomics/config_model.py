@@ -198,13 +198,12 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "radiator_base_opening",
     ):
         boiler[key] = as_float(raw.get(key), DEFAULT_BOILER[key])
-    boiler["guard_max"] = as_float(raw.get("guard_max"))
+    boiler["boiler_off_above"] = as_float(raw.get("boiler_off_above"))
     control = raw.get("valve_control")
     boiler["valve_control"] = control if control in VALVE_CONTROLS else DEFAULT_BOILER["valve_control"]
     for key in (
         "climate_entity",
         "flow_entity",
-        "guard_entity",
         "flame_entity",
         "water_temp_entity",
         "return_temp_entity",
@@ -271,6 +270,8 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "window_drop_detection": bool(raw.get("window_drop_detection", False)),
         # None follows the boiler's `radiator_base_opening`.
         "radiator_base_opening": as_float(raw.get("radiator_base_opening")),
+        # Manual radiators only; None follows the boiler's `boiler_off_above`.
+        "boiler_off_above": as_float(raw.get("boiler_off_above")),
         **room_size(raw),
     }
 

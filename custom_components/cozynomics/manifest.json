@@ -2,8 +2,16 @@
   "domain": "cozynomics",
   "name": "CozyNomics",
   "version": "0.3.1",
-  "after_dependencies": ["energy"],
-  "codeowners": ["@samuelvisser"],
+  "after_dependencies": [
+    "energy",
+    "frontend",
+    "http",
+    "panel_custom",
+    "websocket_api"
+  ],
+  "codeowners": [
+    "@samuelvisser"
+  ],
   "config_flow": true,
   "dependencies": [],
   "documentation": "https://github.com/samuelvisser/cozynomics",

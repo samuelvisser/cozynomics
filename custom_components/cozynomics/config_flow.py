@@ -166,8 +166,7 @@ BOILER_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_BOILER["flow_refresh_seconds"]),
     Field("radiator_base_opening", number(0, 100, 5, "%"), section="demand", required=True,
           default=DEFAULT_BOILER["radiator_base_opening"]),
-    Field("guard_entity", TEMPERATURE_SENSOR, section="demand"),
-    Field("guard_max", number(10, 30, 0.5, "°C"), section="demand"),
+    Field("boiler_off_above", number(10, 30, 0.5, "°C"), section="demand"),
     Field("flame_entity", entity("binary_sensor"), section="telemetry"),
     Field("water_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
     Field("return_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
@@ -375,6 +374,7 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("valve_control", choice([VALVE_CONTROL_INHERIT, *VALVE_CONTROLS], "room_valve_control"),
           section="advanced", required=True, default=VALVE_CONTROL_INHERIT),
     Field("radiator_base_opening", number(0, 100, 5, "%"), section="advanced"),
+    Field("boiler_off_above", number(10, 30, 0.5, "°C"), section="advanced"),
 )
 
 # Which discovery role pre-fills which room field, and whether it takes

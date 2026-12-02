@@ -438,7 +438,7 @@ class CozyNomicsCoordinator:
         default_band = general.get("default_comfort_band") or 0.4
         boiler = config.get("boiler", {})
         can_use_boiler = boiler_available(hass, boiler)
-        self.boiler_guard = self._guard.check(hass, boiler) if can_use_boiler else None
+        self.boiler_guard = self._guard.check(hass, config.get("rooms", []), boiler) if can_use_boiler else None
         can_use_boiler = can_use_boiler and self.boiler_guard is None
         self._can_use_boiler = can_use_boiler
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""

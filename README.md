@@ -23,7 +23,7 @@ The architecture behind this, and the steps still to come, are in
 
 | Area | Status |
 |---|---|
-| Setup through a normal config flow; no custom panel | ✅ |
+| Setup through a normal config flow; settings in Home Assistant's own dialogs | ✅ |
 | Rooms and compressor groups as subentries, added under the integration's page | ✅ |
 | Room devices pre-filled from the room's areas | ✅ |
 | Energy, prices, weather and boiler in the integration's options | ✅ |
@@ -47,7 +47,8 @@ The architecture behind this, and the steps still to come, are in
 | Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
 | Boiler flow temperature (Plugwise External Control), with minimum on/off times | ✅ 0.3.1 |
 | Radiator base under the AC: both heat a room together, the AC first | ✅ 0.3.1 |
-| Boiler guard: no boiler heat while a chosen room is warm enough | ✅ 0.3.1 |
+| Boiler guard: no boiler heat while a room with a manual radiator is warm enough | ✅ 0.3.1 |
+| Sidebar overview page: every room's setup and decision on one screen | ✅ 0.3.1 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
@@ -271,15 +272,25 @@ AC uses its radiator; a room without radiators uses its AC.
 ### Boiler guard
 
 A boiler heats every radiator whose valve is open, not only the ones
-CozyNomics controls, so firing it for one room also heats rooms with manual
-valves. **Keep the boiler off when this is warm** (a temperature sensor,
-usually such a room) and **Keep the boiler off above** (a temperature) stop
-that: while the sensor reads above the limit, CozyNomics doesn't ask the
-boiler for heat, and rooms that still need heat use their AC. The boiler's
-own thermostat still wins: when it calls for heat for its own room, the
-boiler fires anyway. The guard lifts once the sensor is 0.3 °C under the
-limit. The boiler status sensor's `guard` attribute says why the boiler is
-held off.
+CozyNomics controls, so firing it for one room also heats rooms whose
+radiators can't be shut yet (a **manual radiator**). **Keep the boiler off
+above** (boiler settings, or per room under Advanced) stops that from
+overheating them: while a room with a manual radiator is warmer than this,
+CozyNomics doesn't ask the boiler for heat, and rooms that still need heat
+use their AC. It stops applying to a room once its radiators are controlled
+(manual radiator switched off). The boiler's own thermostat still wins: when
+it calls for heat for its own room, the boiler fires anyway. The guard lifts
+once the room is 0.3 °C under the limit. The boiler status sensor's `guard`
+attribute says why the boiler is held off.
+
+### The CozyNomics page
+
+CozyNomics adds a page to the sidebar (admins only) with every room on one
+screen: its temperature and target, what heats or cools it and why, and how
+it is set up (thermostat, ACs and their outdoor unit, radiators, windows,
+temperature sensors). Below that the boiler and the outdoor units. Tap a
+device to open it; settings stay in Home Assistant's own dialogs, which
+**Settings** on the page opens.
 
 ### Learning from history
 
@@ -435,7 +446,9 @@ valves.py         external temperature inputs on radiator valves
 roomtemp.py       a room's temperature, blended and calibrated from its sensors
 overrides.py      telling a person's device change from CozyNomics' own
 windows.py        open windows from sensors and from a sudden temperature drop
-guard.py          keeping the boiler off while a chosen room is warm enough
+guard.py          keeping the boiler off while a room with a manual radiator is warm
+overview.py       the sidebar page: its websocket feed and registration
+panel/            the sidebar page itself (a plain web component)
 history.py        reads history: trusted data from the trusted-from date, backfill before it
 backfill/         older data Home Assistant already has, weighted below trusted data
 samples.py        the shapes history is passed around in

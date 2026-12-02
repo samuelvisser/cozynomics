@@ -145,11 +145,10 @@ DEFAULT_BOILER: dict = {
     # heated by the AC with its valves held at this opening (%) as a base;
     # 0 turns that off. Rooms can override it.
     "radiator_base_opening": 30.0,
-    # The boiler guard (guard.py): while `guard_entity` (a temperature
-    # sensor) reads above `guard_max`, CozyNomics doesn't ask the boiler
-    # for heat. None = off.
-    "guard_entity": None,
-    "guard_max": None,
+    # The boiler guard (guard.py): while a room with a manual radiator is
+    # above this (°C), CozyNomics doesn't ask the boiler for heat. Rooms can
+    # set their own. None = no limit.
+    "boiler_off_above": None,
     # The one entity every protocol needs: what CozyNomics will eventually
     # turn heat on/off through and send a setpoint to (an OpenTherm Gateway
     # or Plugwise Emma/Anna climate entity in external-control mode, a plain
