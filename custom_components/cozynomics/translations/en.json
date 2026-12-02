@@ -334,7 +334,21 @@
             "manual_radiator": "CozyNomics then tells you when to open or close it.",
             "mode": "Auto lets CozyNomics pick the cheapest source.",
             "window_drop_detection": "Pauses the room when its temperature suddenly drops, as when a window is opened. For rooms without window sensors."
-          },
+          }
+        },
+        "reconfigure": {
+          "title": "Edit {room}",
+          "description": "What do you want to change?",
+          "menu_options": {
+            "room": "Name and areas",
+            "devices": "Devices: thermostat, sensors, AC units and radiators",
+            "calibration": "Temperature sensors: how much each counts",
+            "settings": "Room settings: size, valves, windows, schedules"
+          }
+        },
+        "settings": {
+          "title": "Settings for {room}",
+          "description": "Empty fields follow the house settings.",
           "sections": {
             "size": {
               "name": "Room size",
@@ -348,7 +362,7 @@
               }
             },
             "advanced": {
-              "name": "Advanced",
+              "name": "Behaviour",
               "data": {
                 "comfort_band": "Comfort band",
                 "window_override_minutes": "Heat again after a window is open for",

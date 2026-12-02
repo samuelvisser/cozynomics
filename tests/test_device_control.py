@@ -44,16 +44,16 @@ async def test_ac_control(hass: HomeAssistant, config_entry: MockConfigEntry) ->
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"name": "Bedroom"}
     )
-    await hass.config_entries.subentries.async_configure(
+    result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
         {
             "thermostat_source": "virtual",
             "ac_entities": [AC],
             "manual_radiator": False,
             "mode": "auto",
-            "advanced": {},
         },
     )
+    await hass.config_entries.subentries.async_configure(result["flow_id"], {})
     await hass.async_block_till_done()
 
     state = hass.states.get(CONTROL)

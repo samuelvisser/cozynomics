@@ -164,7 +164,11 @@ delays and the 2 hours can also be set per room.
   switched off for it. Both numbers are in the options.
 
 To change a room later, open it from the integration page and choose
-**Reconfigure**. Changes apply right away, without a restart.
+**Reconfigure**. A menu asks what to change: *Name and areas*, *Devices*,
+*Temperature sensors* (how much each counts) or *Room settings* (size, valves,
+windows, schedules). Saving that one form is done. Changes apply right away,
+without a restart. Adding a room walks through the same forms in turn, with
+**Next** until the last.
 
 ### Upgrading from 0.1
 

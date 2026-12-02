@@ -362,7 +362,6 @@ ROOM_FIELDS: tuple[Field, ...] = (
     Field("name", TEXT, required=True),
     Field("areas", AREAS),
 )
-ROOM_DEVICE_SECTIONS = (Section("size"), Section("advanced"))
 ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("thermostat_source", choice(THERMOSTAT_SOURCES, "thermostat_source"), required=True,
           default=THERMOSTAT_SOURCE_VIRTUAL),
@@ -374,6 +373,10 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("radiator_entities", entity("climate", multiple=True)),
     Field("manual_radiator", TOGGLE, required=True, default=False),
     Field("mode", choice(ROOM_MODES, "room_mode"), required=True, default=MODE_AUTO),
+)
+# The room's settings, on a step of their own (open, not tucked away).
+ROOM_SETTINGS_SECTIONS = (Section("size", collapsed=False), Section("advanced", collapsed=False))
+ROOM_SETTINGS_FIELDS: tuple[Field, ...] = (
     Field("floor_area", number(1, 500, 0.1, "m²"), section="size"),
     Field("ceiling_height", number(1, 10, 0.01, "m"), section="size"),
     Field("comfort_band", number(0.1, 3, 0.1, "°C"), section="advanced"),
@@ -420,8 +423,9 @@ def _room_suggestions(hass: HomeAssistant, name: str, areas: list[str]) -> dict[
 
 
 class RoomSubentryFlow(_SubentryFlow):
-    """Add or edit a room: name and areas first, then its devices (pre-filled
-    from what's in those areas)."""
+    """Add a room step by step (name and areas, devices pre-filled from those
+    areas, sensor weights, settings), or edit one: a menu goes straight to
+    the part to change, and saving it is done."""
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         return await self.async_step_room(user_input)
@@ -435,7 +439,19 @@ class RoomSubentryFlow(_SubentryFlow):
             # Rooms from before 0.3.1 had a single temperature sensor.
             if not self._data.get("temperature_entities") and self._data.get("current_temp_entity"):
                 self._data["temperature_entities"] = [self._data["current_temp_entity"]]
-        return await self.async_step_room(user_input)
+        options = ["room", "devices", "settings"]
+        if self._data.get("temperature_entities"):
+            options.insert(2, "calibration")
+        return self.async_show_menu(
+            step_id="reconfigure",
+            menu_options=options,
+            description_placeholders={"room": self._data.get("name", "")},
+        )
+
+    def _next(self) -> bool:
+        """Whether this step leads on to another (adding a room) rather than
+        saving (editing one part of it)."""
+        return not self._is_reconfigure
 
     async def async_step_room(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
         errors: dict[str, str] = {}
@@ -457,12 +473,13 @@ class RoomSubentryFlow(_SubentryFlow):
                     # Never overwrite what the user already picked.
                     for key, value in suggestions.items():
                         self._data.setdefault(key, value)
-                return await self.async_step_devices()
+                return await self.async_step_devices() if self._next() else self._finish_room()
 
         return self.async_show_form(
             step_id="room",
             data_schema=build_schema(ROOM_FIELDS, user_input or self._data),
             errors=errors,
+            last_step=not self._next(),
         )
 
     async def async_step_devices(
@@ -478,15 +495,18 @@ class RoomSubentryFlow(_SubentryFlow):
             else:
                 self._data.update(values)
                 self._data.pop("current_temp_entity", None)
+                if not self._next():
+                    return self._finish_room()
                 if self._data.get("temperature_entities"):
                     return await self.async_step_calibration()
-                return self._finish_room()
+                return await self.async_step_settings()
 
         return self.async_show_form(
             step_id="devices",
-            data_schema=build_schema(ROOM_DEVICE_FIELDS, self._data, ROOM_DEVICE_SECTIONS),
+            data_schema=build_schema(ROOM_DEVICE_FIELDS, self._data),
             errors=errors,
             description_placeholders={"room": self._data.get("name", "")},
+            last_step=not self._next(),
         )
 
     async def async_step_calibration(
@@ -504,7 +524,7 @@ class RoomSubentryFlow(_SubentryFlow):
                 }
                 for entity_id in entities
             }
-            return self._finish_room()
+            return await self.async_step_settings() if self._next() else self._finish_room()
 
         schema: dict[vol.Marker, Any] = {}
         readings = []
@@ -532,6 +552,21 @@ class RoomSubentryFlow(_SubentryFlow):
                 "room": self._data.get("name", ""),
                 "readings": "\n".join(readings),
             },
+            last_step=not self._next(),
+        )
+
+    async def async_step_settings(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """Room size and how the room behaves; empty fields follow the
+        house settings."""
+        if user_input is not None:
+            self._data.update(read_input(ROOM_SETTINGS_FIELDS, user_input))
+            return self._finish_room()
+        return self.async_show_form(
+            step_id="settings",
+            data_schema=build_schema(ROOM_SETTINGS_FIELDS, self._data, ROOM_SETTINGS_SECTIONS),
+            description_placeholders={"room": self._data.get("name", "")},
         )
 
     def _finish_room(self) -> SubentryFlowResult:

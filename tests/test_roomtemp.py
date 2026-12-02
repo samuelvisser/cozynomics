@@ -90,7 +90,6 @@ async def test_calibration_step_and_sensor(
             "temperature_entities": ["sensor.bedroom_ac_temperature", "climate.bedroom_valve"],
             "manual_radiator": False,
             "mode": "auto",
-            "advanced": {},
         },
     )
     assert result["step_id"] == "calibration"
@@ -102,6 +101,8 @@ async def test_calibration_step_and_sensor(
             "climate.bedroom_valve": {"weight": 0, "offset": 0},
         },
     )
+    assert result["step_id"] == "settings"
+    result = await hass.config_entries.subentries.async_configure(result["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
 
