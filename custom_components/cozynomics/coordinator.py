@@ -62,7 +62,7 @@ from .drivers import Drivers, boiler_available, target_data
 from .guard import BoilerGuard
 from .auto_level import DEFAULT_LEVEL
 from .auto_level import level as auto_level
-from .cost import cheapest, heat_prices, measured_heat_prices
+from .cost import ac_cost_ratio, cheapest, heat_prices, measured_heat_prices, radiator_base
 from .heat_yield import HeatYield, async_measure, heat_inputs
 from .history import TrustPolicy
 from .full_blast import MANUAL_MARGIN, RULE_BY_DIRECTION, RULES, FullBlast
@@ -240,6 +240,11 @@ class CozyNomicsCoordinator:
         # What each heat source really delivers per unit of fuel, measured
         # from the house's meters (heat_yield.py); None until measured.
         self.heat_yield: HeatYield | None = None
+        # The AC's heat cost as a share of the boiler's over the coming day,
+        # and the radiator base that follows from it (cost.py).
+        self.ac_cost_ratio: float | None = None
+        self.ac_cost_basis = "unknown"
+        self.radiator_base = 0.0
         self._calling: dict[str, str | None] = {}
         # Which source served each room last cycle; an AC keeps its room
         # until the room overshoots (see `_hysteresis_direction`).
@@ -316,6 +321,12 @@ class CozyNomicsCoordinator:
             self._async_learn(None, delay=LEARNING_STARTUP_DELAY), "cozynomics_initial_learning"
         )
 
+    def _cost_reason(self) -> str:
+        """Why the radiator base is what it is, for a room's reasoning."""
+        if self.ac_cost_ratio is None:
+            return " (no prices to weigh)"
+        return f" (AC heat costs {self.ac_cost_ratio:.0%} of gas heat, {self.ac_cost_basis})"
+
     async def _async_learn(self, _now: datetime | None, *, delay: float = 0) -> None:
         """Measure what each heat source delivers per unit of fuel."""
         if delay:
@@ -329,7 +340,7 @@ class CozyNomicsCoordinator:
             self.heat_yield = await async_measure(
                 self._hass, TrustPolicy.from_general(config.get("general", {})), inputs
             )
-        except Exception:  # noqa: BLE001 - learning must never stop heating
+        except Exception:  # learning must never stop heating
             _LOGGER.exception("Measuring the heat sources failed")
             return
         self._notify_listeners()
@@ -859,6 +870,10 @@ class CozyNomicsCoordinator:
         # What a kWh of heat costs from each source now (cost.py).
         prices = heat_prices(hass, general)
         measured = measured_heat_prices(hass, general, self.heat_yield)
+        # The radiator base under a heating AC follows the price gap over
+        # the coming day (cost.radiator_base).
+        self.ac_cost_ratio, self.ac_cost_basis = ac_cost_ratio(hass, general, self.heat_yield)
+        self.radiator_base = radiator_base(self.ac_cost_ratio)
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
@@ -1109,9 +1124,7 @@ class CozyNomicsCoordinator:
                     ac_ok = has_ac and self._group_supports(
                         decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
                     )
-                    base = room.get("radiator_base_opening")
-                    if base is None:
-                        base = boiler.get("radiator_base_opening") or 0
+                    base = self.radiator_base
                     candidates = [
                         source
                         for source, usable in (
@@ -1137,6 +1150,7 @@ class CozyNomicsCoordinator:
                         decision.radiator_assist = float(base)
                         decision.note = (
                             f"the AC heats to the target, the radiator adds a {base:.0f}% base"
+                            + self._cost_reason()
                         )
                     elif ac_ok:
                         decision.source = SOURCE_AC

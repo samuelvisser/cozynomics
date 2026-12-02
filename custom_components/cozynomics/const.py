@@ -170,10 +170,6 @@ DEFAULT_BOILER: dict = {
     "min_on_minutes": 10.0,
     "min_off_minutes": 10.0,
     "flow_refresh_seconds": 300.0,
-    # In Auto, a room with both an AC and controlled radiator valves is
-    # heated by the AC with its valves held at this opening (%) as a base;
-    # 0 turns that off. Rooms can override it.
-    "radiator_base_opening": 30.0,
     # The boiler guard (guard.py): while a room with a manual radiator is
     # above this (°C), CozyNomics doesn't ask the boiler for heat. Rooms can
     # set their own. None = no limit.

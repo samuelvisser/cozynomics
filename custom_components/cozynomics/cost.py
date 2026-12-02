@@ -20,9 +20,12 @@ one. A source whose fuel has no price returns None: unknown, never "free".
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Mapping
+from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 
 from .const import (
     PRICE_SOURCE_ENTITY,
@@ -97,3 +100,95 @@ def cheapest(
     if not known or any(p is None for p, _ in known):
         return None
     return min(known)[1]
+
+
+# -- The coming day ---------------------------------------------------------------
+
+OUTLOOK = timedelta(hours=24)
+# Attributes dynamic-price integrations list their coming prices in (Nord
+# Pool, ENTSO-E, Tibber, EnergyZero and the like), and the keys of one entry.
+_FORECAST_ATTRIBUTES = ("raw_today", "raw_tomorrow", "prices_today", "prices_tomorrow", "prices", "forecast")
+_START_KEYS = ("start", "from", "startsAt", "time", "datetime")
+_PRICE_KEYS = ("value", "price", "total", "price_ct_per_kwh")
+
+
+def _entries(attributes: Mapping[str, Any]) -> Iterable[tuple[datetime, float]]:
+    for name in _FORECAST_ATTRIBUTES:
+        items = attributes.get(name)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            start = next((item[k] for k in _START_KEYS if k in item), None)
+            price = next((item[k] for k in _PRICE_KEYS if k in item), None)
+            when = start if isinstance(start, datetime) else dt_util.parse_datetime(str(start))
+            try:
+                value = float(price)
+            except (TypeError, ValueError):
+                continue
+            if when is not None:
+                yield dt_util.as_utc(when), value
+
+
+def price_outlook(
+    hass: HomeAssistant, general: dict[str, Any], fuel: str, now: datetime | None = None
+) -> float | None:
+    """The fuel's average price over the coming day: from the price
+    sensor's forecast where it lists one, else today's price."""
+    current = fuel_price(hass, general, fuel)
+    entity = general.get(f"{fuel}_price_entity")
+    if general.get(f"{fuel}_price_source") != PRICE_SOURCE_ENTITY or not entity:
+        return current
+    state = hass.states.get(entity)
+    if state is None:
+        return current
+    start = now or dt_util.utcnow()
+    coming = {
+        when: value
+        for when, value in _entries(state.attributes)
+        if start - timedelta(hours=1) < when < start + OUTLOOK
+    }
+    return sum(coming.values()) / len(coming) if coming else current
+
+
+def ac_cost_ratio(
+    hass: HomeAssistant, general: dict[str, Any], heat_yield: HeatYield | None
+) -> tuple[float | None, str]:
+    """What the AC's heat costs over the coming day as a share of the
+    boiler's (0.5: half), and whether that is measured or estimated."""
+    gas = price_outlook(hass, general, "gas")
+    electricity = price_outlook(hass, general, "electricity")
+    if gas is None or electricity is None or gas <= 0:
+        return None, "unknown"
+    per_ac = heat_yield.get(SOURCE_AC) if heat_yield else None
+    per_gas = heat_yield.get(SOURCE_BOILER) if heat_yield else None
+    if per_ac and per_gas:
+        return (electricity / per_ac) / (gas / per_gas), "measured"
+    return (
+        (electricity / DEFAULT_AC_COP) / (gas / (GAS_KWH_PER_M3 * DEFAULT_BOILER_EFFICIENCY)),
+        "estimated",
+    )
+
+
+# -- The radiator base under the AC -----------------------------------------------
+
+# While the AC heats a room, its radiator valves open a little: radiator
+# warmth lingers and feels better than an AC's air. How much depends on the
+# price gap. At or below this ratio (the AC's heat costs this share of the
+# boiler's or less) the gap is too big: no base.
+BASE_OFF_AT = 0.4
+# From there the base grows with the ratio, up to this opening (%) once
+# the AC's heat costs as much as the boiler's.
+BASE_MAX = 50.0
+# Without prices there is nothing to weigh: a modest base.
+BASE_WITHOUT_PRICES = 30.0
+
+
+def radiator_base(ratio: float | None) -> float:
+    """How far (%) a room's valves open under its heating AC, from the AC's
+    cost as a share of the boiler's. In steps of 5 %."""
+    if ratio is None:
+        return BASE_WITHOUT_PRICES
+    share = min(1.0, max(0.0, (ratio - BASE_OFF_AT) / (1 - BASE_OFF_AT)))
+    return float(5 * round(BASE_MAX * share / 5))

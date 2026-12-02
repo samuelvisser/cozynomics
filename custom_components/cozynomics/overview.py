@@ -64,7 +64,6 @@ def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
                 "manual_radiator": room.get("manual_radiator", False),
                 "window_entities": room.get("window_entities", []),
                 "temperature_sources": room.get("temperature_sources", []),
-                "radiator_base_opening": room.get("radiator_base_opening"),
                 "boiler_off_above": guard_limit(room, boiler),
                 "decision": asdict(decision) if decision else None,
             }
@@ -90,7 +89,10 @@ def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
             "strategy": boiler.get("demand_strategy"),
             "climate_entity": boiler.get("climate_entity"),
             "flow_entity": boiler.get("flow_entity"),
-            "radiator_base_opening": boiler.get("radiator_base_opening"),
+            # Chosen by CozyNomics from the price gap (cost.radiator_base).
+            "radiator_base_opening": coordinator.radiator_base,
+            "ac_cost_ratio": coordinator.ac_cost_ratio,
+            "ac_cost_basis": coordinator.ac_cost_basis,
             "boiler_off_above": boiler.get("boiler_off_above"),
             **asdict(status),
         },

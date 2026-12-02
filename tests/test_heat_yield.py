@@ -152,3 +152,28 @@ def test_measured_prices_decide_once_every_source_has_one() -> None:
     assert cheapest(estimates, ["ac", "boiler"], measured) == "ac"
     # The heater has no measurement: never mix the two, use the estimates.
     assert cheapest(estimates, ["ac", "heater"], measured) == "heater"
+
+
+async def test_the_coming_day_comes_from_the_price_forecast(hass) -> None:
+    """A dynamic price sensor's forecast decides, not this hour's price."""
+    from custom_components.cozynomics.cost import ac_cost_ratio, price_outlook
+
+    now = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+    hass.states.async_set(
+        "sensor.electricity_price",
+        "0.50",
+        {"raw_today": [
+            {"start": (now + timedelta(hours=h)).isoformat(), "value": 0.10 if h else 0.50}
+            for h in range(24)
+        ]},
+    )
+    general = {
+        "electricity_price_source": "entity", "electricity_price_entity": "sensor.electricity_price",
+        "gas_price_source": "static", "gas_static_price": 1.40,
+    }
+    assert price_outlook(hass, general, "electricity", now) == pytest.approx((0.50 + 23 * 0.10) / 24)
+    assert price_outlook(hass, general, "gas", now) == 1.40
+
+    ratio, basis = ac_cost_ratio(hass, general, HeatYield(per_unit={"boiler": 44.0, "ac": 15.0}))
+    assert basis == "measured"
+    assert ratio == pytest.approx((0.1167 / 15) / (1.40 / 44), rel=0.01)

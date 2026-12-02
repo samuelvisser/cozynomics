@@ -37,8 +37,6 @@ from .const import (
     DOMAIN,
     NAME,
     ROOM_STATUS_OPTIONS,
-    SOURCE_AC,
-    SOURCE_BOILER,
     STATUS_AWAY,
     STATUS_IDLE,
     STATUS_OFF,
@@ -47,7 +45,6 @@ from .const import (
 )
 from .coordinator import BoilerStatus, CozyNomicsCoordinator, RoomDecision
 from .cost import heat_prices, measured_heat_prices
-from .heat_yield import HeatYield
 from .history import TrustPolicy
 from .roomtemp import reading, room_max_age, room_sources, room_temperature
 
@@ -334,19 +331,22 @@ class CozyNomicsHeatCostSensor(SensorEntity):
     )
 
     @callback
-    def update_from_yield(self, general: dict, heat_yield: HeatYield | None) -> None:
+    def update_from_yield(
+        self, coordinator: CozyNomicsCoordinator, general: dict
+    ) -> None:
         if self.hass is None:
             return
+        heat_yield = coordinator.heat_yield
         measured = measured_heat_prices(self.hass, general, heat_yield)
         estimated = heat_prices(self.hass, general)
-        if SOURCE_AC in measured and SOURCE_BOILER in measured:
-            basis, prices = "measured", measured
-        else:
-            basis, prices = "estimated", estimated
-        ac, gas = prices.get(SOURCE_AC), prices.get(SOURCE_BOILER)
-        self._attr_native_value = round(100 * ac / gas, 1) if ac is not None and gas else None
+        ratio = coordinator.ac_cost_ratio
+        # Over the coming day, as the radiator base uses it.
+        self._attr_native_value = round(100 * ratio, 1) if ratio is not None else None
         attributes: dict = {
-            "basis": basis,
+            "basis": coordinator.ac_cost_basis,
+            # The radiator opening under a heating AC that follows from the
+            # coming day's prices (cost.radiator_base).
+            "radiator_base": coordinator.radiator_base,
             "estimated_per_kwh_heat": {k: _round(v, 4) for k, v in estimated.items()},
             "measured_per_degree_hour": {k: round(v, 5) for k, v in measured.items()},
         }
@@ -577,7 +577,7 @@ class _StatusSensorManager:
             self._learning_entity.update_from_config(self._config)
         if self._heat_cost_entity is not None:
             self._heat_cost_entity.update_from_yield(
-                self._config.get("general", {}), self._coordinator.heat_yield
+                self._coordinator, self._config.get("general", {})
             )
 
 

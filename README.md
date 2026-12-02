@@ -64,8 +64,9 @@ The architecture behind this, and the steps still to come, are in
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
-| Cost model, tuning the radiator base and the AC top-up by price | ⏳ step 5 |
-| Learning boiler efficiency and AC COP from history | ⏳ step 6 |
+| Measured heat cost per source, from the house's own meters | ✅ 0.3.3 |
+| Radiator base under the AC chosen from the coming day's price gap | ✅ 0.3.3 |
+| Cost model: AC versus boiler by price, the AC top-up | ⏳ step 5 |
 | Blueprints (room schedule, presence, radiator notifications) and an ESPHome thermostat example | ⏳ step 7 |
 
 ---
@@ -321,17 +322,55 @@ Adding another valve family is one entry in
 ### Radiator and AC together
 
 In Auto, a room with both an AC and controlled radiator valves is heated by
-both. The AC heats to the target, because it's the cheaper source (a heat
-pump gives 3 to 4 kWh of heat per kWh of electricity). The valves are held
-at **Radiator base under the AC** (30 % by default, boiler settings, or per
-room under Advanced) while the room calls, so the radiator adds a base of
-warmth that lingers after the AC stops, which feels better than the AC alone.
-Valves that can't take a position are set 1 °C under the target instead.
-Set the base to 0 for AC only.
+both. The AC heats to the target, because it's usually the cheaper source.
+While the room calls, its valves are held a little open as a base: radiator
+warmth lingers after the AC stops and feels better than the AC alone.
+
+How far is not a setting: CozyNomics chooses it from what the AC's heat
+costs next to the boiler's over the coming day (`cost.radiator_base`). When
+the AC's heat costs 40 % of gas heat or less, the gap is too big and the
+valves stay shut. From there the base grows with the ratio, to 50 % once the
+AC's heat costs as much as gas heat. Without prices it is 30 %. Prices for
+the coming day come from the price sensor's forecast where it has one (Nord
+Pool, ENTSO-E, Tibber and the like), else today's price. The ratio itself is
+measured once there is enough data (see *What heat really costs*). A room's
+Reasoning says which base it got and why. Valves that can't take a position
+are set 1 °C under the target instead. For AC only, set the room's mode.
 
 When the AC can't heat (offline, or its outdoor unit is cooling for another
 room), the radiator heats the room on its own, as before. A room without an
 AC uses its radiator; a room without radiators uses its AC.
+
+### What heat really costs
+
+CozyNomics measures what each heat source buys this house, from its own
+meters, instead of trusting a boiler efficiency or an AC's COP from a label
+(`heat_yield.py`). For each heating-season day (mean outside temperature
+below 15 °C) it adds up the *degree-hours*: how much warmer the inside was
+than the outside, hour by hour. The heat a house needs is proportional to
+that, whichever source supplies it. A fit over the last 120 days then says
+how many degree-hours one m³ of heating gas and one kWh of AC electricity
+bought, with a constant for free heat from the sun, people and appliances:
+
+    degree-hours  ≈  a × m³ of gas  +  b × kWh of AC  +  c
+
+That includes everything real: the boiler's actual efficiency, the AC's
+actual COP at the weather it ran in, its standby power, heat lost from pipes.
+Whole days are compared, not hours, so warmth the radiator water and the
+walls give off after the boiler stops counts for the gas.
+
+It needs the outside temperature, each room's temperature, the gas used for
+heating (**Gas used for heating** in the house settings, a Utility Meter
+tariff as below; empty uses the whole gas meter) and the power sensor of each
+AC outdoor unit (compressor groups). It reads history through `history.py`,
+so older data in Home Assistant helps at the start and fades out as the
+install's own builds up. A source is measured once it has been used on 7 of
+at least 14 heating days, and only if days with more of one source and less
+of the other exist; until then the fixed estimates stand in. Measured and
+estimated prices are never mixed in one comparison. The diagnostic sensor
+**AC heat cost vs gas** (`sensor.cozynomics_ac_heat_cost_vs_gas`) shows the
+AC's heat cost as a share of gas heat over the coming day, whether it's
+measured, how many days it rests on, and the radiator base it gives.
 
 ### Boiler guard
 
@@ -388,7 +427,8 @@ CozyNomics switches them on, heating to the room's target, and off again:
   into a kWh of heat. With the prices in the house settings, CozyNomics
   compares a kWh of heat from each source (`cost.py`): gas ÷ (9.77 kWh/m³ ×
   90 % boiler efficiency), electricity ÷ 3 for an AC, electricity ÷ 1 for a
-  heater. With fixed prices that's rarely the heater; with very cheap or
+  heater. These are estimates, because heaters have no measurement yet (see
+  *What heat really costs*). With fixed prices that's rarely the heater; with very cheap or
   negative dynamic prices it can be.
 - **When nothing else can heat the room**, such as the AC being offline, or
   the AC lost to another room on the same outdoor unit and there's no
@@ -692,7 +732,8 @@ windows.py        open windows from sensors and from a sudden temperature drop
 auto_level.py     how eagerly a room works toward its setpoint
 coast.py          radiator rooms stop early when stored heat will finish the job
 heaters.py        electric space heaters: smart ones and smart plugs
-cost.py           what a kWh of heat costs from each source
+cost.py           what heat costs from each source, and the radiator base
+heat_yield.py     measuring what gas and AC electricity really buy
 full_blast.py     setpoints past the limits: heat or cool at full for a while
 guard.py          keeping the boiler off while a room with a manual radiator is warm
 manual_radiator.py the set-and-leave setting for each manual radiator

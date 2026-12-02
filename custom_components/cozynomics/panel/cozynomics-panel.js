@@ -167,7 +167,7 @@ class CozyNomicsPanel extends HTMLElement {
         return this._entity(s.entity, parts.join(", "));
       })
       .join("");
-    const base = room.radiator_base_opening ?? this._data.boiler.radiator_base_opening;
+    const base = this._data.boiler.radiator_base_opening;
     return `
       <div class="card">
         <div class="card-head">
