@@ -52,6 +52,9 @@ class RoomSchedule:
     last_applied: bool = True
     # The preset the schedule picked last; None for a custom temperature.
     preset: str | None = None
+    # Temporary states (an auto level, full blast) by name, ending at a
+    # schedule change like a change by hand.
+    temporary: dict[str, ManualHold] = field(default_factory=dict)
 
 
 # Defaults for a new room's preset temperatures: (heating, cooling).
@@ -93,6 +96,19 @@ class ScheduleHolds:
 
     def __init__(self) -> None:
         self._rooms: dict[str, RoomSchedule] = {}
+        # (room, name) of temporary states the last schedule change ended.
+        self.ended: list[tuple[str, str]] = []
+
+    def set_temporary(self, room_id: str, name: str, now: datetime) -> None:
+        """A temporary state began: it ends like a change by hand."""
+        self.room(room_id).temporary[name] = ManualHold(since=now)
+
+    def clear_temporary(self, room_id: str, name: str | None = None) -> None:
+        temporary = self.room(room_id).temporary
+        if name is None:
+            temporary.clear()
+        else:
+            temporary.pop(name, None)
 
     def room(self, room_id: str) -> RoomSchedule:
         return self._rooms.setdefault(room_id, RoomSchedule())
@@ -116,6 +132,12 @@ class ScheduleHolds:
             state.last_change = now
             return state.last_applied
         state.last_change = now
+        for name, temp in list(state.temporary.items()):
+            if not temp.carried and now - temp.since <= window:
+                temp.carried = True
+            else:
+                del state.temporary[name]
+                self.ended.append((room_id, name))
         hold = state.hold
         if hold is not None and not hold.carried and now - hold.since <= window:
             hold.carried = True

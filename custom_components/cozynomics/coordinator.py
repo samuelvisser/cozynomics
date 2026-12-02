@@ -18,9 +18,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import Any
 
 from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.core import (
@@ -38,8 +38,9 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from . import reasoning
-from .config_model import RuntimeConfig
+from .config_model import RuntimeConfig, with_room_overrides
 from .const import (
+    VALVE_CONTROL_POSITION,
     COORDINATOR_UPDATE_INTERVAL_SECONDS,
     DIRECTION_COOL,
     DIRECTION_HEAT,
@@ -47,24 +48,52 @@ from .const import (
     HEAT_SOURCE_AC_ONLY,
     HEAT_SOURCE_AUTO,
     HEAT_SOURCE_BOILER_ONLY,
-    MANUAL_RADIATOR_PRIMARY,
-    MANUAL_RADIATOR_SUPPLEMENTAL,
     MODE_AC,
     MODE_AUTO,
     MODE_BOILER,
+    MODE_HEATER,
     MODE_OFF,
     SOURCE_AC,
     SOURCE_BOILER,
+    SOURCE_HEATER,
 )
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available, target_data
 from .guard import BoilerGuard
-from .overrides import KIND_AC, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
+from .auto_level import DEFAULT_LEVEL
+from .auto_level import level as auto_level
+from .cost import (
+    ac_cost_ratio,
+    cheapest,
+    heat_prices,
+    measured_heat_prices,
+    prefers_gas,
+    radiator_base,
+)
+from .heat_yield import HeatYield, async_measure, heat_inputs
+from .history import TrustPolicy
+from .projection import Forecast, async_forecast
+from .tuning import Tuning
+from .full_blast import MANUAL_MARGIN, RULE_BY_DIRECTION, RULES, FullBlast
+from .heaters import heater_available
+from .coast import DEFAULT_COAST_MINUTES, RoomTrend, will_coast_to
+from .manual_radiator import RadiatorAdvisor
+from .overrides import KIND_AC, KIND_HEATER, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
+from .valves import find_position_control
 from .roomtemp import room_current
 from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
 from .windows import RoomWindow, WindowSettings
 
 _LOGGER = logging.getLogger(__name__)
+
+# How often the heat sources are measured again, and how long after startup
+# the first measurement waits.
+LEARNING_INTERVAL = timedelta(hours=6)
+LEARNING_STARTUP_DELAY = 300.0
+
+# Temporary states that end at the schedule (schedule.py).
+TEMP_AUTO_LEVEL = "auto_level"
+TEMP_FULL_BLAST = "full_blast"
 
 
 def _available(hass: HomeAssistant, entity_id: str | None) -> bool:
@@ -110,6 +139,23 @@ def _room_targets(hass: HomeAssistant, room: dict) -> tuple[float | None, float 
     if target is None:
         target = low if low is not None else high
     return target, target
+
+
+def _helper_direction(
+    mode: str, low: float | None, high: float | None, current: float | None
+) -> str | None:
+    """Which way a helping device may work, from the mode it was set to."""
+    if current is None:
+        return None
+    if mode in ("heat", "on"):  # "on": a heater on a smart plug
+        return DIRECTION_HEAT if low is not None else None
+    if mode == "cool":
+        return DIRECTION_COOL if (high if high is not None else low) is not None else None
+    if mode in ("auto", "heat_cool"):
+        if high is not None and current > high:
+            return DIRECTION_COOL
+        return DIRECTION_HEAT if low is not None else None
+    return None
 
 
 def _room_target(hass: HomeAssistant, room: dict) -> float | None:
@@ -199,10 +245,26 @@ class CozyNomicsCoordinator:
         self._hass = hass
         self._config = config
         self._unsub_timer = None
+        self._unsub_learning = None
+        # What each heat source really delivers per unit of fuel, measured
+        # from the house's meters (heat_yield.py); None until measured.
+        self.heat_yield: HeatYield | None = None
+        # The AC's heat cost as a share of the boiler's over the coming day,
+        # and the radiator base that follows from it (cost.py).
+        self.ac_cost_ratio: float | None = None
+        self.ac_cost_basis = "unknown"
+        self.radiator_base = 0.0
+        # How the person weighs cost against comfort (tuning.py), set on the
+        # CozyNomics page.
+        self.tuning = Tuning(hass)
+        # The outside temperature expected over the coming day (projection.py).
+        self.forecast: Forecast | None = None
         self._calling: dict[str, str | None] = {}
         # Which source served each room last cycle; an AC keeps its room
         # until the room overshoots (see `_hysteresis_direction`).
         self._served_by: dict[str, str | None] = {}
+        # How fast each room is warming, for radiator coasting (coast.py).
+        self._trends: dict[str, RoomTrend] = {}
         self._listeners: list = []
         self._drivers = Drivers(hass)
         # A thermostat change can ask for a cycle while the timer runs one.
@@ -227,11 +289,19 @@ class CozyNomicsCoordinator:
         # Why the boiler is held off this cycle (see guard.py), or None.
         self.boiler_guard: str | None = None
         self._can_use_boiler = False
+        # Rooms on full blast (full_blast.py).
+        self.full_blasts: dict[str, FullBlast] = {}
+        # Rooms not on auto level 2 (auto_level.py).
+        self.auto_levels: dict[str, int] = {}
         self._heating_checks: dict[str, HeatingCheck] = {}
+        # One set-and-leave setting per manual radiator (manual_radiator.py).
+        self.radiator_advice = RadiatorAdvisor(hass)
 
     async def async_setup(self) -> None:
         """Load what the drivers remember across restarts."""
         await self._drivers.async_load()
+        await self.radiator_advice.async_load()
+        await self.tuning.async_load()
 
     def add_listener(self, callback_fn) -> None:
         self._listeners.append(callback_fn)
@@ -257,12 +327,53 @@ class CozyNomicsCoordinator:
         # Run once shortly after startup so the dashboard isn't empty while
         # waiting for the first interval to elapse.
         self._hass.async_create_task(self.async_run_once(), "cozynomics_initial_tick")
+        # Measure the heat sources a few minutes after startup, then a few
+        # times a day: it reads months of history, and changes slowly.
+        self._unsub_learning = async_track_time_interval(
+            self._hass, self._async_learn, LEARNING_INTERVAL
+        )
+        self._hass.async_create_background_task(
+            self._async_learn(None, delay=LEARNING_STARTUP_DELAY), "cozynomics_initial_learning"
+        )
+
+    def _cost_reason(self) -> str:
+        """Why the radiator base is what it is, for a room's reasoning."""
+        if self.ac_cost_ratio is None:
+            return " (no prices to weigh)"
+        return f" (AC heat costs {self.ac_cost_ratio:.0%} of gas heat, {self.ac_cost_basis})"
+
+    async def _async_learn(self, _now: datetime | None, *, delay: float = 0) -> None:
+        """Measure what each heat source delivers per unit of fuel."""
+        if delay:
+            await asyncio.sleep(delay)
+        config = self._config.data
+        try:
+            self.forecast = await async_forecast(
+                self._hass, config.get("general", {}).get("weather_entity")
+            )
+        except Exception:  # a forecast is a nice-to-have
+            _LOGGER.exception("Reading the weather forecast failed")
+        inputs = heat_inputs(config)
+        if inputs is None:
+            self.heat_yield = None
+            return
+        try:
+            self.heat_yield = await async_measure(
+                self._hass, TrustPolicy.from_general(config.get("general", {})), inputs
+            )
+        except Exception:  # learning must never stop heating
+            _LOGGER.exception("Measuring the heat sources failed")
+            return
+        self._notify_listeners()
 
     @callback
     def async_stop(self) -> None:
         if self._unsub_timer is not None:
             self._unsub_timer()
             self._unsub_timer = None
+        if self._unsub_learning is not None:
+            self._unsub_learning()
+            self._unsub_learning = None
         if self._unsub_devices is not None:
             self._unsub_devices()
             self._unsub_devices = None
@@ -274,7 +385,11 @@ class CozyNomicsCoordinator:
         """Follow every device a room can use, to notice changes made by hand."""
         rooms: dict[str, str] = {}
         for room in config.get("rooms", []):
-            for entity_id in (*room.get("ac_entities", []), *room.get("radiator_entities", [])):
+            for entity_id in (
+                *room.get("ac_entities", []),
+                *room.get("radiator_entities", []),
+                *room.get("heater_entities", []),
+            ):
                 rooms.setdefault(entity_id, room["id"])
         if rooms == self._device_rooms and self._unsub_devices is not None:
             return
@@ -289,6 +404,8 @@ class CozyNomicsCoordinator:
         for room_id, override in list(self.overrides.items()):
             if rooms.get(override.device) != room_id:
                 del self.overrides[room_id]
+                continue
+            override.helpers = [h for h in override.helpers if rooms.get(h.device) == room_id]
 
     @callback
     def _handle_device_change(self, event: Event[EventStateChangedData]) -> None:
@@ -307,18 +424,40 @@ class CozyNomicsCoordinator:
             # followed, and the next cycle puts it back to off or standby.
             _LOGGER.debug("%s changed while away: ignored", entity_id)
             return
-        kind = KIND_AC if entity_id in room.get("ac_entities", []) else KIND_VALVE
+        if entity_id in room.get("ac_entities", []):
+            kind = KIND_AC
+        elif entity_id in room.get("heater_entities", []):
+            kind = KIND_HEATER
+        else:
+            kind = KIND_VALVE
         target = climate_target(new)
-        self.schedule.manual_change(room["id"], dt_util.utcnow())
-        self.overrides[room["id"]] = ManualOverride(
-            room_id=room["id"],
-            device=entity_id,
-            kind=kind,
-            mode=new.state,
-            target=target,
-            since=dt_util.utcnow(),
+        now = dt_util.utcnow()
+        self.schedule.manual_change(room["id"], now)
+        pin = ManualOverride(
+            room_id=room["id"], device=entity_id, kind=kind, mode=new.state, target=target, since=now
         )
-        _LOGGER.debug("%s changed by hand: %s follows it", entity_id, room["id"])
+        existing = self.overrides.get(room["id"])
+        if existing is not None and existing.mode != "off" and entity_id != existing.device:
+            # Another device by hand in the same block: both are wanted.
+            # The first keeps the lead (and the room's target); this one
+            # helps, or is dropped when switched off.
+            existing.helpers = [h for h in existing.helpers if h.device != entity_id]
+            if new.state != "off":
+                existing.helpers.append(pin)
+            _LOGGER.debug("%s changed by hand: helps %s", entity_id, existing.device)
+            return
+        if existing is not None and entity_id == existing.device:
+            if new.state == "off" and existing.helpers:
+                # The leading device off: the first helper leads now.
+                pin, *rest = existing.helpers
+                pin.helpers = rest
+                state = self._hass.states.get(pin.device)
+                target = climate_target(state) if state is not None else pin.target
+                new = state or new
+            else:
+                pin.helpers = existing.helpers
+        self.overrides[room["id"]] = pin
+        _LOGGER.debug("%s changed by hand: %s follows it", pin.device, room["id"])
         self._hass.async_create_task(
             self._async_follow_device(room, new.state, target), "cozynomics_follow_device"
         )
@@ -367,6 +506,11 @@ class CozyNomicsCoordinator:
         if away:
             # The cycle below lowers the thermostat (`_async_hold_away`).
             self.away = True
+            # Temporary states end: back home, rooms start on level 2.
+            self.full_blasts.clear()
+            self.auto_levels.clear()
+            for room in self._config.data.get("rooms", []):
+                self.schedule.clear_temporary(room["id"])
         else:
             self.away = False
             # Room thermostats show their own modes again before the cycle reads them.
@@ -443,7 +587,59 @@ class CozyNomicsCoordinator:
         Home app or a person set a new target, so CozyNomics takes over."""
         if not OWN_COMMANDS.is_own(context):
             self.overrides.pop(room_id, None)
+            if (blast := self.full_blasts.get(room_id)) and not blast.manual:
+                # A new setpoint replaces the one that asked for it; the
+                # Full blast switch stays on, as in a car.
+                del self.full_blasts[room_id]
             self.schedule.manual_change(room_id, dt_util.utcnow())
+
+    # -- Auto level and the Full blast switch ------------------------------------
+
+    async def async_set_auto_level(self, room_id: str, value: int) -> None:
+        """The room's auto level (auto_level.py); 1 and 3 are temporary."""
+        if value == DEFAULT_LEVEL:
+            self.auto_levels.pop(room_id, None)
+            self.schedule.clear_temporary(room_id, TEMP_AUTO_LEVEL)
+        else:
+            self.auto_levels[room_id] = value
+            self.schedule.set_temporary(room_id, TEMP_AUTO_LEVEL, dt_util.utcnow())
+        await self.async_run_once()
+
+    async def async_set_full_blast(self, room_id: str, on: bool) -> None:
+        """The room's Full blast switch: all it can get, until it is within
+        1 °C of its setpoint or past the house's "until" temperature."""
+        room = self._room(room_id)
+        if not on or room is None or self.away:
+            self.full_blasts.pop(room_id, None)
+            self.schedule.clear_temporary(room_id, TEMP_FULL_BLAST)
+        elif (direction := self._full_blast_direction(room)) is not None:
+            self.overrides.pop(room_id, None)
+            self.full_blasts[room_id] = FullBlast(direction, dt_util.utcnow(), manual=True)
+            self.schedule.set_temporary(room_id, TEMP_FULL_BLAST, dt_util.utcnow())
+        await self.async_run_once()
+
+    def _full_blast_direction(self, room: dict) -> str | None:
+        """Which way the room is behind its setpoint by more than the
+        margin, or None when it is close enough already."""
+        low, high = _room_targets(self._hass, room)
+        current = _room_current(self._hass, room)
+        only = _room_direction_limit(self._hass, room)
+        if current is None:
+            return None
+        if only != DIRECTION_COOL and low is not None and current < low - MANUAL_MARGIN:
+            return DIRECTION_HEAT
+        if only != DIRECTION_HEAT and high is not None and current > high + MANUAL_MARGIN:
+            return DIRECTION_COOL
+        return None
+
+    def _end_temporaries(self) -> None:
+        """Temporary states a schedule change just ended (schedule.py)."""
+        for room_id, name in self.schedule.ended:
+            if name == TEMP_AUTO_LEVEL:
+                self.auto_levels.pop(room_id, None)
+            elif name == TEMP_FULL_BLAST:
+                self.full_blasts.pop(room_id, None)
+        self.schedule.ended.clear()
 
     async def async_scheduled_preset(self, room_id: str, preset: str) -> None:
         """A schedule picked one of the room's presets (select.py)."""
@@ -478,10 +674,13 @@ class CozyNomicsCoordinator:
         if self.away:
             self.schedule.room(room_id).targets.update(targets)
             return
-        if not self.schedule.scheduled(
+        applies = self.schedule.scheduled(
             room_id, targets, dt_util.utcnow(), self._override_window(room)
-        ):
+        )
+        self._end_temporaries()
+        if not applies:
             _LOGGER.debug("%s: schedule held back by a change by hand", room_id)
+            await self.async_run_once()
             return
         self.overrides.pop(room_id, None)
         await self._async_apply_targets(room, targets)
@@ -505,9 +704,9 @@ class CozyNomicsCoordinator:
         context = OWN_COMMANDS.context()
         domain = thermostat.split(".", 1)[0]
         if domain in ("number", "input_number"):
-            if (low := targets.get(EDGE_LOW)) is not None:
+            if (value := targets.get(EDGE_LOW, targets.get(EDGE_HIGH))) is not None:
                 await self._hass.services.async_call(
-                    domain, "set_value", {"entity_id": thermostat, "value": low},
+                    domain, "set_value", {"entity_id": thermostat, "value": value},
                     blocking=True, context=context,
                 )
             return
@@ -525,8 +724,8 @@ class CozyNomicsCoordinator:
                 # The edge just scheduled wins.
                 low, high = (low, low) if EDGE_LOW in targets else (high, high)
             data: dict[str, Any] = {"target_temp_low": low, "target_temp_high": high}
-        elif (low := targets.get(EDGE_LOW)) is not None:
-            data = {"temperature": low}
+        elif (value := targets.get(EDGE_LOW, targets.get(EDGE_HIGH))) is not None:
+            data = {"temperature": value}
         else:
             return
         await self._hass.services.async_call(
@@ -561,6 +760,11 @@ class CozyNomicsCoordinator:
             hold_off=self.away or self.heat_source == HEAT_SOURCE_BOILER_ONLY,
         )
         self.boiler_status.guard = self.boiler_guard
+        self.radiator_advice.update(
+            decisions,
+            self.boiler_status.firing,
+            notify_services=config.get("general", {}).get("notify_services") or [],
+        )
         self._notify_listeners()
 
     def _check_heating(self, config: dict, decisions: list[RoomDecision]) -> None:
@@ -606,8 +810,6 @@ class CozyNomicsCoordinator:
                 target=decision.target,
                 current=decision.current,
                 note=decision.note,
-                manual_radiator_needed=decision.manual_radiator_needed,
-                manual_radiator_priority=decision.manual_radiator_priority,
                 pinned_device=decision.pinned_device,
             )
             if decision.problem:
@@ -640,7 +842,6 @@ class CozyNomicsCoordinator:
             prev_key = (
                 (prev.mode, prev.source, prev.direction, prev.window_open) if prev else None
             )
-            prev_manual_needed = prev.manual_radiator_needed if prev else False
             if key == prev_key:
                 continue
 
@@ -659,9 +860,6 @@ class CozyNomicsCoordinator:
                     "current": decision.current,
                     "window_open": decision.window_open,
                     "note": decision.note,
-                    "manual_radiator_needed": decision.manual_radiator_needed,
-                    "manual_radiator_needed_prev": prev_manual_needed,
-                    "manual_radiator_priority": decision.manual_radiator_priority,
                     "blocked": decision.blocked,
                     "reason": decision.reason,
                 },
@@ -690,6 +888,15 @@ class CozyNomicsCoordinator:
         # AC only: no room uses the boiler, unless it's too cold (below).
         self._can_use_boiler = can_use_boiler and house != HEAT_SOURCE_AC_ONLY
         floor = general.get("heat_source_floor")
+        # What a kWh of heat costs from each source now (cost.py).
+        prices = heat_prices(hass, general)
+        measured = measured_heat_prices(hass, general, self.heat_yield)
+        # The radiator base under a heating AC follows the price gap over
+        # the coming day (cost.radiator_base).
+        self.ac_cost_ratio, self.ac_cost_basis = ac_cost_ratio(hass, general, self.heat_yield)
+        # The house's base; each room weighs it with its own value below.
+        self.radiator_base = radiator_base(self.ac_cost_ratio, self.tuning["radiator_value"])
+        gas_first = prefers_gas(self.ac_cost_ratio)
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
@@ -707,27 +914,54 @@ class CozyNomicsCoordinator:
                 ac_unit_ids=list(room.get("ac_unit_ids", [])),
                 radiator_entities=list(room.get("radiator_entities", [])),
                 manual_radiator=bool(room.get("manual_radiator", False)),
+                heater_entities=list(room.get("heater_entities", [])),
             )
             decisions.append(decision)
             decision.schedule_hold = self.schedule.describe(room_id)
+            decision.auto_level = self.auto_levels.get(room_id, DEFAULT_LEVEL)
+            eagerness = auto_level(decision.auto_level)
 
             if (mode == MODE_OFF and house == HEAT_SOURCE_AUTO) or self.away:
                 self._calling[room_id] = None
                 self.overrides.pop(room_id, None)
+                decision.mode = MODE_OFF
                 decision.note = "everyone is away" if self.away else "room is off"
                 continue
 
-            if override := self.overrides.get(room_id):
+            self._check_full_blast(room, general)
+
+            override = self.overrides.get(room_id)
+            # A radiator valve set by hand under position control: its
+            # setpoint became the room's, and CozyNomics heats the room with
+            # its radiators only, still setting how far the valves open.
+            radiator_pin = (
+                override is not None
+                and override.kind == KIND_VALVE
+                and override.mode != "off"
+                and not override.helpers
+                and (room.get("valve_control") or boiler.get("valve_control"))
+                == VALVE_CONTROL_POSITION
+                and find_position_control(hass, override.device) is not None
+            )
+            if override is not None and not radiator_pin:
                 self._calling[room_id] = None
                 decision.target = _room_target(hass, room)
                 decision.current = _room_current(hass, room)
                 decision.pinned_device = override.device
                 name = _friendly_name(hass, override.device)
-                decision.note = (
-                    f"{name} was switched off by hand, so nothing heats or cools this room"
-                    if override.mode == "off"
-                    else f"{name} was set by hand, so it alone serves this room"
-                ) + (
+                if override.mode == "off":
+                    note = f"{name} was switched off by hand, so nothing heats or cools this room"
+                elif override.helpers:
+                    note = f"{name} was set by hand and leads; " + self._run_helpers(
+                        room,
+                        override,
+                        decision,
+                        room.get("comfort_band") or default_band,
+                        ac_units_by_id,
+                    )
+                else:
+                    note = f"{name} was set by hand, so it alone serves this room"
+                decision.note = note + (
                     " until the schedule after next"
                     if (hold := self.schedule.hold(room_id)) and hold.carried
                     else " until the next schedule change"
@@ -740,7 +974,12 @@ class CozyNomicsCoordinator:
             decision.current = current
             if low is None or high is None or current is None:
                 self._calling[room_id] = None
-                decision.note = "no target or current temperature"
+                thermostat = hass.states.get(room.get("thermostat_entity") or "")
+                if thermostat is not None and thermostat.state == "off":
+                    decision.mode = MODE_OFF
+                    decision.note = "the thermostat is off"
+                else:
+                    decision.note = "no target or current temperature"
                 continue
 
             window = self._windows.setdefault(room_id, RoomWindow())
@@ -754,6 +993,7 @@ class CozyNomicsCoordinator:
                 cooling=self._calling.get(room_id) == DIRECTION_COOL,
             )
             if cause is not None:
+                self.full_blasts.pop(room_id, None)
                 decision.window_open = True
                 self._calling[room_id] = None
                 decision.note = (
@@ -762,6 +1002,26 @@ class CozyNomicsCoordinator:
                     else "the temperature dropped suddenly, so a window is probably open"
                 )
                 continue
+
+            if blast := self.full_blasts.get(room_id):
+                until = RULE_BY_DIRECTION[blast.direction].until(general)
+                if blast.manual:
+                    # The switch: also within 1 °C of the setpoint, whichever first.
+                    heat = blast.direction == DIRECTION_HEAT
+                    near = low - MANUAL_MARGIN if heat else high + MANUAL_MARGIN
+                    until = near if until is None else (min if heat else max)(until, near)
+                if until is None or RULE_BY_DIRECTION[blast.direction].reached(current, until):
+                    if blast.manual:
+                        self.schedule.clear_temporary(room_id, TEMP_FULL_BLAST)
+                    self.full_blasts.pop(room_id, None)  # reached: on as normal
+                else:
+                    if blast.direction == DIRECTION_COOL:
+                        decision.target = high
+                    self._fill_full_blast(
+                        decision, blast.direction, until, can_use_boiler,
+                        ac_units_by_id, groups_by_id,
+                    )
+                    continue
 
             band = room.get("comfort_band") or default_band
             direction_limit = _room_direction_limit(hass, room)
@@ -773,23 +1033,41 @@ class CozyNomicsCoordinator:
                 direction_limit,
                 hold=self._served_by.get(room_id) == SOURCE_AC,
             )
+            trend = self._trends.setdefault(room_id, RoomTrend())
+            trend.add(dt_util.utcnow(), current)
+            coast_minutes = float(
+                with_room_overrides(boiler, room).get("valve_coast_minutes", DEFAULT_COAST_MINUTES)
+                or 0
+            )
+            coasting = (
+                direction == DIRECTION_HEAT
+                and self._served_by.get(room_id) != SOURCE_AC
+                and (room.get("radiator_entities") or room.get("manual_radiator"))
+                and will_coast_to(low, current, trend.rate(), coast_minutes)
+            )
+            if coasting:
+                # The radiators' stored heat carries the room the rest of
+                # the way; heating on would overshoot.
+                direction = None
+                self._calling[room_id] = None
             decision.direction = direction
             # The edge of the range the room is heading for.
             decision.target = high if direction == DIRECTION_COOL else low
             if direction is None:
                 decision.note = (
-                    f"thermostat is set to {direction_limit} only"
+                    "the radiators' stored heat carries the room to its target"
+                    if coasting
+                    else f"thermostat is set to {direction_limit} only"
                     if direction_limit
                     else "within comfort band"
                 )
                 continue
 
-            # A manual radiator can still receive heat from the boiler — it
-            # just needs a person to open the valve, rather than a service
-            # call — so it counts as "has a radiator" the same as a smart one
-            # for every routing decision below; only the driver step (which
-            # only ever touches radiator_entities) and manual_radiator_needed
-            # below know the difference.
+            # A manual radiator gets heat from the boiler at the setting a
+            # person left it on (manual_radiator.py advises which), so it
+            # counts as "has a radiator" the same as a smart one for every
+            # routing decision below; only the drivers (which only ever
+            # touch radiator_entities) know the difference.
             radiator_wired = bool(decision.radiator_entities) or decision.manual_radiator
             # An AC that is offline can't heat: the room falls back to its
             # radiator rather than going cold.
@@ -828,10 +1106,27 @@ class CozyNomicsCoordinator:
                     _LOGGER.info(
                         "%s: house heat source %s set aside, %s", room_id, house, fallback
                     )
+            if radiator_pin:
+                source_pref = MODE_BOILER
+                forced_by = (
+                    f"{_friendly_name(hass, override.device)} was set by hand, "
+                    "so heat comes from"
+                )
             has_radiator = radiator_wired and room_can_use_boiler
             decision.mode = source_pref  # the effective mode, for the Arbitrator and sensors
 
-            if source_pref == MODE_AC:
+            has_heater = direction == DIRECTION_HEAT and any(
+                heater_available(hass, e) for e in decision.heater_entities
+            )
+            if source_pref == MODE_HEATER:
+                if has_heater:
+                    decision.source = SOURCE_HEATER
+                    decision.note = f"{forced_by} electric heaters only"
+                else:
+                    decision.note = (
+                        f"{forced_by} electric heaters only, but none can serve this request"
+                    )
+            elif source_pref == MODE_AC:
                 if has_ac and self._group_supports(
                     decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
                 ):
@@ -852,10 +1147,32 @@ class CozyNomicsCoordinator:
                     ac_ok = has_ac and self._group_supports(
                         decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
                     )
-                    base = room.get("radiator_base_opening")
-                    if base is None:
-                        base = boiler.get("radiator_base_opening") or 0
-                    if ac_ok and decision.radiator_entities and room_can_use_boiler and base > 0:
+                    base = radiator_base(
+                        self.ac_cost_ratio, self.tuning.value("radiator_value", room_id)
+                    )
+                    candidates = [
+                        source
+                        for source, usable in (
+                            (SOURCE_AC, ac_ok),
+                            (SOURCE_BOILER, has_radiator),
+                            (SOURCE_HEATER, has_heater),
+                        )
+                        if usable
+                    ]
+                    if (
+                        has_heater
+                        and len(candidates) > 1
+                        and cheapest(prices, candidates, measured) == SOURCE_HEATER
+                    ):
+                        # Cheap (or negative) electricity: resistive heat wins.
+                        decision.source = SOURCE_HEATER
+                        decision.note = "electricity is so cheap now that the electric heater is the cheapest heat"
+                    elif gas_first and ac_ok and has_radiator and room_can_use_boiler:
+                        # Gas heat, with radiator warmth valued as the person
+                        # set it, costs no more than the AC's: radiators only.
+                        decision.source = SOURCE_BOILER
+                        decision.note = "heat comes from the radiator" + self._cost_reason()
+                    elif ac_ok and decision.radiator_entities and room_can_use_boiler and base > 0:
                         # Radiator heat lingers and feels better; the AC is
                         # cheaper and fast. The valve gives a base, the AC
                         # heats to the target.
@@ -863,6 +1180,7 @@ class CozyNomicsCoordinator:
                         decision.radiator_assist = float(base)
                         decision.note = (
                             f"the AC heats to the target, the radiator adds a {base:.0f}% base"
+                            + self._cost_reason()
                         )
                     elif ac_ok:
                         decision.source = SOURCE_AC
@@ -870,6 +1188,9 @@ class CozyNomicsCoordinator:
                             f"{guarded}heat comes from the AC"
                             if radiator_wired and not room_can_use_boiler
                             else "heat comes from the AC, the cheapest source here"
+                            if not has_radiator
+                            or cheapest(prices, [SOURCE_AC, SOURCE_BOILER], measured) != SOURCE_BOILER
+                            else "heat comes from the AC"
                         )
                     elif has_radiator:
                         decision.source = SOURCE_BOILER
@@ -877,6 +1198,13 @@ class CozyNomicsCoordinator:
                             "the AC can't heat right now, so heat comes from the radiator"
                             if has_ac
                             else "heat comes from the radiator"
+                        )
+                    elif has_heater:
+                        decision.source = SOURCE_HEATER
+                        decision.note = (
+                            "nothing else can heat right now, so heat comes from the electric heater"
+                            if has_ac or radiator_wired
+                            else "heat comes from the electric heater"
                         )
                     else:
                         decision.note = f"{guarded}nothing capable is wired up for this request"
@@ -889,19 +1217,163 @@ class CozyNomicsCoordinator:
                     else:
                         decision.note = "nothing capable is wired up for this request"
 
+            if (
+                eagerness.heaters_behind is not None
+                and direction == DIRECTION_HEAT
+                and has_heater
+                and decision.source != SOURCE_HEATER
+                and low - current > eagerness.heaters_behind
+            ):
+                # Auto level 3: the electric heaters help while far behind.
+                decision.helper_devices = [
+                    e for e in decision.heater_entities if heater_available(hass, e)
+                ]
+                if decision.source is None:
+                    decision.source = SOURCE_HEATER
+                decision.note = f"{decision.note}; auto level 3, so the electric heaters help"
+
             if fallback is not None:
                 label = house.replace("_", " ").replace("ac", "AC")
                 decision.note = f"{label} is set aside because {fallback}; {decision.note}"
 
-            if decision.source == SOURCE_BOILER and decision.manual_radiator:
-                decision.manual_radiator_needed = True
-                decision.manual_radiator_priority = (
-                    MANUAL_RADIATOR_SUPPLEMENTAL
-                    if decision.radiator_entities
-                    else MANUAL_RADIATOR_PRIMARY
-                )
-
         return decisions
+
+    def _check_full_blast(self, room: dict, general: dict) -> None:
+        """A setpoint past a full-blast limit, on the room's thermostat or a
+        device set by hand, asks for all the room can get (full_blast.py):
+        the room goes full blast until its `until` temperature, its
+        thermostat goes back to the limit, and the device is CozyNomics'
+        again."""
+        hass = self._hass
+        room_id = room["id"]
+        low, high = _room_targets(hass, room)
+        only = _room_direction_limit(hass, room)
+        override = self.overrides.get(room_id)
+        for rule in RULES:
+            limit = rule.limit(general)
+            if limit is None:
+                continue
+            asked: list[float | None] = []
+            if rule.direction == DIRECTION_HEAT and only != DIRECTION_COOL:
+                asked.append(low)
+            elif rule.direction == DIRECTION_COOL and only != DIRECTION_HEAT and (
+                only == DIRECTION_COOL or low != high
+            ):
+                # A cooling setpoint: cool mode, or the top of a range.
+                asked.append(high)
+            if override is not None and override.mode in (rule.direction, "auto", "heat_cool"):
+                asked.append(override.target)
+            if not any(rule.past_limit(value, limit) for value in asked):
+                continue
+            self.overrides.pop(room_id, None)
+            until = rule.until(general)
+            current = _room_current(hass, room)
+            if until is not None and current is not None and not rule.reached(current, until):
+                self.full_blasts[room_id] = FullBlast(rule.direction, dt_util.utcnow())
+                _LOGGER.info("%s: full blast %s until %s°C", room_id, rule.direction, until)
+            self._hass.async_create_task(
+                self._async_apply_targets(room, {rule.edge: float(limit)}),
+                f"cozynomics_full_blast_{room_id}",
+            )
+            return
+
+    def _fill_full_blast(
+        self,
+        decision: RoomDecision,
+        direction: str,
+        until: float,
+        can_use_boiler: bool,
+        ac_units_by_id: dict,
+        groups_by_id: dict,
+    ) -> None:
+        """Every source in the room at full for `direction`: heating, the AC
+        at its highest setting and the radiator valves wide open; cooling,
+        the AC at its coldest. Beats the house heat source; the boiler guard
+        and Away still hold."""
+        hass = self._hass
+        self._calling[decision.room_id] = direction
+        decision.full_blast = direction
+        decision.direction = direction
+        ac_ok = any(
+            _available(hass, ac_units_by_id.get(unit_id, {}).get("climate_entity"))
+            for unit_id in decision.ac_unit_ids
+        ) and self._group_supports(decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction)
+        radiators = (
+            direction == DIRECTION_HEAT
+            and bool(decision.radiator_entities or decision.manual_radiator)
+            and can_use_boiler
+        )
+        if ac_ok:
+            decision.source = SOURCE_AC
+            if radiators and decision.radiator_entities:
+                decision.radiator_assist = 100.0
+        elif radiators:
+            decision.source = SOURCE_BOILER
+        elif direction == DIRECTION_HEAT and any(
+            heater_available(hass, e) for e in decision.heater_entities
+        ):
+            decision.source = SOURCE_HEATER
+        # Heaters run on full blast heating whatever the source (drivers.py).
+        verb = "heating" if direction == DIRECTION_HEAT else "cooling"
+        decision.note = (
+            (
+                f"full blast {verb}: every heat source at full until {until:g}°C"
+                if direction == DIRECTION_HEAT
+                else f"full blast {verb}: the AC at its coldest until {until:g}°C"
+            )
+            if decision.source
+            else f"full blast {verb} asked, but nothing here can do it right now"
+        )
+
+    def _run_helpers(
+        self,
+        room: dict,
+        override: ManualOverride,
+        decision: RoomDecision,
+        band: float,
+        ac_units_by_id: dict[str, dict],
+    ) -> str:
+        """Run the devices that help a device set by hand, where needed.
+        Fills in the decision's source, direction and helper devices, and
+        says what the helpers do."""
+        hass = self._hass
+        low, high = _room_targets(hass, room)
+        current = decision.current
+        helping: list[ManualOverride] = []
+        for helper in override.helpers:
+            direction = _helper_direction(helper.mode, low, high, current)
+            if helper.kind == KIND_AC:
+                usable = _available(hass, helper.device)
+            elif helper.kind == KIND_HEATER:
+                usable = heater_available(hass, helper.device) and direction == DIRECTION_HEAT
+            else:
+                usable = self._can_use_boiler and direction == DIRECTION_HEAT
+            if direction is None or current is None or not usable:
+                helper.helping = False
+                continue
+            edge = high if direction == DIRECTION_COOL else low
+            short = edge - current if direction == DIRECTION_HEAT else current - edge
+            # On from when it was turned on (or once the room falls more
+            # than the band short) until the room reaches its target.
+            helper.helping = short > 0 if helper.helping else short > band
+            if helper.helping:
+                helping.append(helper)
+                decision.direction = direction
+                decision.target = edge
+        names = ", ".join(_friendly_name(hass, h.device) for h in override.helpers)
+        if not helping:
+            return f"{names} help when the room falls behind"
+        decision.helper_devices = [h.device for h in helping]
+        # Heaters among the helpers run whatever the source (drivers.py).
+        if any(h.kind == KIND_AC for h in helping):
+            decision.source = SOURCE_AC
+            if any(h.kind == KIND_VALVE for h in helping):
+                decision.radiator_assist = 100.0
+        elif any(h.kind == KIND_VALVE for h in helping):
+            decision.source = SOURCE_BOILER
+        else:
+            decision.source = SOURCE_HEATER
+        return f"{', '.join(_friendly_name(hass, h.device) for h in helping)} helping now"
 
     def _hysteresis_direction(
         self,
@@ -993,7 +1465,13 @@ class CozyNomicsCoordinator:
                 continue  # no conflict in this group
 
             # Fewer rooms lose; a tie favours heat (arbitrary but stable).
-            losers = cooling if len(heating) >= len(cooling) else heating
+            heat_blast = any(d.full_blast for d in heating)
+            cool_blast = any(d.full_blast for d in cooling)
+            if heat_blast != cool_blast:
+                # A room on full blast wins the unit.
+                losers = cooling if heat_blast else heating
+            else:
+                losers = cooling if len(heating) >= len(cooling) else heating
             winners_direction = DIRECTION_HEAT if losers is cooling else DIRECTION_COOL
 
             for decision in losers:
@@ -1007,13 +1485,14 @@ class CozyNomicsCoordinator:
                 ):
                     decision.source = SOURCE_BOILER
                     decision.note = "lost the shared AC unit to a room with a conflicting request"
-                    if decision.manual_radiator:
-                        decision.manual_radiator_needed = True
-                        decision.manual_radiator_priority = (
-                            MANUAL_RADIATOR_SUPPLEMENTAL
-                            if decision.radiator_entities
-                            else MANUAL_RADIATOR_PRIMARY
-                        )
+                elif decision.direction == DIRECTION_HEAT and any(
+                    heater_available(self._hass, e) for e in decision.heater_entities
+                ):
+                    decision.source = SOURCE_HEATER
+                    decision.note = (
+                        "lost the shared AC unit to a room with a conflicting request, "
+                        "so heat comes from the electric heater"
+                    )
                 else:
                     decision.note = "lost the shared AC unit to a room with a conflicting request, and nothing else is wired up here"
                 _LOGGER.info(

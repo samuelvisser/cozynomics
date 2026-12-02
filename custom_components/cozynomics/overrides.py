@@ -8,6 +8,14 @@ remote, the knob on a radiator valve). When they do:
     one control per room always shows what is happening;
   * that device alone serves the room: CozyNomics leaves it exactly as set
     and keeps the room's other devices idle;
+  * a second device turned on by hand in the same block (the AC, after the
+    radiator was turned up) means the person wants both. The first device
+    keeps leading and heats to the target as set; the later ones help:
+    CozyNomics runs them, in the mode the person chose, only while the room
+    is more than its comfort band short of the target (and from the moment
+    they were turned on until the target is reached). The room's thermostat
+    keeps the leading device's target. Switching a helper off drops it;
+    switching the leading device off hands the lead to the first helper;
   * the override lasts like any change by hand (schedule.py): until the
     next schedule change, or the one after if it was made shortly before
     it; or until the room's thermostat is set by hand, or the room is
@@ -27,7 +35,7 @@ create, and it must differ from what CozyNomics last asked of that device.
 from __future__ import annotations
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
@@ -35,6 +43,7 @@ from homeassistant.core import Context, State
 
 KIND_AC = "ac"
 KIND_VALVE = "valve"
+KIND_HEATER = "heater"
 
 # Climate states that don't say anything about what a person wants.
 _NO_DATA = (None, "unknown", "unavailable")
@@ -52,6 +61,15 @@ class ManualOverride:
     mode: str
     target: float | None
     since: datetime
+    # Devices turned on by hand after this one, in the same block: they
+    # help when the room falls short (see the module docstring).
+    helpers: list[ManualOverride] = field(default_factory=list)
+    # For a helper: whether it is running now.
+    helping: bool = True
+
+    @property
+    def devices(self) -> list[str]:
+        return [self.device, *(h.device for h in self.helpers)]
 
 
 def climate_target(state: State | None) -> float | None:
@@ -109,10 +127,15 @@ class OwnCommands:
         if self.is_own(new.context):
             return False
         expected = self._expected.get(new.entity_id, {})
-        if mode_changed and expected.get("mode") != new.state:
-            return True
         wanted = expected.get("target")
-        return target_changed and (wanted is None or abs(wanted - target) >= 0.05)
+        manual = (mode_changed and expected.get("mode") != new.state) or (
+            target_changed and (wanted is None or abs(wanted - target) >= 0.05)
+        )
+        if manual:
+            # What the person set is the reference now: switching it back
+            # to what CozyNomics last asked is a change by hand too.
+            self._expected.pop(new.entity_id, None)
+        return manual
 
 
 # One per Home Assistant instance: CozyNomics runs as a single config entry,

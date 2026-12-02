@@ -205,3 +205,16 @@ async def test_rooms_show_off_while_away_and_come_back(hass: HomeAssistant) -> N
     await coordinator.async_set_away(False)
     await hass.async_block_till_done()
     assert hass.states.get(THERMOSTAT).state == "heat"
+
+
+async def test_status_says_off_or_away_not_unavailable(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data.coordinator
+    await coordinator.async_run_once()
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.bedroom_status").state == "off"  # thermostat off
+    assert hass.states.get("sensor.bedroom_reasoning").state == "the thermostat is off"
+
+    await coordinator.async_set_away(True)
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.bedroom_status").state == "away"

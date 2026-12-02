@@ -20,6 +20,8 @@ from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN, NAME
 from .guard import guard_limit
+from .projection import cost_overview, preview
+from .tuning import definitions as tuning_definitions
 
 PANEL_URL_PATH = DOMAIN
 PANEL_ICON = "mdi:home-thermometer"
@@ -64,7 +66,6 @@ def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
                 "manual_radiator": room.get("manual_radiator", False),
                 "window_entities": room.get("window_entities", []),
                 "temperature_sources": room.get("temperature_sources", []),
-                "radiator_base_opening": room.get("radiator_base_opening"),
                 "boiler_off_above": guard_limit(room, boiler),
                 "decision": asdict(decision) if decision else None,
             }
@@ -74,6 +75,28 @@ def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
     return {
         "name": NAME,
         "entry_id": entry.entry_id,
+        # Cost first: it is what CozyNomics is for (projection.py).
+        "costs": cost_overview(
+            hass,
+            config.get("general", {}),
+            coordinator.heat_yield,
+            coordinator.forecast,
+            ratio=coordinator.ac_cost_ratio,
+            basis=coordinator.ac_cost_basis,
+            radiator_base=coordinator.radiator_base,
+        ),
+        # The preferences the page tunes (tuning.py).
+        "tuning": {
+            "settings": tuning_definitions(),
+            **coordinator.tuning.as_dict(),
+            # Rooms a per-room preference matters in: an AC and radiators.
+            "rooms": [
+                {"id": r["id"], "name": r.get("name") or r["id"]}
+                for r in config.get("rooms", [])
+                if r.get("ac_entities") and r.get("radiator_entities")
+            ],
+            "room_values": coordinator.tuning.as_dict()["rooms"],
+        },
         "rooms": rooms,
         "compressor_groups": [
             {
@@ -90,7 +113,10 @@ def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
             "strategy": boiler.get("demand_strategy"),
             "climate_entity": boiler.get("climate_entity"),
             "flow_entity": boiler.get("flow_entity"),
-            "radiator_base_opening": boiler.get("radiator_base_opening"),
+            # Chosen by CozyNomics from the price gap (cost.radiator_base).
+            "radiator_base_opening": coordinator.radiator_base,
+            "ac_cost_ratio": coordinator.ac_cost_ratio,
+            "ac_cost_basis": coordinator.ac_cost_basis,
             "boiler_off_above": boiler.get("boiler_off_above"),
             **asdict(status),
         },
@@ -121,6 +147,75 @@ def ws_subscribe_overview(
     push()
 
 
+def _tuning_entry(hass: HomeAssistant, connection, msg) -> Any:
+    entry = _entry(hass)
+    if entry is None:
+        connection.send_error(msg["id"], "not_loaded", f"{NAME} isn't loaded")
+    return entry
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/tuning/preview",
+        vol.Optional("values", default={}): dict,
+        vol.Optional("rooms", default={}): dict,
+    }
+)
+@websocket_api.require_admin
+@callback
+def ws_tuning_preview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """The coming day under the current and the proposed preferences."""
+    if (entry := _tuning_entry(hass, connection, msg)) is None:
+        return
+    coordinator = entry.runtime_data.coordinator
+    from .tuning import validate, validate_rooms
+
+    tuning = coordinator.tuning
+    proposed = {
+        "house": validate(msg["values"], tuning.values),
+        "rooms": validate_rooms(msg["rooms"], tuning.rooms),
+    }
+    connection.send_result(
+        msg["id"],
+        preview(
+            hass,
+            entry.runtime_data.config.data,
+            coordinator.heat_yield,
+            coordinator.forecast,
+            tuning.as_dict(),
+            proposed,
+        ),
+    )
+
+
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/tuning/save",
+        vol.Optional("values"): dict,
+        vol.Optional("rooms"): dict,
+        vol.Optional("reset", default=False): bool,
+    }
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+async def ws_tuning_save(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    """Keep the proposed preferences (or go back to the defaults), and decide
+    again with them straight away."""
+    if (entry := _tuning_entry(hass, connection, msg)) is None:
+        return
+    coordinator = entry.runtime_data.coordinator
+    if msg["reset"]:
+        values = await coordinator.tuning.async_reset()
+    else:
+        values = await coordinator.tuning.async_save(msg.get("values"), msg.get("rooms"))
+    await coordinator.async_run_once()
+    connection.send_result(msg["id"], values)
+
+
 async def async_register_panel(hass: HomeAssistant) -> None:
     """Add the page to the sidebar. The files and the websocket command are
     registered once per Home Assistant run; the sidebar entry comes and goes
@@ -129,7 +224,8 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         return  # no frontend (tests, headless setups): nothing to show it in
     data = hass.data.setdefault(_DATA_REGISTERED, {"static": False, "panel": False})
     if not data["static"]:
-        websocket_api.async_register_command(hass, ws_subscribe_overview)
+        for command in (ws_subscribe_overview, ws_tuning_preview, ws_tuning_save):
+            websocket_api.async_register_command(hass, command)
         await hass.http.async_register_static_paths(
             [StaticPathConfig(STATIC_URL, str(PANEL_DIR), cache_headers=False)]
         )

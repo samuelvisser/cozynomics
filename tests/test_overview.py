@@ -55,3 +55,76 @@ async def test_overview_shows_setup_and_decisions(hass: HomeAssistant) -> None:
     assert living["boiler_off_above"] == 21
     assert overview["boiler"]["enabled"] is True
     assert overview["boiler"]["room_ids"] == ["room"]
+
+
+async def test_overview_leads_with_costs(hass: HomeAssistant) -> None:
+    """Measured days, priced; the coming day from the forecast."""
+    from datetime import date
+
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.cozynomics.heat_yield import DaySummary, HeatYield
+    from custom_components.cozynomics.projection import Forecast
+
+    Services(hass)
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE], ac_entities=[AC]))
+    coordinator._config.data["general"].update(
+        electricity_price_source="static", electricity_static_price=0.30,
+        gas_price_source="static", gas_static_price=1.40,
+    )
+    coordinator.heat_yield = HeatYield(
+        per_unit={"boiler": 44.0, "ac": 15.0},
+        free=40.0,
+        days=20,
+        recent=[DaySummary(date(2026, 12, 1), 4.0, 20.0, 384.0, {"boiler": 5.0, "ac": 6.0})],
+    )
+    coordinator.forecast = Forecast(outside=5.0, hours=24, fetched=dt_util.utcnow())
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _valve(hass)
+    _ac(hass)
+    await _run(hass, coordinator)
+    entry = SimpleNamespace(
+        entry_id="entry",
+        runtime_data=SimpleNamespace(config=coordinator._config, coordinator=coordinator),
+    )
+
+    costs = build_overview(hass, entry)["costs"]
+
+    json.dumps(costs)
+    assert list(build_overview(hass, entry))[2] == "costs"  # first after the name
+    assert costs["basis"] == "measured"
+    (day,) = costs["days"]
+    assert day["day"] == "2026-12-01"
+    assert day["cost"] == {"boiler": 7.0, "ac": 1.8}
+    coming = costs["coming_day"]
+    # (20 - 5) x 24 = 360 degree-hours, 40 of them free: 320 to buy.
+    assert coming["degree_hours"] == 360
+    assert coming["cost_if_only"] == {"boiler": round(320 / 44 * 1.40, 2), "ac": round(320 / 15 * 0.30, 2)}
+
+
+async def test_the_forecast_comes_from_the_weather_entity(hass: HomeAssistant) -> None:
+    from datetime import timedelta
+
+    from homeassistant.core import SupportsResponse
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.cozynomics.projection import async_forecast
+
+    now = dt_util.utcnow()
+    hass.states.async_set("weather.home", "cloudy")
+
+    async def forecasts(call):
+        if call.data["type"] != "hourly":
+            raise ValueError("no daily")
+        return {"weather.home": {"forecast": [
+            {"datetime": (now + timedelta(hours=h)).isoformat(), "temperature": 2.0 if h < 12 else 6.0}
+            for h in range(48)
+        ]}}
+
+    hass.services.async_register("weather", "get_forecasts", forecasts, supports_response=SupportsResponse.ONLY)
+
+    forecast = await async_forecast(hass, "weather.home")
+    assert forecast is not None and forecast.hours == 24
+    assert forecast.outside == 4.0
+    assert await async_forecast(hass, None) is None

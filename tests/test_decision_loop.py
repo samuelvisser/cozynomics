@@ -317,7 +317,9 @@ async def test_shared_outdoor_unit_never_heats_and_cools_at_once(
 
 async def test_valve_heats_and_emma_fires(hass: HomeAssistant, services: Services) -> None:
     _register_trvzb(hass)
-    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE], feed_valve_temperature=True), boiler=_emma_boiler()
+    )
     _thermostat(hass, 21)
     _room_temp(hass, 19.0)
     _valve(hass)
@@ -430,7 +432,9 @@ async def test_external_reading_is_not_resent_while_unchanged(
     hass: HomeAssistant, services: Services
 ) -> None:
     _register_trvzb(hass)
-    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE], feed_valve_temperature=True), boiler=_emma_boiler()
+    )
     _thermostat(hass, 21)
     _room_temp(hass, 19.0)
     _valve(hass)
@@ -444,6 +448,26 @@ async def test_external_reading_is_not_resent_while_unchanged(
     _room_temp(hass, 19.3)
     await _run(hass, coordinator)
     assert services.to("number.set_value", VALVE_INPUT)[-1]["value"] == 19.3
+
+
+async def test_a_valve_not_fed_goes_back_to_its_own_sensor(
+    hass: HomeAssistant, services: Services
+) -> None:
+    _register_trvzb(hass)
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _valve(hass)
+    _emma(hass)
+    hass.states.async_set(
+        VALVE_SELECT, "remote_temperature",
+        {"options": ["local_temperature", "remote_temperature"]},
+    )
+    await _run(hass, coordinator)
+    assert services.to("number.set_value", VALVE_INPUT) == []
+    assert services.to("select.select_option", VALVE_SELECT) == [
+        {"entity_id": VALVE_SELECT, "option": "local_temperature"}
+    ]
 
 
 # -- Radiator valves under position control --------------------------------------
@@ -479,15 +503,16 @@ async def test_cold_room_opens_its_valve_fully(hass: HomeAssistant, services: Se
 
 async def test_valve_opens_less_close_to_the_target(hass: HomeAssistant, services: Services) -> None:
     coordinator = await _position_room(hass)
-    _room_temp(hass, 20.6)  # 0.4 below: 20 % + 80 % x 0.4 = 52 %, rounded to 50 %
+    # 0.4 below, fully open at 2 below: 20 % + 80 % x 0.2 = 36 %, rounded to 35 %
+    _room_temp(hass, 20.6)
 
     await _run(hass, coordinator)
 
     assert services.to("number.set_value", VALVE_OPENING) == [
-        {"entity_id": VALVE_OPENING, "value": 50.0}
+        {"entity_id": VALVE_OPENING, "value": 35.0}
     ]
     assert services.to("number.set_value", VALVE_CLOSING) == [
-        {"entity_id": VALVE_CLOSING, "value": 50.0}
+        {"entity_id": VALVE_CLOSING, "value": 65.0}
     ]
     assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 35}]
 
@@ -537,6 +562,38 @@ async def test_valve_without_position_control_stays_thermostatic(
     await _run(hass, coordinator)
 
     assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 21}]
+
+
+async def test_a_room_sets_its_own_full_open_distance(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A bathroom with its window always open opens fully until 1 °C below,
+    while the boiler setting stays at 2 °C."""
+    coordinator = await _position_room(hass, valve_full_open_below=1.0)
+    # 0.4 below, fully open at 1 below: 20 % + 80 % x 0.4 = 52 %, rounded to 50 %
+    _room_temp(hass, 20.6)
+
+    await _run(hass, coordinator)
+
+    assert services.to("number.set_value", VALVE_OPENING) == [
+        {"entity_id": VALVE_OPENING, "value": 50.0}
+    ]
+
+
+def test_room_valve_settings_follow_the_boiler_unless_set() -> None:
+    from custom_components.cozynomics.config_model import (
+        normalise_room,
+        with_room_overrides,
+    )
+
+    boiler = {"valve_full_open_below": 2.0, "valve_min_opening": 20.0, "valve_coast_minutes": 10.0}
+    room = normalise_room("bathroom", {"name": "Bathroom", "valve_full_open_below": 1, "valve_coast_minutes": 0})
+    assert room is not None
+    merged = with_room_overrides(boiler, room)
+    assert merged["valve_full_open_below"] == 1.0
+    assert merged["valve_coast_minutes"] == 0.0  # 0 is a setting, not "follow"
+    assert merged["valve_min_opening"] == 20.0
+    assert boiler["valve_full_open_below"] == 2.0  # the boiler's own stay
 
 
 def test_valve_opening_curve() -> None:
@@ -639,14 +696,47 @@ async def test_ac_heats_with_a_radiator_base(hass: HomeAssistant, services: Serv
     assert coordinator.boiler_status.firing is True
 
 
-async def test_room_sets_its_own_radiator_base(hass: HomeAssistant, services: Services) -> None:
-    coordinator = await _hybrid_room(hass, radiator_base_opening=0)
+async def test_the_radiator_base_follows_the_price_gap(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """Pure cost (the default): no radiator under a cheaper AC. Radiator
+    warmth valued in this room: a base as far as the gap allows. Gas
+    cheaper: gas only."""
+    coordinator = await _hybrid_room(hass)
+    general = coordinator._config.data["general"]
+    general.update(
+        electricity_price_source="static", electricity_static_price=0.30,
+        gas_price_source="static", gas_static_price=1.40,
+    )  # AC heat at 0.10 €/kWh, gas heat at 0.159: 63 %
 
     await _run(hass, coordinator)
 
-    assert coordinator.room_decisions["room"].radiator_assist is None
-    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "heat"}]
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "ac" and decision.radiator_assist is None
     assert coordinator.boiler_status.room_ids == []
+
+    await coordinator.tuning.async_save(rooms={"room": {"radiator_value": 60}})
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "ac" and decision.radiator_assist == 40  # 1 - 37/60
+    assert "AC heat costs 63% of gas heat, estimated" in decision.note
+
+    general.update(electricity_static_price=0.50)  # 105 %: gas is cheaper
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "boiler" and decision.radiator_assist is None
+
+
+def test_radiator_base_from_the_cost_ratio() -> None:
+    from custom_components.cozynomics.cost import prefers_gas, radiator_base
+
+    assert radiator_base(None) == 30  # no prices: a modest base
+    assert radiator_base(0.6) == 0  # pure cost: AC heat is cheaper
+    assert radiator_base(0.6, radiator_value=40) == 0  # 40 % cheaper, worth 40 % more
+    assert radiator_base(0.6, radiator_value=80) == 50
+    assert radiator_base(0.95, radiator_value=25) == 80
+    assert radiator_base(1.1) == 100
+    assert prefers_gas(1.0) and not prefers_gas(0.99) and not prefers_gas(None)
 
 
 async def test_thermostatic_valve_base_sits_under_the_target(
@@ -1003,7 +1093,10 @@ async def test_manual_radiator_rooms_work_with_every_house_heat_source(
     await coordinator.async_set_heat_source("boiler_only")
     await hass.async_block_till_done()
     decision = coordinator.room_decisions["room"]
-    assert decision.source == "boiler" and decision.manual_radiator_needed
+    assert decision.source == "boiler"
+    # No asking to open or close the valve: it has one setting to leave it on.
+    assert "radiator" not in decision.reason
+    assert coordinator.radiator_advice.rooms["room"].setting == 50
 
     await coordinator.async_set_heat_source("ac_only")
     await hass.async_block_till_done()
@@ -1012,3 +1105,62 @@ async def test_manual_radiator_rooms_work_with_every_house_heat_source(
     await coordinator.async_set_away(True)
     await hass.async_block_till_done()
     assert coordinator.room_decisions["room"].source is None
+
+
+# -- Radiator coasting -------------------------------------------------------------
+
+
+def test_a_room_coasts_on_stored_heat() -> None:
+    from datetime import datetime, timedelta
+
+    from custom_components.cozynomics.coast import RoomTrend, will_coast_to
+
+    trend = RoomTrend()
+    start = datetime(2026, 12, 2, 18, 0)
+    for minute, temp in ((0, 19.0), (5, 19.2), (10, 19.4), (15, 19.6)):
+        trend.add(start + timedelta(minutes=minute), temp)
+    rate = trend.rate()
+    assert rate is not None and abs(rate - 2.4) < 0.01  # °C per hour
+    assert will_coast_to(20.5, 19.6, rate, 30)  # 30 min at 2.4 °C/h: +1.2
+    assert not will_coast_to(21.0, 19.6, rate, 30)
+    assert not will_coast_to(20.5, 19.6, rate, 0)  # turned off
+    assert not will_coast_to(20.5, 19.6, -0.5, 30)  # cooling down
+
+
+def test_a_fast_warming_room_does_not_stop_far_short() -> None:
+    """A bathroom radiator warmed its room 3.7 °C an hour and overshot less
+    than half a degree after closing: at the default, a room 1.4 °C short
+    keeps heating, and one 0.5 °C short coasts."""
+    from custom_components.cozynomics.coast import DEFAULT_COAST_MINUTES, will_coast_to
+
+    assert not will_coast_to(20.0, 18.6, 3.7, DEFAULT_COAST_MINUTES)
+    assert will_coast_to(20.0, 19.5, 3.7, DEFAULT_COAST_MINUTES)
+
+
+async def test_a_radiator_room_stops_calling_while_coasting(
+    hass: HomeAssistant, services: Services
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    _thermostat(hass, 21)
+    _valve(hass)
+    _emma(hass)
+    _room_temp(hass, 19.0)
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].direction == "heat"
+
+    # Warming about 3.5 °C an hour, half a degree short: ten minutes of
+    # stored heat do the rest.
+    trend = coordinator._trends["room"]
+    trend.samples.clear()
+    now = dt_util.utcnow()
+    for minutes_ago, temp in ((20, 19.3), (10, 19.9)):
+        trend.add(now - timedelta(minutes=minutes_ago), temp)
+    _room_temp(hass, 20.5)
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert decision.direction is None
+    assert "stored heat" in decision.note

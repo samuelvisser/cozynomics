@@ -45,6 +45,9 @@ class ExternalSensorProfile:
     # firmware and Zigbee2MQTT versions call it; the first one the select
     # offers is used.
     selector_options: tuple[str, ...] = ()
+    # The options that mean "use your own sensor", to switch back to when
+    # a room stops feeding its valves.
+    local_options: tuple[str, ...] = ()
     # Valves fall back to their own sensor when the external reading goes
     # stale, so it is re-sent at least this often even when unchanged.
     refresh_interval: timedelta = timedelta(minutes=10)
@@ -57,6 +60,7 @@ EXTERNAL_SENSOR_PROFILES: tuple[ExternalSensorProfile, ...] = (
         input_key="external_temperature_input",
         selector_key="temperature_sensor_select",
         selector_options=("remote_temperature", "external"),
+        local_options=("local_temperature", "internal"),
     ),
 )
 

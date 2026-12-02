@@ -5,6 +5,10 @@ house settings (Comfort, Eco, ...). Picking one is a schedule change like
 writing the room's scheduled temperature (number.py): the room gets that
 preset's temperatures, unless a change by hand holds them back (schedule.py).
 A schedule slot can pick a preset here, or set a custom temperature there.
+
+Auto level: `select.cozynomics_<room>_auto_level` (1 gentle, 2 normal,
+3 fast; see auto_level.py). 1 and 3 are temporary and go back to 2 at the
+schedule, like a change by hand.
 """
 
 from __future__ import annotations
@@ -16,6 +20,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import CozyNomicsConfigEntry
+from .auto_level import LEVELS, from_option
+from .auto_level import level as auto_level
 from .const import DOMAIN, HEAT_SOURCE_AUTO, HEAT_SOURCES, NAME
 from .coordinator import CozyNomicsCoordinator
 
@@ -70,6 +76,57 @@ class CozyNomicsScheduledPreset(SelectEntity, RestoreEntity):
         await self._coordinator.async_scheduled_preset(self._room_id, option)
 
 
+def _room_device(room_id: str, room: dict) -> DeviceInfo:
+    return DeviceInfo(
+        identifiers={(DOMAIN, f"room_{room_id}")},
+        name=room.get("name") or "Room",
+        manufacturer=NAME,
+        model="Room",
+    )
+
+
+class CozyNomicsAutoLevel(SelectEntity):
+    """How hard the room works toward its setpoint: 1, 2 or 3. Not
+    restored: a restart, like the schedule, brings it back to 2."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "auto_level"
+    _attr_icon = "mdi:speedometer"
+    _attr_options = [option.option for option in LEVELS.values()]
+
+    def __init__(self, coordinator: CozyNomicsCoordinator, room: dict) -> None:
+        self._coordinator = coordinator
+        self._room_id = room["id"]
+        self.entity_id = f"select.{DOMAIN}_{self._room_id}_auto_level"
+        self._attr_unique_id = f"{DOMAIN}_{self._room_id}_auto_level"
+        self._attr_current_option = auto_level(None).option
+        self.update(room, write_state=False)
+
+    def update(self, room: dict, *_: object, write_state: bool = True) -> None:
+        self._attr_device_info = _room_device(self._room_id, room)
+        if write_state and self.hass is not None:
+            self.async_write_ha_state()
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self._coordinator.add_listener(self._handle_cycle)
+        self.async_on_remove(lambda: self._coordinator.remove_listener(self._handle_cycle))
+
+    @callback
+    def _handle_cycle(self) -> None:
+        # The schedule (or Away) may have put it back to 2.
+        option = auto_level(self._coordinator.auto_levels.get(self._room_id)).option
+        if option != self._attr_current_option and self.hass is not None:
+            self._attr_current_option = option
+            self.async_write_ha_state()
+
+    async def async_select_option(self, option: str) -> None:
+        self._attr_current_option = option
+        self.async_write_ha_state()
+        await self._coordinator.async_set_auto_level(self._room_id, from_option(option).level)
+
+
 class CozyNomicsHeatSource(SelectEntity, RestoreEntity):
     """Which source may heat the house: auto (each room chooses), AC only
     or boiler only. For comparing costs on test days, or while a boiler or
@@ -113,26 +170,32 @@ class _PresetSelectManager:
         self._hass = hass
         self._coordinator = coordinator
         self._async_add_entities = async_add_entities
-        self._entities: dict[str, CozyNomicsScheduledPreset] = {}
+        self._entities: dict[tuple[str, str], SelectEntity] = {}
 
     @callback
     def sync(self, config: dict) -> None:
         rooms = {room["id"]: room for room in config.get("rooms", [])}
         presets = config.get("general", {}).get("schedule_presets", [])
-        # No presets named: nothing to pick.
-        wanted = set(rooms) if presets else set()
-        for room_id in set(self._entities) - wanted:
-            entity = self._entities.pop(room_id)
+        wanted = {(room_id, "auto_level") for room_id in rooms}
+        if presets:  # no presets named: nothing to pick
+            wanted |= {(room_id, "preset") for room_id in rooms}
+        for key in set(self._entities) - wanted:
+            entity = self._entities.pop(key)
             self._hass.async_create_task(
-                entity.async_remove(force_remove=True), f"cozynomics_remove_preset_{room_id}"
+                entity.async_remove(force_remove=True), f"cozynomics_remove_select_{key}"
             )
         new = []
-        for room_id in wanted:
-            if (entity := self._entities.get(room_id)) is not None:
+        for key in wanted:
+            room_id, kind = key
+            if (entity := self._entities.get(key)) is not None:
                 entity.update(rooms[room_id], presets)
                 continue
-            entity = CozyNomicsScheduledPreset(self._coordinator, rooms[room_id], presets)
-            self._entities[room_id] = entity
+            entity = (
+                CozyNomicsScheduledPreset(self._coordinator, rooms[room_id], presets)
+                if kind == "preset"
+                else CozyNomicsAutoLevel(self._coordinator, rooms[room_id])
+            )
+            self._entities[key] = entity
             new.append(entity)
         if new:
             self._async_add_entities(new)

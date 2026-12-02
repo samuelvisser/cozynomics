@@ -1,0 +1,205 @@
+"""What a kWh of heat costs from each source, right now.
+
+The groundwork for the cost model: every source turns a priced fuel into
+heat with some efficiency, and the cheapest heat wins.
+
+    boiler:  gas price / (kWh per m³ × boiler efficiency)
+    AC:      electricity price / COP
+    heater:  electricity price / 1   (resistive heating, a COP of 1)
+
+These efficiencies are fixed estimates, and only a fallback. Once the
+house's own meters have shown what each source really delivers
+(`heat_yield.py`), sources are compared on what their heat actually cost:
+
+    measured: fuel price / degree-hours that one unit of fuel bought
+
+Measured and estimated prices are in different units, so they are never
+mixed: a comparison uses measured prices only when every source in it has
+one. A source whose fuel has no price returns None: unknown, never "free".
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from datetime import datetime, timedelta
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+
+from .const import (
+    PRICE_SOURCE_ENTITY,
+    PRICE_SOURCE_STATIC,
+    SOURCE_AC,
+    SOURCE_BOILER,
+    SOURCE_HEATER,
+)
+from .heat_yield import HeatYield
+
+# Natural gas in the Netherlands (Groningen equivalent, 35.17 MJ/m³).
+GAS_KWH_PER_M3 = 9.77
+DEFAULT_BOILER_EFFICIENCY = 0.9
+DEFAULT_AC_COP = 3.0
+HEATER_COP = 1.0
+
+
+def fuel_price(hass: HomeAssistant, general: dict[str, Any], fuel: str) -> float | None:
+    """The price of `fuel` ("gas" per m³, "electricity" per kWh)."""
+    source = general.get(f"{fuel}_price_source")
+    if source == PRICE_SOURCE_STATIC:
+        return general.get(f"{fuel}_static_price")
+    if source == PRICE_SOURCE_ENTITY and (entity := general.get(f"{fuel}_price_entity")):
+        state = hass.states.get(entity)
+        try:
+            return float(state.state) if state is not None else None
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def heat_prices(hass: HomeAssistant, general: dict[str, Any]) -> dict[str, float | None]:
+    """Price per kWh of heat for each source, None where unknown."""
+    gas = fuel_price(hass, general, "gas")
+    electricity = fuel_price(hass, general, "electricity")
+    return {
+        SOURCE_BOILER: gas / (GAS_KWH_PER_M3 * DEFAULT_BOILER_EFFICIENCY) if gas is not None else None,
+        SOURCE_AC: electricity / DEFAULT_AC_COP if electricity is not None else None,
+        SOURCE_HEATER: electricity / HEATER_COP if electricity is not None else None,
+    }
+
+
+_FUEL = {SOURCE_BOILER: "gas", SOURCE_AC: "electricity", SOURCE_HEATER: "electricity"}
+
+
+def measured_heat_prices(
+    hass: HomeAssistant, general: dict[str, Any], heat_yield: HeatYield | None
+) -> dict[str, float]:
+    """Price per degree-hour of warmth for each source with a measured yield
+    and a fuel price (see heat_yield.py)."""
+    if heat_yield is None:
+        return {}
+    prices: dict[str, float] = {}
+    for source, per_unit in heat_yield.per_unit.items():
+        fuel = _FUEL.get(source)
+        price = fuel_price(hass, general, fuel) if fuel else None
+        if price is not None and per_unit > 0:
+            prices[source] = price / per_unit
+    return prices
+
+
+def cheapest(
+    prices: dict[str, float | None],
+    sources: list[str],
+    measured: dict[str, float] | None = None,
+) -> str | None:
+    """The cheapest of `sources`, if every one of them has a price: on
+    measured prices when all of them have one, else on the estimates."""
+    if measured and sources and all(s in measured for s in sources):
+        return min((measured[s], s) for s in sources)[1]
+    known = [(prices.get(s), s) for s in sources]
+    if not known or any(p is None for p, _ in known):
+        return None
+    return min(known)[1]
+
+
+# -- The coming day ---------------------------------------------------------------
+
+OUTLOOK = timedelta(hours=24)
+# Attributes dynamic-price integrations list their coming prices in (Nord
+# Pool, ENTSO-E, Tibber, EnergyZero and the like), and the keys of one entry.
+_FORECAST_ATTRIBUTES = ("raw_today", "raw_tomorrow", "prices_today", "prices_tomorrow", "prices", "forecast")
+_START_KEYS = ("start", "from", "startsAt", "time", "datetime")
+_PRICE_KEYS = ("value", "price", "total", "price_ct_per_kwh")
+
+
+def _entries(attributes: Mapping[str, Any]) -> Iterable[tuple[datetime, float]]:
+    for name in _FORECAST_ATTRIBUTES:
+        items = attributes.get(name)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, Mapping):
+                continue
+            start = next((item[k] for k in _START_KEYS if k in item), None)
+            price = next((item[k] for k in _PRICE_KEYS if k in item), None)
+            when = start if isinstance(start, datetime) else dt_util.parse_datetime(str(start))
+            try:
+                value = float(price)
+            except (TypeError, ValueError):
+                continue
+            if when is not None:
+                yield dt_util.as_utc(when), value
+
+
+def price_outlook(
+    hass: HomeAssistant, general: dict[str, Any], fuel: str, now: datetime | None = None
+) -> float | None:
+    """The fuel's average price over the coming day: from the price
+    sensor's forecast where it lists one, else today's price."""
+    current = fuel_price(hass, general, fuel)
+    entity = general.get(f"{fuel}_price_entity")
+    if general.get(f"{fuel}_price_source") != PRICE_SOURCE_ENTITY or not entity:
+        return current
+    state = hass.states.get(entity)
+    if state is None:
+        return current
+    start = now or dt_util.utcnow()
+    coming = {
+        when: value
+        for when, value in _entries(state.attributes)
+        if start - timedelta(hours=1) < when < start + OUTLOOK
+    }
+    return sum(coming.values()) / len(coming) if coming else current
+
+
+def ac_cost_ratio(
+    hass: HomeAssistant, general: dict[str, Any], heat_yield: HeatYield | None
+) -> tuple[float | None, str]:
+    """What the AC's heat costs over the coming day as a share of the
+    boiler's (0.5: half), and whether that is measured or estimated."""
+    gas = price_outlook(hass, general, "gas")
+    electricity = price_outlook(hass, general, "electricity")
+    if gas is None or electricity is None or gas <= 0:
+        return None, "unknown"
+    per_ac = heat_yield.get(SOURCE_AC) if heat_yield else None
+    per_gas = heat_yield.get(SOURCE_BOILER) if heat_yield else None
+    if per_ac and per_gas:
+        return (electricity / per_ac) / (gas / per_gas), "measured"
+    return (
+        (electricity / DEFAULT_AC_COP) / (gas / (GAS_KWH_PER_M3 * DEFAULT_BOILER_EFFICIENCY)),
+        "estimated",
+    )
+
+
+# -- The radiator base under the AC -----------------------------------------------
+
+# Without prices there is nothing to weigh: a modest base.
+BASE_WITHOUT_PRICES = 30.0
+
+
+def radiator_base(ratio: float | None, radiator_value: float = 0.0) -> float:
+    """How far (%) a room's valves open under its heating AC.
+
+    `ratio` is the AC's heat cost as a share of gas heat; `radiator_value`
+    how much more (%) the person would pay for radiator warmth (tuning.py).
+    The radiator helps only while gas heat costs less than that much more:
+    with AC heat 40 % cheaper and radiator warmth worth 60 % more, the valves
+    open 1 - 40/60 = a third; worth 40 % or less, they stay shut. At 0 %
+    (pure cost) they open only when gas is the cheaper heat. No threshold of
+    its own: it moves with the prices. In steps of 5 %.
+    """
+    if ratio is None:
+        return BASE_WITHOUT_PRICES
+    gap = 1 - ratio  # how much cheaper AC heat is, as a share of gas heat
+    if gap <= 0:
+        return 100.0
+    if radiator_value <= 0:
+        return 0.0
+    share = max(0.0, 1 - gap / (radiator_value / 100))
+    return float(5 * round(100 * share / 5))
+
+
+def prefers_gas(ratio: float | None) -> bool:
+    """Whether a room with both should heat with gas instead of its AC:
+    once gas is the cheaper heat."""
+    return ratio is not None and ratio >= 1

@@ -38,6 +38,7 @@ from .const import (
     OPT_BOILER,
     OPT_GENERAL,
     PRICE_SOURCES,
+    ROOM_VALVE_OVERRIDES,
     ROOM_MODES,
     SOURCE_ENERGY,
     SOURCE_MANUAL,
@@ -137,6 +138,7 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         general[f"{fuel}_price_entity"] = as_entity(raw.get(f"{fuel}_price_entity"))
         general[f"{fuel}_static_price"] = as_float(raw.get(f"{fuel}_static_price"))
 
+    general["gas_heating_entity"] = as_entity(raw.get("gas_heating_entity"))
     general["outside_temp_entity"] = as_entity(raw.get("outside_temp_entity"))
     general["weather_entity"] = as_entity(raw.get("weather_entity"))
     general["default_comfort_band"] = as_float(
@@ -157,11 +159,20 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "heating_check_rise",
         "override_window_hours",
         "heat_source_floor",
+        "full_blast_heat_above",
+        "full_blast_heat_until",
+        "full_blast_cool_below",
+        "full_blast_cool_until",
     ):
         general[key] = as_float(raw.get(key), DEFAULT_GENERAL[key])
     names = [str(n).strip() for n in raw.get("schedule_presets") or [] if str(n).strip()]
     general["schedule_presets"] = list(dict.fromkeys(names)) if "schedule_presets" in raw else list(
         DEFAULT_GENERAL["schedule_presets"]
+    )
+    general["notify_services"] = list(
+        dict.fromkeys(
+            s.strip() for s in raw.get("notify_services") or [] if str(s).strip()
+        )
     )
     general["data_trusted_from"] = as_date(raw.get("data_trusted_from"))
     general["learning_days"] = as_int(raw.get("learning_days"), DEFAULT_GENERAL["learning_days"])
@@ -199,11 +210,11 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "valve_standby_temp",
         "valve_full_open_below",
         "valve_min_opening",
+        "valve_coast_minutes",
         "flow_setpoint",
         "min_on_minutes",
         "min_off_minutes",
         "flow_refresh_seconds",
-        "radiator_base_opening",
     ):
         boiler[key] = as_float(raw.get(key), DEFAULT_BOILER[key])
     boiler["boiler_off_above"] = as_float(raw.get("boiler_off_above"))
@@ -264,12 +275,16 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "manual_radiator": bool(raw.get("manual_radiator", False)),
         # Feed the room's temperature sensor to radiator valves that accept an
         # external reading, so they regulate on the room, not the radiator.
-        "feed_valve_temperature": bool(raw.get("feed_valve_temperature", True)),
+        "feed_valve_temperature": bool(raw.get("feed_valve_temperature", False)),
         # None follows the house-wide `valve_control` of the boiler settings.
         "valve_control": (
             raw.get("valve_control") if raw.get("valve_control") in VALVE_CONTROLS else None
         ),
         "ac_entities": as_entity_list(raw.get("ac_entities")),
+        # Electric space heaters: climate entities, or switches (heaters.py).
+        "heater_entities": as_entity_list(raw.get("heater_entities")),
+        # Their combined rated power in W, for the cost model; None = unknown.
+        "heater_power": as_float(raw.get("heater_power")),
         # None means "inherit the house-wide default".
         "comfort_band": as_float(raw.get("comfort_band")),
         "window_override_minutes": as_int(raw.get("window_override_minutes")),
@@ -277,8 +292,6 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "window_open_delay": as_float(raw.get("window_open_delay")),
         "window_close_delay": as_float(raw.get("window_close_delay")),
         "window_drop_detection": bool(raw.get("window_drop_detection", False)),
-        # None follows the boiler's `radiator_base_opening`.
-        "radiator_base_opening": as_float(raw.get("radiator_base_opening")),
         "valve_idle": (
             raw.get("valve_idle")
             if raw.get("valve_idle") in VALVE_IDLE_MODES
@@ -288,8 +301,20 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "boiler_off_above": as_float(raw.get("boiler_off_above")),
         # None follows the house-wide `override_window_hours`.
         "override_window_hours": as_float(raw.get("override_window_hours")),
+        # None follows the boiler's setting of the same name.
+        **{key: as_float(raw.get(key)) for key in ROOM_VALVE_OVERRIDES},
         **room_size(raw),
     }
+
+
+def with_room_overrides(boiler: Mapping[str, Any], room: Mapping[str, Any]) -> dict[str, Any]:
+    """The boiler settings as one room sees them: its own valve settings
+    (`ROOM_VALVE_OVERRIDES`) where it has them, the boiler's otherwise."""
+    merged = dict(boiler)
+    for key in ROOM_VALVE_OVERRIDES:
+        if room.get(key) is not None:
+            merged[key] = room[key]
+    return merged
 
 
 def temperature_sources(raw: Mapping[str, Any]) -> dict[str, Any]:

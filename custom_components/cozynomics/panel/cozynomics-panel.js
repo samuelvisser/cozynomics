@@ -1,6 +1,11 @@
 /**
  * CozyNomics: the overview page in the sidebar.
  *
+ * Cost comes first, since saving money on heat is what CozyNomics is for:
+ * what AC heat costs next to gas heat, what the coming day will cost, what
+ * the last days cost, and how much of that is measured. Then the rooms and
+ * the house.
+ *
  * An overview, not a settings editor: settings live in Home Assistant's own
  * dialogs (Settings > Devices & services > CozyNomics), and every "Edit"
  * here links there. The data comes from one websocket subscription
@@ -17,6 +22,19 @@ const esc = (value) =>
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
+
+const SOURCE_LABELS = { boiler: "Gas", ac: "AC" };
+// Categorical slots 1 and 2, light and dark (validated pair).
+const SOURCE_CLASS = { boiler: "s1", ac: "s2" };
+
+const money = (value, currency) => {
+  if (value === null || value === undefined) return "–";
+  try {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency: currency || "EUR" }).format(value);
+  } catch (_err) {
+    return Number(value).toFixed(2);
+  }
+};
 
 const temp = (value) => (value === null || value === undefined ? "–" : `${Number(value).toFixed(1)} °C`);
 
@@ -127,11 +145,18 @@ class CozyNomicsPanel extends HTMLElement {
     const d = room.decision;
     if (!d) return { label: "Starting", tone: "idle" };
     if (d.mode === "off") return { label: "Off", tone: "off" };
-    if (d.pinned_device) return { label: `Set by hand: ${this._name(d.pinned_device)}`, tone: "manual" };
+    if (d.pinned_device) {
+      const helping = (d.helper_devices || []).map((e) => this._name(e));
+      const label = `Set by hand: ${this._name(d.pinned_device)}`;
+      return { label: helping.length ? `${label}, ${helping.join(", ")} helping` : label, tone: "manual" };
+    }
     if (d.window_open) return { label: "Window open", tone: "warn" };
+    if (d.full_blast === "heat") return { label: "Full blast heating", tone: "heat" };
+    if (d.full_blast === "cool") return { label: "Full blast cooling", tone: "cool" };
     const cool = d.direction === "cool";
     if (d.source === "ac" && d.radiator_assist !== null && d.radiator_assist !== undefined)
       return { label: `AC + radiator ${Math.round(d.radiator_assist)}%`, tone: "heat" };
+    if (d.source === "heater") return { label: "Heating with the electric heater", tone: "heat" };
     if (d.source === "ac") return { label: cool ? "Cooling with the AC" : "Heating with the AC", tone: cool ? "cool" : "heat" };
     if (d.source === "boiler") return { label: "Heating with the radiator", tone: "heat" };
     if (d.blocked) return { label: "Waiting", tone: "warn" };
@@ -160,7 +185,7 @@ class CozyNomicsPanel extends HTMLElement {
         return this._entity(s.entity, parts.join(", "));
       })
       .join("");
-    const base = room.radiator_base_opening ?? this._data.boiler.radiator_base_opening;
+    const base = this._data.boiler.radiator_base_opening;
     return `
       <div class="card">
         <div class="card-head">
@@ -234,23 +259,154 @@ class CozyNomicsPanel extends HTMLElement {
       </div>`;
   }
 
+  // -- Costs ----------------------------------------------------------------
+
+  _priceCard(c) {
+    const pct = c.ratio === null || c.ratio === undefined ? null : Math.round(c.ratio * 100);
+    const m = c.measured;
+    const basis =
+      c.basis === "measured"
+        ? `Measured from ${Math.round(m.days)} heating days of your own meters`
+        : c.basis === "estimated"
+          ? "Estimated (90 % boiler, AC COP 3) until enough is measured"
+          : "Set gas and electricity prices to compare";
+    const verdict =
+      pct === null ? "" : pct < 100 ? `AC heat is ${100 - pct}% cheaper` : pct > 100 ? `Gas heat is cheaper` : "Both cost the same";
+    const base = c.radiator_base;
+    return `
+      <div class="card" data-key="price">
+        <div class="card-head"><div class="room-name">AC heat vs gas heat</div><span class="dim">coming day</span></div>
+        <div class="hero">${pct === null ? "–" : `${pct}%`}</div>
+        <div class="reason">${esc(pct === null ? "No prices to compare yet." : `What a unit of warmth from the AC costs, as a share of gas. ${verdict}.`)}</div>
+        <div class="dim">${esc(basis)}</div>
+        ${this._row("Radiator base", `<span>${esc(base ? `${Math.round(base)}% under a heating AC` : "Shut while the AC heats")}</span>`)}
+        ${this._row("Gas", `<span>${esc(money(c.prices.boiler, c.currency))} per m³</span>`)}
+        ${this._row("Electricity", `<span>${esc(money(c.prices.ac, c.currency))} per kWh</span>`)}
+      </div>`;
+  }
+
+  _comingCard(c) {
+    const next = c.coming_day;
+    const only = next?.cost_if_only || {};
+    const sources = Object.keys(only);
+    let body;
+    if (!next) {
+      body = `<div class="reason">Needs the weather forecast and a few days of measurements.</div>`;
+    } else {
+      const cheapest = sources.length ? sources.reduce((a, b) => (only[a] <= only[b] ? a : b)) : null;
+      body = `
+        <div class="temps">
+          <div><div class="big">${temp(next.outside)}</div><div class="dim">outside, forecast</div></div>
+          <div class="arrow">→</div>
+          <div><div class="big">${temp(next.inside)}</div><div class="dim">inside, as lately</div></div>
+        </div>
+        ${sources.length
+          ? sources
+              .map((s) => this._row(`${SOURCE_LABELS[s] || s} only`, `<span class="${s === cheapest ? "strong" : ""}">${esc(money(only[s], c.currency))}</span>`))
+              .join("")
+          : `<div class="reason">Costs appear once each source is measured (${esc(c.measured.reason || "not yet")}).</div>`}
+        <div class="dim">${esc(`${next.degree_hours} degree-hours, ${next.free_degree_hours} of them free (sun, people, appliances). CozyNomics' mix lands between these.`)}</div>`;
+    }
+    return `
+      <div class="card" data-key="coming">
+        <div class="card-head"><div class="room-name">The coming day</div></div>
+        ${body}
+      </div>`;
+  }
+
+  _daysCard(c) {
+    const days = c.days || [];
+    if (!days.length) {
+      return `
+        <div class="card wide" data-key="days">
+          <div class="card-head"><div class="room-name">What heating cost</div></div>
+          <div class="reason">Appears once the gas meter, the AC power sensors and the temperatures have a full day of history (${esc(c.measured.reason || "")}).</div>
+        </div>`;
+    }
+    const sources = ["boiler", "ac"].filter((s) => days.some((d) => d.cost[s] !== undefined));
+    const total = (d) => sources.reduce((sum, s) => sum + (d.cost[s] || 0), 0);
+    const max = Math.max(...days.map(total), 0.01);
+    const label = (d) => new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
+    const bars = days
+      .map((d) => {
+        const tip = `${label(d)}: ${sources.map((s) => `${SOURCE_LABELS[s]} ${money(d.cost[s], c.currency)}`).join(", ")}, total ${money(total(d), c.currency)}; outside ${temp(d.outside)}`;
+        const segments = sources
+          .map((s) => {
+            const h = ((d.cost[s] || 0) / max) * 100;
+            return h > 0 ? `<div class="seg ${SOURCE_CLASS[s]}" style="height:${h}%"></div>` : "";
+          })
+          .join("");
+        return `<div class="bar" title="${esc(tip)}"><div class="stack">${segments}</div><div class="tick">${esc(String(new Date(`${d.day}T12:00:00`).getDate()))}</div></div>`;
+      })
+      .join("");
+    const rows = days
+      .map((d) => `<tr><td>${esc(label(d))}</td><td>${esc(temp(d.outside))}</td>${sources.map((s) => `<td>${esc(money(d.cost[s], c.currency))}</td>`).join("")}<td>${esc(money(total(d), c.currency))}</td></tr>`)
+      .join("");
+    const sum = days.reduce((acc, d) => acc + total(d), 0);
+    return `
+      <div class="card wide" data-key="days">
+        <div class="card-head"><div class="room-name">What heating cost</div><span class="dim">${esc(`${money(sum, c.currency)} over ${days.length} days, at today's prices`)}</span></div>
+        <div class="legend">${sources.map((s) => `<span><i class="key ${SOURCE_CLASS[s]}"></i>${esc(SOURCE_LABELS[s])}</span>`).join("")}</div>
+        <div class="bars" style="--top:'${esc(money(max, c.currency))}'">${bars}</div>
+        <details>
+          <summary>Table</summary>
+          <table><thead><tr><th>Day</th><th>Outside</th>${sources.map((s) => `<th>${esc(SOURCE_LABELS[s])}</th>`).join("")}<th>Total</th></tr></thead><tbody>${rows}</tbody></table>
+        </details>
+      </div>`;
+  }
+
+  _measureCard(c) {
+    const m = c.measured;
+    const units = { boiler: "per m³ of gas", ac: "per kWh of electricity" };
+    const yields = Object.entries(m.per_unit)
+      .map(([s, v]) => this._row(SOURCE_LABELS[s] || s, `<span>${esc(`${v} degree-hours ${units[s] || ""}`)}</span>`))
+      .join("");
+    const used = Object.entries(m.days_used)
+      .map(([s, v]) => `${SOURCE_LABELS[s] || s} on ${Math.round(v)}`)
+      .join(", ");
+    return `
+      <div class="card" data-key="measure">
+        <div class="card-head"><div class="room-name">Measurement</div></div>
+        <div class="reason">${esc(m.reason ? `Not measured yet: ${m.reason}.` : "Each source is measured from your own meters.")}</div>
+        ${yields}
+        ${this._row("Heating days", `<span>${esc(`${Math.round(m.days)} (${m.trusted_days} fully trusted)${used ? `; ${used}` : ""}`)}</span>`)}
+      </div>`;
+  }
+
   _render() {
     this._lastRender = Date.now();
     const content = this.shadowRoot.querySelector(".content");
-    if (this._error) {
-      content.innerHTML = `<div class="card"><div class="problem">${esc(this._error)}</div></div>`;
+    if (this._error || !this._data || !this._hass) {
+      this._tuningBuilt = false;
+      content.innerHTML = this._error
+        ? `<div class="card"><div class="problem">${esc(this._error)}</div></div>`
+        : `<div class="dim pad">Loading…</div>`;
       return;
     }
-    if (!this._data || !this._hass) {
-      content.innerHTML = `<div class="dim pad">Loading…</div>`;
-      return;
+    if (!content.querySelector(".main")) {
+      content.innerHTML = `<div class="costs"></div><div class="tuning"></div><div class="main"></div>`;
+      this._tuningBuilt = false;
     }
     // Keep open "Setup" sections open across redraws.
     const open = new Set(
       [...content.querySelectorAll("details[open]")].map((el) => el.closest(".card")?.dataset.key),
     );
     const rooms = this._data.rooms;
-    content.innerHTML = `
+    const costs = this._data.costs;
+    content.querySelector(".costs").innerHTML = costs
+      ? `
+      <h2>Costs</h2>
+      <div class="grid">
+        ${this._priceCard(costs)}
+        ${this._comingCard(costs)}
+        ${this._measureCard(costs)}
+        ${this._daysCard(costs)}
+      </div>`
+      : "";
+    // The preferences are built once and then left alone, so a redraw never
+    // takes a slider from under a finger.
+    if (!this._tuningBuilt && this._data.tuning) this._buildTuning(content.querySelector(".tuning"));
+    content.querySelector(".main").innerHTML = `
       <h2>Rooms</h2>
       <div class="grid">
         ${rooms.map((r) => this._roomCard(r).replace('<div class="card">', `<div class="card" data-key="room-${esc(r.id)}">`)).join("")}
@@ -262,7 +418,7 @@ class CozyNomicsPanel extends HTMLElement {
         ${this._groupsCard().replace('<div class="card">', '<div class="card" data-key="groups">')}
         <div class="card">
           <div class="card-head"><div class="room-name">Change the setup</div></div>
-          <div class="reason">Rooms, outdoor units, prices and the boiler are set up in Home Assistant's own settings.</div>
+          <div class="reason">Rooms, outdoor units, prices and the boiler are set up in Home Assistant's own settings. How CozyNomics weighs cost against comfort is tuned above.</div>
           <div class="actions">
             <button class="action" data-nav="${INTEGRATION_PATH}">Open CozyNomics settings</button>
           </div>
@@ -271,6 +427,227 @@ class CozyNomicsPanel extends HTMLElement {
     for (const key of open) {
       content.querySelector(`.card[data-key="${key}"] details`)?.setAttribute("open", "");
     }
+  }
+
+  // -- Preferences (tuning.py) with a what-if preview ---------------------------
+
+  _buildTuning(host) {
+    const t = this._data.tuning;
+    this._tuningBuilt = true;
+    this._saved = { house: { ...t.house }, rooms: structuredClone(t.room_values || {}) };
+    this._proposed = structuredClone(this._saved);
+    const slider = (s, value, attrs) => `
+      <input type="range" min="${s.minimum}" max="${s.maximum}" step="${s.step}"
+        value="${esc(value)}" ${attrs} aria-label="${esc(s.label)}">`;
+    const settings = t.settings
+      .map((s) => {
+        const rooms = s.per_room && t.rooms.length
+          ? `<details class="per-room"${Object.keys(this._saved.rooms).length ? " open" : ""}>
+              <summary>Per room</summary>
+              ${t.rooms
+                .map(
+                  (r) => `
+                <div class="room-setting">
+                  <div class="setting-head">
+                    <label class="own"><input type="checkbox" data-own="${esc(r.id)}" data-key="${esc(s.key)}"> ${esc(r.name)}</label>
+                    <span class="setting-value" data-room-value="${esc(r.id)}" data-key="${esc(s.key)}"></span>
+                  </div>
+                  ${slider(s, s.default, `data-room="${esc(r.id)}" data-key="${esc(s.key)}"`)}
+                </div>`,
+                )
+                .join("")}
+              <div class="dim">A room without its own value follows the house.</div>
+            </details>`
+          : "";
+        return `
+        <div class="setting">
+          <div class="setting-head">
+            <span class="setting-label">${esc(s.label)}${s.per_room ? " (house)" : ""}</span>
+            <span class="setting-value" data-value="${esc(s.key)}"></span>
+          </div>
+          ${slider(s, t.house[s.key], `data-house="${esc(s.key)}"`)}
+          <div class="dim">${esc(s.description)}</div>
+          ${rooms}
+        </div>`;
+      })
+      .join("");
+    host.innerHTML = `
+      <h2>Your preferences</h2>
+      <div class="grid">
+        <div class="card wide" data-key="tuning">
+          <div class="tuning-grid">
+            <div class="settings">
+              ${settings}
+              <div class="actions">
+                <button class="action" data-tuning="save" disabled>Save</button>
+                <button class="action quiet" data-tuning="undo" disabled>Undo</button>
+                <button class="action quiet" data-tuning="reset">Defaults</button>
+              </div>
+            </div>
+            <div class="preview"><div class="dim">Working out the coming day…</div></div>
+          </div>
+        </div>
+      </div>`;
+    const changed = (ev) => {
+      const el = ev.target;
+      const key = el?.dataset?.key || el?.dataset?.house;
+      if (!key) return;
+      if (el.dataset.house) {
+        this._proposed.house[key] = Number(el.value);
+      } else if (el.dataset.own) {
+        const room = el.dataset.own;
+        const own = (this._proposed.rooms[room] ||= {});
+        if (el.checked) own[key] = this._proposed.house[key];
+        else delete own[key];
+      } else if (el.dataset.room) {
+        (this._proposed.rooms[el.dataset.room] ||= {})[key] = Number(el.value);
+      }
+      this._syncTuning(host);
+      clearTimeout(this._previewTimer);
+      this._previewTimer = setTimeout(() => this._preview(host), 200);
+    };
+    host.addEventListener("input", changed);
+    host.addEventListener("click", (ev) => {
+      const action = ev.target?.dataset?.tuning;
+      if (action) this._tuningAction(host, action);
+    });
+    this._syncTuning(host);
+    this._preview(host);
+  }
+
+  _roomValue(state, room, key) {
+    return state.rooms[room]?.[key];
+  }
+
+  _syncTuning(host) {
+    const defs = Object.fromEntries(this._data.tuning.settings.map((s) => [s.key, s]));
+    const fmt = (key, v) => `${v}${defs[key]?.unit || ""}`;
+    for (const el of host.querySelectorAll("[data-value]")) {
+      const key = el.dataset.value;
+      const now = this._proposed.house[key];
+      const was = this._saved.house[key];
+      el.textContent = `${fmt(key, now)}${now !== was ? ` (was ${fmt(key, was)})` : ""}`;
+    }
+    for (const input of host.querySelectorAll("input[data-house]")) input.value = this._proposed.house[input.dataset.house];
+    for (const box of host.querySelectorAll("input[data-own]")) {
+      box.checked = this._roomValue(this._proposed, box.dataset.own, box.dataset.key) !== undefined;
+    }
+    for (const input of host.querySelectorAll("input[data-room]")) {
+      const own = this._roomValue(this._proposed, input.dataset.room, input.dataset.key);
+      input.disabled = own === undefined;
+      input.value = own ?? this._proposed.house[input.dataset.key];
+    }
+    for (const el of host.querySelectorAll("[data-room-value]")) {
+      const key = el.dataset.key;
+      const own = this._roomValue(this._proposed, el.dataset.roomValue, key);
+      el.textContent = own === undefined ? `as the house, ${fmt(key, this._proposed.house[key])}` : fmt(key, own);
+    }
+    const dirty = JSON.stringify(this._proposed) !== JSON.stringify(this._saved);
+    host.querySelector('[data-tuning="save"]').disabled = !dirty;
+    host.querySelector('[data-tuning="undo"]').disabled = !dirty;
+  }
+
+  // What to send: every room this page knows, its own value or null.
+  _roomsPayload() {
+    const out = {};
+    const keys = this._data.tuning.settings.filter((s) => s.per_room).map((s) => s.key);
+    for (const room of this._data.tuning.rooms) {
+      out[room.id] = Object.fromEntries(keys.map((k) => [k, this._proposed.rooms[room.id]?.[k] ?? null]));
+    }
+    return out;
+  }
+
+  async _tuningAction(host, action) {
+    if (action === "undo") {
+      this._proposed = structuredClone(this._saved);
+    } else {
+      try {
+        const result = await this._hass.callWS({
+          type: "cozynomics/tuning/save",
+          ...(action === "reset" ? { reset: true } : { values: this._proposed.house, rooms: this._roomsPayload() }),
+        });
+        this._saved = { house: { ...result.house }, rooms: structuredClone(result.rooms || {}) };
+        this._proposed = structuredClone(this._saved);
+      } catch (err) {
+        host.querySelector(".preview").innerHTML = `<div class="problem">${esc(err?.message || "Couldn't save.")}</div>`;
+        return;
+      }
+    }
+    this._syncTuning(host);
+    this._preview(host);
+  }
+
+  async _preview(host) {
+    const target = host.querySelector(".preview");
+    let result;
+    try {
+      result = await this._hass.callWS({
+        type: "cozynomics/tuning/preview",
+        values: this._proposed.house,
+        rooms: this._roomsPayload(),
+      });
+    } catch (err) {
+      target.innerHTML = `<div class="problem">${esc(err?.message || "No preview.")}</div>`;
+      return;
+    }
+    target.innerHTML = this._previewHtml(result);
+  }
+
+  _previewHtml(r) {
+    if (!r.available) {
+      return `<div class="reason">The preview needs ${esc(r.reason)}. Your preferences still apply as soon as you save them.</div>`;
+    }
+    const cur = this._data.costs?.currency;
+    const now = r.current;
+    const then = r.proposed;
+    const names = Object.fromEntries(this._data.rooms.map((room) => [room.id, room.name]));
+    const choice = (x) => {
+      if (x.gas_first) return "rooms with both heat with gas";
+      const open = Object.entries(x.radiator_bases).filter(([, b]) => b > 0);
+      return open.length
+        ? `radiator under the AC in ${open.map(([id, b]) => `${names[id] || id} ${Math.round(b)}%`).join(", ")}`
+        : "the AC alone where it can";
+    };
+    const changed = JSON.stringify(now.cost) !== JSON.stringify(then.cost) || choice(now) !== choice(then);
+    const series = [{ name: "Now", cls: "s1", data: now.cost, dash: false }];
+    if (changed) series.push({ name: "With your change", cls: "s2", data: then.cost, dash: true });
+    const delta = then.total - now.total;
+    return `
+      <div class="card-head"><div class="room-name">The coming day</div><span class="dim">${esc(r.basis)}, cumulative</span></div>
+      <div class="totals">
+        <div><div class="big">${esc(money(now.total, cur))}</div><div class="dim">now: ${esc(choice(now))}</div></div>
+        ${changed ? `<div class="arrow">→</div><div><div class="big">${esc(money(then.total, cur))}</div><div class="dim">${esc(`${delta >= 0 ? "+" : ""}${money(delta, cur)}: ${choice(then)}`)}</div></div>` : ""}
+      </div>
+      ${this._lineChart(r.current.hours, series, cur)}
+      <div class="legend">${series.map((s) => `<span><i class="key ${s.cls}${s.dash ? " dashed" : ""}"></i>${esc(s.name)}</span>`).join("")}</div>
+      <div class="dim">A model: the heat the house needs follows the forecast, shared by room volume; a radiator at X% under the AC gives X% of that room's heat. AC heat costs ${esc(Math.round(now.ratio * 100))}% of gas heat over the coming day.</div>`;
+  }
+
+  _lineChart(hours, series, currency) {
+    const W = 560, H = 200, L = 52, R = 12, T = 10, B = 26;
+    const max = Math.max(0.01, ...series.flatMap((s) => s.data));
+    const x = (i) => L + (i / Math.max(1, hours.length - 1)) * (W - L - R);
+    const y = (v) => T + (1 - v / max) * (H - T - B);
+    const ticks = [0, max / 2, max];
+    const grid = ticks
+      .map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${L - 6}" y="${y(v) + 4}" class="axis" text-anchor="end">${esc(money(v, currency))}</text>`)
+      .join("");
+    const hourLabel = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+    const xticks = [0, 6, 12, 18, hours.length - 1]
+      .filter((i) => i < hours.length)
+      .map((i) => `<text x="${x(i)}" y="${H - 6}" class="axis" text-anchor="${i === 0 ? "start" : i === hours.length - 1 ? "end" : "middle"}">${esc(hourLabel(hours[i]))}</text>`)
+      .join("");
+    const lines = series
+      .map((s) => `<polyline class="line ${s.cls}-stroke${s.dash ? " dashed" : ""}" points="${s.data.map((v, i) => `${x(i)},${y(v)}`).join(" ")}"/>`)
+      .join("");
+    const hits = hours
+      .map((h, i) => {
+        const tip = `${hourLabel(h)}: ${series.map((s) => `${s.name} ${money(s.data[i], currency)}`).join(", ")}`;
+        const w = (W - L - R) / Math.max(1, hours.length - 1);
+        return `<rect x="${x(i) - w / 2}" y="${T}" width="${w}" height="${H - T - B}" class="hit"><title>${esc(tip)}</title></rect>`;
+      })
+      .join("");
+    return `<svg viewBox="0 0 ${W} ${H}" class="chart" role="img" aria-label="Cumulative cost over the coming day">${grid}${xticks}${lines}${hits}</svg>`;
   }
 }
 
@@ -344,7 +721,55 @@ CozyNomicsPanel.styles = `
   }
   .chip.plain { cursor: default; }
   .chip.missing { color: var(--error-color, #db4437); }
-  .actions { margin-top: 10px; }
+  .actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .action:disabled { opacity: 0.4; cursor: default; }
+  .action.quiet { background: var(--secondary-background-color); color: var(--primary-text-color); }
+  .tuning-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 20px; }
+  @media (max-width: 760px) { .tuning-grid { grid-template-columns: 1fr; } }
+  .setting { display: block; margin-bottom: 14px; }
+  .setting-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+  .setting-label { font-weight: 500; }
+  .setting-value { color: var(--secondary-text-color); white-space: nowrap; }
+  .setting input[type="range"] { width: 100%; margin: 6px 0; accent-color: var(--primary-color); }
+  .setting input[type="range"]:disabled { opacity: 0.35; }
+  .per-room { margin-top: 8px; }
+  .room-setting { margin: 6px 0 4px 4px; }
+  .own { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+  .totals { display: flex; align-items: center; gap: 12px; margin: 10px 0; flex-wrap: wrap; }
+  .chart { width: 100%; height: auto; display: block; }
+  .chart .grid { stroke: var(--divider-color, #e0e0e0); stroke-width: 1; }
+  .chart .axis { fill: var(--secondary-text-color); font-size: 11px; }
+  .chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .dashed { stroke-dasharray: 6 4; }
+  .chart .hit { fill: transparent; }
+  .chart .hit:hover { fill: rgba(127, 127, 127, 0.08); }
+  .s1-stroke { stroke: #257de0; }
+  .s2-stroke { stroke: #f47230; }
+  .key.s2.dashed { background: repeating-linear-gradient(90deg, #f47230 0 4px, transparent 4px 6px); }
+  .wide { grid-column: 1 / -1; }
+  .hero { font-size: 40px; font-weight: 400; margin: 8px 0 2px; }
+  .strong { font-weight: 600; }
+  .s1 { background: #257de0; }
+  .s2 { background: #f47230; }
+  @media (prefers-color-scheme: dark) {
+    .s1 { background: #338ced; }
+    .s2 { background: #e76624; }
+    .s1-stroke { stroke: #338ced; }
+    .s2-stroke { stroke: #e76624; }
+  }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--secondary-text-color); margin: 8px 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+  .bars { display: flex; align-items: flex-end; gap: 4px; height: 160px; padding-top: 8px; border-bottom: 1px solid var(--divider-color, #ddd); }
+  .bar { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; cursor: default; }
+  .bar:hover .seg { filter: brightness(1.1); }
+  .stack { flex: 1; display: flex; flex-direction: column-reverse; gap: 2px; justify-content: flex-start; }
+  .seg { width: 100%; max-width: 40px; margin: 0 auto; }
+  .stack .seg:last-child { border-radius: 4px 4px 0 0; }
+  .tick { font-size: 10px; color: var(--secondary-text-color); text-align: center; white-space: nowrap; overflow: hidden; margin-top: 4px; height: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+  th, td { text-align: right; padding: 4px 6px; border-top: 1px solid var(--divider-color, #eee); }
+  th:first-child, td:first-child { text-align: left; }
   .action {
     font: inherit; font-size: 14px; padding: 8px 14px; border-radius: 18px; border: none; cursor: pointer;
     background: var(--primary-color); color: var(--text-primary-color, #fff);

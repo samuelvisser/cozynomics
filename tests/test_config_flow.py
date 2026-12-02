@@ -100,8 +100,12 @@ async def test_room_subentry_add_and_edit(
             "ac_entities": ["climate.living_room_ac"],
             "manual_radiator": True,
             "mode": "auto",
-            "advanced": {},
         },
+    )
+    # Adding goes on with Next; the last step saves.
+    assert result["step_id"] == "settings" and result["last_step"] is not False
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"advanced": {"valve_idle": "off"}}
     )
     assert result["type"] is FlowResultType.CREATE_ENTRY
 
@@ -123,14 +127,25 @@ async def test_room_subentry_add_and_edit(
     )
     assert result["errors"] == {"name": "name_taken"}
 
-    # Edit: rename, keep the id.
+    # Edit: a menu picks the part; saving it is done. Rename, keep the id.
     result = await config_entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "room"}
+    )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"], {"name": "Lounge"}
     )
+    assert result["reason"] == "reconfigure_successful"
+    await hass.async_block_till_done()
+
+    result = await config_entry.start_subentry_reconfigure_flow(hass, subentry.subentry_id)
+    result = await hass.config_entries.subentries.async_configure(
+        result["flow_id"], {"next_step_id": "devices"}
+    )
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        {"thermostat_source": "virtual", "manual_radiator": False, "mode": "ac", "advanced": {}},
+        {"thermostat_source": "virtual", "manual_radiator": False, "mode": "ac"},
     )
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
@@ -141,6 +156,7 @@ async def test_room_subentry_add_and_edit(
     assert room["name"] == "Lounge"
     assert room["mode"] == "ac"
     assert room["ac_entities"] == []
+    assert room["valve_idle"] == "off"  # untouched by the edits
 
 
 async def test_room_existing_thermostat_required(
@@ -153,7 +169,7 @@ async def test_room_existing_thermostat_required(
     result = await hass.config_entries.subentries.async_configure(result["flow_id"], {"name": "Office"})
     result = await hass.config_entries.subentries.async_configure(
         result["flow_id"],
-        {"thermostat_source": "existing", "manual_radiator": False, "mode": "auto", "advanced": {}},
+        {"thermostat_source": "existing", "manual_radiator": False, "mode": "auto"},
     )
     assert result["errors"] == {"thermostat_entity": "thermostat_required"}
 

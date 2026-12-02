@@ -19,13 +19,15 @@
               "gas_usage_entity": "Gas meter",
               "gas_price_source": "Gas price",
               "gas_price_entity": "Gas price sensor",
-              "gas_static_price": "Fixed gas price"
+              "gas_static_price": "Fixed gas price",
+              "gas_heating_entity": "Gas used for heating"
             },
             "data_description": {
               "gas_usage_entity": "Leave empty to use the gas meter from the Energy dashboard.",
               "gas_price_source": "Where the current price comes from.",
               "gas_price_entity": "Used when the price comes from a sensor.",
-              "gas_static_price": "Used when the price is fixed, in your currency per m³."
+              "gas_static_price": "Used when the price is fixed, in your currency per m³.",
+              "gas_heating_entity": "Optional: a meter counting only the gas for space heating (for example a Utility Meter tariff switched on the boiler's heat demand). CozyNomics measures what the boiler's heat really costs from it. Empty uses the gas meter, hot water included."
             }
           },
           "electricity": {
@@ -52,6 +54,11 @@
               "heating_check_minutes": "Check heating after",
               "override_window_hours": "Hand changes before a schedule change",
               "schedule_presets": "Presets",
+              "notify_services": "Emergency notifications",
+              "full_blast_heat_above": "Full blast heating above",
+              "full_blast_heat_until": "Full blast heating until",
+              "full_blast_cool_below": "Full blast cooling below",
+              "full_blast_cool_until": "Full blast cooling until",
               "heat_source_floor": "Lowest temperature with one heat source",
               "heating_check_rise": "Heating should warm a room by at least"
             },
@@ -63,6 +70,11 @@
               "override_window_hours": "A target set by hand holds until the next schedule change. Set this close before a schedule change, it also holds through the block after it. Rooms can set their own.",
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
+              "full_blast_heat_above": "Setting a room's thermostat, or one of its devices, to heat above this asks for as much heat as possible: every heat source at full until the room reaches Full blast heating until. The setpoint then goes back to this value and the room heats on as normal. 35 turns it off.",
+              "full_blast_heat_until": "A room on full blast heating runs everything at full until it is this warm.",
+              "full_blast_cool_below": "Setting a room's cooling setpoint, or its AC, below this asks for as much cooling as possible: the AC at its coldest until the room is down to Full blast cooling until. The setpoint then goes back to this value. 10 turns it off.",
+              "full_blast_cool_until": "A room on full blast cooling runs its AC at its coldest until it is this cool.",
+              "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only: a room with a manual radiator that stays far below its target for hours. Everything else stays in Home Assistant's notifications.",
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
@@ -132,13 +144,15 @@
               "gas_usage_entity": "Gas meter",
               "gas_price_source": "Gas price",
               "gas_price_entity": "Gas price sensor",
-              "gas_static_price": "Fixed gas price"
+              "gas_static_price": "Fixed gas price",
+              "gas_heating_entity": "Gas used for heating"
             },
             "data_description": {
               "gas_usage_entity": "Leave empty to use the gas meter from the Energy dashboard.",
               "gas_price_source": "Where the current price comes from.",
               "gas_price_entity": "Used when the price comes from a sensor.",
-              "gas_static_price": "Used when the price is fixed, in your currency per m³."
+              "gas_static_price": "Used when the price is fixed, in your currency per m³.",
+              "gas_heating_entity": "Optional: a meter counting only the gas for space heating (for example a Utility Meter tariff switched on the boiler's heat demand). CozyNomics measures what the boiler's heat really costs from it. Empty uses the gas meter, hot water included."
             }
           },
           "electricity": {
@@ -165,6 +179,11 @@
               "heating_check_minutes": "Check heating after",
               "override_window_hours": "Hand changes before a schedule change",
               "schedule_presets": "Presets",
+              "notify_services": "Emergency notifications",
+              "full_blast_heat_above": "Full blast heating above",
+              "full_blast_heat_until": "Full blast heating until",
+              "full_blast_cool_below": "Full blast cooling below",
+              "full_blast_cool_until": "Full blast cooling until",
               "heat_source_floor": "Lowest temperature with one heat source",
               "heating_check_rise": "Heating should warm a room by at least"
             },
@@ -176,6 +195,11 @@
               "override_window_hours": "A target set by hand holds until the next schedule change. Set this close before a schedule change, it also holds through the block after it. Rooms can set their own.",
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
+              "full_blast_heat_above": "Setting a room's thermostat, or one of its devices, to heat above this asks for as much heat as possible: every heat source at full until the room reaches Full blast heating until. The setpoint then goes back to this value and the room heats on as normal. 35 turns it off.",
+              "full_blast_heat_until": "A room on full blast heating runs everything at full until it is this warm.",
+              "full_blast_cool_below": "Setting a room's cooling setpoint, or its AC, below this asks for as much cooling as possible: the AC at its coldest until the room is down to Full blast cooling until. The setpoint then goes back to this value. 10 turns it off.",
+              "full_blast_cool_until": "A room on full blast cooling runs its AC at its coldest until it is this cool.",
+              "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only: a room with a manual radiator that stays far below its target for hours. Everything else stays in Home Assistant's notifications.",
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
@@ -246,12 +270,12 @@
               "valve_control": "How radiator valves are driven",
               "valve_full_open_below": "Fully open at",
               "valve_min_opening": "Smallest opening",
+              "valve_coast_minutes": "Radiators stay warm for",
               "flow_entity": "Flow temperature control",
               "flow_setpoint": "Flow temperature",
               "min_on_minutes": "Burner on for at least",
               "min_off_minutes": "Burner off for at least",
               "flow_refresh_seconds": "Rewrite the flow temperature every",
-              "radiator_base_opening": "Radiator base under the AC",
               "boiler_off_above": "Keep the boiler off above",
               "away_setpoint": "Thermostat while away"
             },
@@ -263,12 +287,12 @@
               "valve_control": "Thermostatic: each valve gets the room's target and regulates itself. Position: CozyNomics sets how far each valve opens, so only the rooms that need heat get hot water. Valves that can't take a position stay thermostatic.",
               "valve_full_open_below": "Position control: how far below its target a room must be for its valves to open fully. Closer to the target they open proportionally less.",
               "valve_min_opening": "Position control: the least a valve opens while its room calls for heat, so water still flows.",
+              "valve_coast_minutes": "A radiator keeps heating after its valve closes. A room warming fast enough to reach its target in this time on that stored heat stops calling early instead of overshooting. Its heat fades within minutes, so keep this short (10 by default). 0 turns this off.",
               "flow_entity": "Flow temperature only: the number that takes the boiler's flow temperature, such as a Plugwise thermostat's External heat demand (needs External Control) or an OpenTherm gateway's control setpoint.",
               "flow_setpoint": "Flow temperature only: the water temperature asked for while rooms need heat.",
               "min_on_minutes": "Flow temperature only: once the burner is asked to fire, it keeps firing at least this long, so it doesn't cycle on and off.",
               "min_off_minutes": "Flow temperature only: once it stops, it stays off at least this long.",
               "flow_refresh_seconds": "Flow temperature only: keep this well below the device's own timeout (900 s on a Plugwise Emma), after which it takes back control.",
-              "radiator_base_opening": "In Auto, a room with both an AC and controlled radiator valves is heated by the AC, with its valves held this far open as a base. Radiator heat lingers after the AC stops. 0 turns this off. Rooms can set their own.",
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "boiler_off_above": "For rooms with a manual radiator, which the boiler heats whether they need it or not. While such a room is warmer than this, CozyNomics doesn't ask the boiler for heat and rooms that still need heat use their AC. The boiler's own thermostat calling for its own room still fires it. Empty means no limit; rooms can set their own.",
@@ -323,6 +347,7 @@
             "ac_entities": "AC units",
             "radiator_entities": "Smart radiators",
             "manual_radiator": "Has a radiator that must be opened by hand",
+            "heater_entities": "Electric heaters",
             "mode": "Heat source",
             "window_drop_detection": "Detect open windows from a temperature drop"
           },
@@ -331,10 +356,26 @@
             "thermostat_entity": "Only used when the thermostat is an existing one.",
             "temperature_entities": "Everything in this room that measures its temperature: sensors, the AC, a radiator valve. The next step sets how much each counts. Leave empty to use the thermostat's own temperature.",
             "window_entities": "Climate pauses while any of these is open.",
-            "manual_radiator": "CozyNomics then tells you when to open or close it.",
+            "ac_entities": "Ductless split units (wall or ceiling units with their own remote), one per indoor unit. Ducted and central air systems aren't supported yet.",
+            "manual_radiator": "A radiator only you can turn. CozyNomics advises one setting to leave it on, and revises it at most once a week.",
+            "heater_entities": "Smart electric heaters, or the smart plug or switch a heater is plugged into. Used when they are the cheapest heat, when nothing else can heat the room, and on full blast.",
             "mode": "Auto lets CozyNomics pick the cheapest source.",
             "window_drop_detection": "Pauses the room when its temperature suddenly drops, as when a window is opened. For rooms without window sensors."
-          },
+          }
+        },
+        "reconfigure": {
+          "title": "Edit {room}",
+          "description": "What do you want to change?",
+          "menu_options": {
+            "room": "Name and areas",
+            "devices": "Devices: thermostat, sensors, AC units, radiators and heaters",
+            "calibration": "Temperature sensors: how much each counts",
+            "settings": "Room settings: size, valves, windows, schedules"
+          }
+        },
+        "settings": {
+          "title": "Settings for {room}",
+          "description": "Empty fields follow the house settings.",
           "sections": {
             "size": {
               "name": "Room size",
@@ -348,7 +389,7 @@
               }
             },
             "advanced": {
-              "name": "Advanced",
+              "name": "Behaviour",
               "data": {
                 "comfort_band": "Comfort band",
                 "window_override_minutes": "Heat again after a window is open for",
@@ -356,22 +397,28 @@
                 "valve_control": "How this room's valves are driven",
                 "window_open_delay": "Pause after a window is open for",
                 "window_close_delay": "Resume after windows are closed for",
-                "radiator_base_opening": "Radiator base under the AC",
+                "valve_full_open_below": "Fully open at",
+                "valve_min_opening": "Smallest opening",
+                "valve_coast_minutes": "Radiators stay warm for",
                 "boiler_off_above": "Keep the boiler off above",
                 "valve_idle": "Radiator valves while no heat is needed",
-                "override_window_hours": "Hand changes before a schedule change"
+                "override_window_hours": "Hand changes before a schedule change",
+                "heater_power": "Power of the electric heaters"
               },
               "data_description": {
                 "comfort_band": "Leave empty to use the house default.",
                 "window_override_minutes": "Leave empty to use the house default.",
-                "feed_valve_temperature": "For valves that accept an external reading (SONOFF TRVZB), so they regulate on this room's sensor instead of the warm radiator.",
+                "feed_valve_temperature": "For valves that accept an external reading (SONOFF TRVZB), so they regulate on this room's temperature instead of the warm radiator. Only matters for frost standby and a valve turned by hand when CozyNomics sets the opening. Off puts the valve back on its own sensor.",
                 "valve_control": "Follow the boiler settings, or choose for this room.",
                 "window_open_delay": "Seconds. Leave empty to use the house default.",
                 "window_close_delay": "Seconds. Leave empty to use the house default.",
-                "radiator_base_opening": "In Auto, how far this room's radiator valves open while its AC heats. Empty follows the boiler setting; 0 means AC only.",
+                "valve_full_open_below": "Position control: °C below its target where this room's valves open fully. Empty follows the boiler setting.",
+                "valve_min_opening": "Position control: the least this room's valves open while it calls for heat. Empty follows the boiler setting.",
+                "valve_coast_minutes": "Minutes of stored radiator heat this room may finish on before reaching its target. Empty follows the boiler setting; 0 turns coasting off for this room.",
                 "boiler_off_above": "Only for a room with a manual radiator. While this room is warmer than this, the boiler isn't used for other rooms. Empty follows the boiler setting.",
                 "valve_idle": "Frost standby keeps the valves at the boiler's valve standby temperature, so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection.",
-                "override_window_hours": "A target set by hand this close before a schedule change also holds through the block after it. Empty follows the house setting."
+                "override_window_hours": "A target set by hand this close before a schedule change also holds through the block after it. Empty follows the house setting.",
+                "heater_power": "All of this room's electric heaters together, from their labels. For the cost estimates; empty if unknown."
               }
             }
           }
@@ -402,6 +449,9 @@
             "power_entity": "Outdoor unit power sensor",
             "can_heat": "Can heat",
             "can_cool": "Can cool"
+          },
+          "data_description": {
+            "ac_entities": "The ductless split indoor units on this outdoor unit."
           }
         }
       },
@@ -440,6 +490,7 @@
         "auto": "Auto (cheapest)",
         "ac": "AC only",
         "boiler": "Boiler only",
+        "heater": "Electric heaters only",
         "off": "Off"
       }
     },
@@ -474,9 +525,20 @@
     "switch": {
       "away": {
         "name": "Away"
+      },
+      "full_blast": {
+        "name": "Full blast"
       }
     },
     "select": {
+      "auto_level": {
+        "name": "Auto level",
+        "state": {
+          "1_gentle": "1 (gentle)",
+          "2_normal": "2 (normal)",
+          "3_fast": "3 (fast)"
+        }
+      },
       "heat_source": {
         "name": "Heat source",
         "state": {

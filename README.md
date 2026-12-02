@@ -6,6 +6,11 @@ A Home Assistant custom integration that decides, per room, where heat should
 come from (the boiler, the AC units, or both) based on what each costs to run
 right now.
 
+The AC units it expects are **ductless splits** (mini-splits): an indoor
+unit on the wall or ceiling of each room, with its own setpoint, piped to
+an outdoor unit. Ducted and central forced-air systems, which push air
+through vents from one unit, aren't supported yet.
+
 CozyNomics is built to feel like the rest of Home Assistant:
 
 - **It owns the heating plan.** Each room gets a thermostat, and CozyNomics
@@ -43,6 +48,10 @@ The architecture behind this, and the steps still to come, are in
 | Learns from history Home Assistant already has, then from its own data | ✅ 0.3.1 |
 | Room temperature blended from all the room's sensors, calibrated per sensor | ✅ 0.3.1 |
 | A device changed by hand serves its room alone until the room's next target | ✅ 0.3.1 |
+| A second device changed by hand helps the first, only where needed | ✅ 0.4.0 |
+| Full blast: a setpoint past the limits heats (or cools) at full, then as normal | ✅ 0.4.0 |
+| Electric space heaters (smart, or on a smart plug), used when cheapest or needed | ✅ 0.4.0 |
+| Auto level 1/2/3 and a Full blast switch per room, reset by the schedule | ✅ 0.4.0 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
 | Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
@@ -50,12 +59,16 @@ The architecture behind this, and the steps still to come, are in
 | Radiator base under the AC: both heat a room together, the AC first | ✅ 0.3.1 |
 | Boiler guard: no boiler heat while a room with a manual radiator is warm enough | ✅ 0.3.1 |
 | Sidebar overview page: every room's setup and decision on one screen | ✅ 0.3.1 |
+| Sidebar page leads with cost: price gap, the coming day, the last 14 days | ✅ 0.4.0 |
+| Preferences on the sidebar page, previewed on the coming day's cost | ✅ 0.4.0 |
 | Away switch: everything off, boiler thermostat lowered, restored afterwards | ✅ 0.3.1 |
+| Manual radiators: one set-and-leave setting, revised at most weekly | ✅ 0.4.0 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
-| Cost model, tuning the radiator base and the AC top-up by price | ⏳ step 5 |
-| Learning boiler efficiency and AC COP from history | ⏳ step 6 |
+| Measured heat cost per source, from the house's own meters | ✅ 0.4.0 |
+| Radiator base under the AC chosen from the coming day's price gap | ✅ 0.4.0 |
+| Cost model: AC versus boiler by price, the AC top-up | ⏳ step 5 |
 | Blueprints (room schedule, presence, radiator notifications) and an ESPHome thermostat example | ⏳ step 7 |
 
 ---
@@ -121,6 +134,12 @@ the AC's remote or the valve's knob. CozyNomics notices, and:
   target from anywhere else (a schedule, the Home app, a dashboard), or the
   room is switched off. Then CozyNomics is in charge again.
 
+A radiator valve under position control is the exception to "alone": its
+setpoint becomes the room's target and the room heats with its radiators
+only, but CozyNomics still sets how far they open, and closes them once
+the room is warm (frost standby, or fully off for a room set to Off). The
+valve's own temperature regulation is never used then.
+
 The room's reasoning sensor says when a room is following a device set by
 hand.
 
@@ -145,8 +164,14 @@ standby temperature, so it stays frost-safe. Two ways to notice:
 - **A sudden temperature drop**, for rooms without sensors: tick **Detect
   open windows from a temperature drop**. Falling at 3 °C per hour or faster,
   by at least 1 °C over the last 15 minutes, pauses the room until the
-  temperature stops falling, or for 30 minutes at most. Rooms being cooled
-  are left out.
+  temperature stops falling, or for 30 minutes at most, and then it rests
+  15 minutes before it pauses again. Rooms being cooled are left out. These
+  values follow established products: the 3 °C per hour and "until it stops
+  falling" from Versatile Thermostat's auto window detection, the 30-minute
+  pause from Danfoss Eco and Link, the 15-minute rest from tado°. The 1 °C
+  sits between Danfoss Eco (0.5 °C in 3 minutes, measured at the radiator)
+  and FRITZ!DECT (1.1 °C in 2 minutes), so that one 0.5 °C step of an AC's
+  sensor isn't mistaken for a window.
 
 After a window has been open for 2 hours the room is heated again anyway. All
 of these are house-wide settings under **Open windows** in the options; the
@@ -164,7 +189,11 @@ delays and the 2 hours can also be set per room.
   switched off for it. Both numbers are in the options.
 
 To change a room later, open it from the integration page and choose
-**Reconfigure**. Changes apply right away, without a restart.
+**Reconfigure**. A menu asks what to change: *Name and areas*, *Devices*,
+*Temperature sensors* (how much each counts) or *Room settings* (size, valves,
+windows, schedules). Saving that one form is done. Changes apply right away,
+without a restart. Adding a room walks through the same forms in turn, with
+**Next** until the last.
 
 ### Upgrading from 0.1
 
@@ -199,6 +228,13 @@ it Auto). A room that can only heat keeps one setpoint, with Heat and Auto.
 In the HomeKit Bridge options, include the room thermostats and leave out the
 AC units' own climate entities. Keep the AC units' fan, vane and night mode
 entities in the bridge if you want those in the Home app.
+
+Each room's **Full blast** switch (`switch.cozynomics_<room>_full_blast`)
+shows in the Home app as a switch. Its **Auto level**
+(`select.cozynomics_<room>_auto_level`) shows as one accessory with three
+switches, "1 gentle", "2 normal" and "3 fast", of which one is on. Include
+them in the bridge too if you want them there; as with every accessory, set
+the names in Home Assistant before adding them.
 
 ### Boilers fired by a wall thermostat (Plugwise Emma)
 
@@ -240,18 +276,35 @@ a valve gets the room's target; otherwise it gets the **valve standby
 temperature** (12 °C), never off, so it still protects the room if CozyNomics
 stops. A valve heating on its own also makes the boiler fire.
 
-A valve's own sensor sits next to the radiator and reads warm. Valves that
-accept an external reading get the room's temperature sensor instead (turn
-this off per room under Advanced). Supported today: SONOFF TRVZB in
-Zigbee2MQTT.
+A valve's own sensor sits next to the radiator and reads warm. A valve that
+accepts an external reading can be given the room's temperature instead:
+turn on **Give radiator valves the room temperature** per room under
+Advanced. It is off by default, because under position control (below)
+CozyNomics sets the opening itself and the reading only matters for frost
+standby and for a valve someone turns by hand. With it off, CozyNomics
+puts the valve back on its own sensor, so the valve's own reading stays
+visible for calibration. Supported today: SONOFF TRVZB in Zigbee2MQTT.
 
 **Position control.** Set **How radiator valves are driven** (boiler
 settings, or per room under Advanced) to *Position*, and CozyNomics decides how
 far each valve opens instead of letting it regulate itself. A room that needs
 heat opens its valves in proportion to how far it is below its target: fully
-open 1 °C below (**Fully open at**), never less than 20 % while it calls
+open 2 °C below (**Fully open at**), never less than 20 % while it calls
 (**Smallest opening**), in steps of 5 %. A room that doesn't need heat closes
 its valves, so the boiler can heat a single room while the rest stay shut.
+
+**Coasting on stored heat.** A radiator keeps heating after its valve
+closes, so a radiator-heated room that is warming fast enough to reach its
+target on that stored heat stops calling early instead of overshooting.
+**Radiators stay warm for** (10 minutes by default; 0 turns it off) sets how
+far ahead CozyNomics looks: a room warming 3 °C an hour stops half a degree
+short. A radiator's heat fades within minutes once its valve closes, so keep
+this short; a long value makes a room stop well short and start again.
+Rooms an AC is serving don't coast, since an AC's heat stops at once.
+**Fully open at**, **Smallest opening** and **Radiators stay warm for** can
+also be set per room (room settings, Advanced; empty follows the boiler). A
+small room with a big radiator, or one that is aired all the time, may want
+its valves fully open until closer to the target.
 An open valve's own regulation (`smart_temperature_control`) is switched
 off, its setpoint is pushed to its maximum so it keeps calling, and its
 opening and closing degree both hold the chosen opening; a
@@ -271,17 +324,62 @@ Adding another valve family is one entry in
 ### Radiator and AC together
 
 In Auto, a room with both an AC and controlled radiator valves is heated by
-both. The AC heats to the target, because it's the cheaper source (a heat
-pump gives 3 to 4 kWh of heat per kWh of electricity). The valves are held
-at **Radiator base under the AC** (30 % by default, boiler settings, or per
-room under Advanced) while the room calls, so the radiator adds a base of
-warmth that lingers after the AC stops, which feels better than the AC alone.
-Valves that can't take a position are set 1 °C under the target instead.
-Set the base to 0 for AC only.
+both. The AC heats to the target, because it's usually the cheaper source.
+While the room calls, its valves are held a little open as a base: radiator
+warmth lingers after the AC stops and feels better than the AC alone.
+
+How far is not a setting: CozyNomics chooses it from what the AC's heat
+costs next to the boiler's over the coming day (`cost.radiator_base`),
+weighed by a preference on the CozyNomics page, **Radiator warmth is worth**:
+how much more you'd pay for radiator warmth than for AC warmth, house-wide and
+per room. The radiator helps only as far as gas heat costs less than that
+much more: with AC heat 40 % cheaper and radiator warmth worth 60 % more, the
+valves open a third (1 − 40/60); worth 40 % or less, they stay shut. So
+CozyNomics never spends more on radiator warmth than you said it's worth.
+The default is 0 %, pure cost: the radiator only heats under the AC when gas
+is the cheaper heat, and then rooms with both heat with gas alone. Value it
+in the rooms where you want it (a living room), not where you don't (a
+bedroom). Without prices the base is 30 %. Prices for
+the coming day come from the price sensor's forecast where it has one (Nord
+Pool, ENTSO-E, Tibber and the like), else today's price. The ratio itself is
+measured once there is enough data (see *What heat really costs*). A room's
+Reasoning says which base it got and why. Valves that can't take a position
+are set 1 °C under the target instead. For AC only, set the room's mode.
 
 When the AC can't heat (offline, or its outdoor unit is cooling for another
 room), the radiator heats the room on its own, as before. A room without an
 AC uses its radiator; a room without radiators uses its AC.
+
+### What heat really costs
+
+CozyNomics measures what each heat source buys this house, from its own
+meters, instead of trusting a boiler efficiency or an AC's COP from a label
+(`heat_yield.py`). For each heating-season day (mean outside temperature
+below 15 °C) it adds up the *degree-hours*: how much warmer the inside was
+than the outside, hour by hour. The heat a house needs is proportional to
+that, whichever source supplies it. A fit over the last 120 days then says
+how many degree-hours one m³ of heating gas and one kWh of AC electricity
+bought, with a constant for free heat from the sun, people and appliances:
+
+    degree-hours  ≈  a × m³ of gas  +  b × kWh of AC  +  c
+
+That includes everything real: the boiler's actual efficiency, the AC's
+actual COP at the weather it ran in, its standby power, heat lost from pipes.
+Whole days are compared, not hours, so warmth the radiator water and the
+walls give off after the boiler stops counts for the gas.
+
+It needs the outside temperature, each room's temperature, the gas used for
+heating (**Gas used for heating** in the house settings, a Utility Meter
+tariff as below; empty uses the whole gas meter) and the power sensor of each
+AC outdoor unit (compressor groups). It reads history through `history.py`,
+so older data in Home Assistant helps at the start and fades out as the
+install's own builds up. A source is measured once it has been used on 7 of
+at least 14 heating days, and only if days with more of one source and less
+of the other exist; until then the fixed estimates stand in. Measured and
+estimated prices are never mixed in one comparison. The diagnostic sensor
+**AC heat cost vs gas** (`sensor.cozynomics_ac_heat_cost_vs_gas`) shows the
+AC's heat cost as a share of gas heat over the coming day, whether it's
+measured, how many days it rests on, and the radiator base it gives.
 
 ### Boiler guard
 
@@ -296,6 +394,90 @@ use their AC. It stops applying to a room once its radiators are controlled
 it calls for heat for its own room, the boiler fires anyway. The guard lifts
 once the room is 0.3 °C under the limit. The boiler status sensor's `guard`
 attribute says why the boiler is held off.
+
+### Auto level and the Full blast switch
+
+Like a car's climate control, each room has two controls beside its setpoint.
+Both are temporary.
+
+**Auto level** (`select.cozynomics_<room>_auto_level`): how hard the room's
+noisy sources, the AC and electric heaters, work toward the setpoint. When
+the room calls for heat or cooling doesn't change, and radiators and the
+boiler always run as normal: a radiator is gentle by nature.
+
+| Level | AC and smart heaters | Plug-in heaters |
+|---|---|---|
+| 1, gentle | set 1 °C past the temperature the unit measures itself (never past the target), creeping up, so they stay quiet | as normal |
+| 2, normal | the target | as normal |
+| 3, fast | 2 °C past the target while the room is more than 0.5 °C behind | join in once the room is more than 1 °C behind |
+
+CozyNomics never touches an AC's fan: the inverter follows the setpoint.
+
+**Full blast** (`switch.cozynomics_<room>_full_blast`): everything the room
+has, as with a setpoint past the limits (below), until the room is within
+1 °C of its setpoint or past the Full blast "until" temperature (21 °C
+heating, 18 °C cooling), whichever comes first. Then the switch turns itself
+off. Switched on when the room is already that close, it does nothing. A new
+setpoint doesn't stop it; switching it off does.
+
+Both end at the next schedule change, like a change by hand: one set shortly
+before a schedule change (2 hours by default) lasts through the block after
+it. The room is then back on level 2 without full blast. Away and a restart
+also end them.
+
+### Electric space heaters
+
+A room can list **Electric heaters** with its devices: smart heaters (climate
+entities), or the smart plug or switch a plain heater is plugged into. Their
+total power (W) goes under the room's settings, for the cost estimates.
+CozyNomics switches them on, heating to the room's target, and off again:
+
+- **When they are the cheapest heat.** A heater turns a kWh of electricity
+  into a kWh of heat. With the prices in the house settings, CozyNomics
+  compares a kWh of heat from each source (`cost.py`): gas ÷ (9.77 kWh/m³ ×
+  90 % boiler efficiency), electricity ÷ 3 for an AC, electricity ÷ 1 for a
+  heater. These are estimates, because heaters have no measurement yet (see
+  *What heat really costs*). With fixed prices that's rarely the heater; with very cheap or
+  negative dynamic prices it can be.
+- **When nothing else can heat the room**, such as the AC being offline, or
+  the AC lost to another room on the same outdoor unit and there's no
+  radiator.
+- **On full blast heating**, every available heater, always.
+- **Electric heaters only**, as the room's heat source.
+
+A heater switched on by hand is followed like any other device, and helps a
+device set by hand when switched on after it. Away, an open window or the
+room switching off turns heaters CozyNomics (or anyone) switched on back off.
+
+### Manual radiators: set once, leave it
+
+CozyNomics never asks you to open or close a manual radiator as heat comes and
+goes. Instead each room with a manual radiator gets one advised valve setting,
+`sensor.<room>_radiator_setting` (in %). Set the valve there once and leave
+it; the boiler and the room's other heat sources do the rest. It starts at
+50 %, and a notification in Home Assistant tells you once.
+
+CozyNomics looks back at most once a week, and only changes the advice when
+the week clearly asks for it:
+
+- **one step down** (25 %) when the room got too warm while the boiler ran
+  (more than 30 % of that time, with at least 3 hours of boiler time), or
+  when it asked for heat less than 5 % of the time it was on;
+- **one step up** when it asked for heat at least 30 % of the time and stayed
+  more than 0.5 °C below its target for at least 30 % of that, so the
+  radiator can help the AC or the other radiators out.
+
+A week needs at least a day with the room switched on to count; otherwise it
+runs on. The advice never goes below 25 %, so the radiator keeps the room
+frost-safe. Each change shows once as a notification (replacing the last one
+for that room) and as a `cozynomics_radiator_advice` event. The sensor's
+attributes say why, since when, and when the next review is.
+
+**Emergency.** If a room stays more than 2 °C below its target for 3 hours
+while asking for heat, CozyNomics raises the advice a step straight away and
+also pushes it to the **Emergency notifications** services in the house
+settings (such as `notify.mobile_app_your_phone`). This shows at most once
+every 3 days per room.
 
 ### Schedules, presets and changes by hand
 
@@ -316,8 +498,39 @@ until the next schedule change. A change made shortly before a schedule change
 (**Hand changes before a schedule change**, 2 hours by default, per room in
 its advanced settings) also holds through that next block, and ends at the
 change after it. A device changed by hand stays the room's only device for as
-long. Away holds every schedule back; when it ends, each room takes what its
+long.
+
+Turn a **second device** on by hand in that time (the AC, after turning the
+radiator up) and both are used. The first one leads: it stays as you set it
+and heats to the room's target. The second one helps, in the mode you set it
+to: CozyNomics runs it from the moment you turn it on until the room reaches
+its target, and after that only when the room falls more than its comfort
+band short. Switch a helper off to drop it; switch the leading device off and
+the first helper leads. Away holds every schedule back; when it ends, each room takes what its
 schedule asks for at that moment.
+
+### Full blast
+
+A setpoint past the house's limits asks for all a room can get, now:
+
+- **Heating:** set a room's thermostat, or one of its devices (an AC, a
+  radiator valve's knob), above **Full blast heating above** (23 °C) and every
+  heat source in the room goes to full: the AC at its highest setting, the
+  radiator valves wide open, the boiler firing. That lasts until the room
+  reaches **Full blast heating until** (21 °C).
+- **Cooling:** set a room's cooling setpoint, or its AC in cool mode, below
+  **Full blast cooling below** (17 °C) and the AC runs at its coldest until
+  the room is down to **Full blast cooling until** (18 °C). A low *heating*
+  setpoint (a night setback) never counts.
+
+The setpoint goes straight back to the limit, so from there the room carries
+on to it as normal. A room already past the "until" temperature doesn't go
+full blast; its setpoint just goes back. A new setpoint by hand, an open
+window, switching the room off or Away ends it. Full blast beats the house
+heat source; the boiler guard still holds. It is a flag on the room's
+decision that CozyNomics uses elsewhere too: a room on full blast wins a
+shared outdoor unit. The room's Status sensor shows it as the `full_blast`
+attribute (`heat` or `cool`). Set the limits to 35 and 10 to turn it off.
 
 ### Heat source for the whole house
 
@@ -364,8 +577,27 @@ heat use their AC.
 
 ### The CozyNomics page
 
-CozyNomics adds a page to the sidebar (admins only) with every room on one
-screen: its temperature and target, what heats or cools it and why, and how
+CozyNomics adds a page to the sidebar (admins only). It opens on cost, since
+that is what CozyNomics is for: what the AC's heat costs next to gas heat
+over the coming day (measured or estimated, and the radiator base that
+follows), what the coming day will cost from the weather forecast if gas or
+the AC supplied all the heat, what heating cost each of the last 14 days at
+today's prices (with a table view), and how far the measurement is
+(`projection.py`).
+
+Then **Your preferences**: how CozyNomics weighs cost against comfort
+(`tuning.py`). These are preferences, not thresholds: each says what
+something is worth to you, and CozyNomics keeps deciding from the prices and
+measurements of the moment. A preference can be set for the house and,
+where it makes sense, per room (a room without its own value follows the
+house). Moving a slider previews the coming day hour by
+hour, the current projection and the new one as two lines, with the
+difference in cost, before you save. Hardware (rooms, the boiler, outdoor
+units) stays in Home Assistant's settings; preferences live here, stored by
+CozyNomics. Adding one is an entry in `tuning.SETTINGS`: the page draws it.
+
+Below that, every room on one screen: its temperature and
+target, what heats or cools it and why, and how
 it is set up (thermostat, ACs and their outdoor unit, radiators, windows,
 temperature sensors). Below that the boiler and the outdoor units. Tap a
 device to open it; settings stay in Home Assistant's own dialogs, which
@@ -525,7 +757,16 @@ valves.py         external temperature inputs on radiator valves
 roomtemp.py       a room's temperature, blended and calibrated from its sensors
 overrides.py      telling a person's device change from CozyNomics' own
 windows.py        open windows from sensors and from a sudden temperature drop
+auto_level.py     how eagerly a room works toward its setpoint
+coast.py          radiator rooms stop early when stored heat will finish the job
+heaters.py        electric space heaters: smart ones and smart plugs
+cost.py           what heat costs from each source, and the radiator base
+heat_yield.py     measuring what gas and AC electricity really buy
+projection.py     what heating cost lately, will cost the coming day, and what-if
+tuning.py         the preferences tuned on the CozyNomics page
+full_blast.py     setpoints past the limits: heat or cool at full for a while
 guard.py          keeping the boiler off while a room with a manual radiator is warm
+manual_radiator.py the set-and-leave setting for each manual radiator
 away.py           the Away switch
 overview.py       the sidebar page: its websocket feed and registration
 panel/            the sidebar page itself (a plain web component)
@@ -568,21 +809,22 @@ Whenever a room's decision changes, CozyNomics fires a `cozynomics_decision`
 event under a fresh context, and reuses that context for the device commands
 it causes. The Logbook shows those as "triggered by CozyNomics" with the
 reason. The event carries the room, source, direction, target, current
-temperature, window state, whether a manual radiator should be opened, and
-whether the room is blocked, so automations can react to it.
+temperature, window state and whether the room is blocked, so automations
+can react to it.
 
-Example: tell everyone when a manual radiator should be opened.
+Example: tell everyone when a room is blocked (it wants heat or cooling and
+nothing can give it).
 
 ```yaml
 triggers:
   - trigger: event
     event_type: cozynomics_decision
     event_data:
-      manual_radiator_needed: true
+      blocked: true
 actions:
   - action: notify.notify
     data:
-      message: "Open the radiator in {{ trigger.event.data.room_name }}."
+      message: "{{ trigger.event.data.room_name }}: {{ trigger.event.data.reason }}"
 ```
 
 ---

@@ -25,17 +25,19 @@ class RoomDecision:
     ac_unit_ids: list[str] = field(default_factory=list)
     radiator_entities: list[str] = field(default_factory=list)
     manual_radiator: bool = False  # room has a radiator CozyNomics can't control
-    manual_radiator_needed: bool = False  # true this cycle: someone should open it by hand
-    # "primary": the manual radiator is this room's only heat source this
-    # cycle (radiator_entities is empty) — essential. "supplemental": the
-    # room also has smart radiator_entities already being commanded, and the
-    # manual one is just extra/optional heat — worth mentioning, lower
-    # priority. None when manual_radiator_needed is False.
-    manual_radiator_priority: str | None = None
+    heater_entities: list[str] = field(default_factory=list)  # electric heaters
     note: str = ""
     # A device someone changed by hand (see overrides.py): it alone serves
     # the room, and the drivers leave it exactly as it was set.
     pinned_device: str | None = None
+    # Devices also set by hand that help the pinned one now (overrides.py):
+    # CozyNomics drives these, and only these, besides the pinned device.
+    helper_devices: list[str] = field(default_factory=list)
+    # Full blast (full_blast.py): heat or cool, every source at full until
+    # the room reaches the house's "until" temperature; None otherwise.
+    full_blast: str | None = None
+    # The room's auto level (auto_level.py): 1 gentle, 2 normal, 3 fast.
+    auto_level: int = 2
     # Served by the AC, with the room's radiator valves held at this opening
     # (%) as a base: radiator heat that lingers after the AC stops.
     radiator_assist: float | None = None

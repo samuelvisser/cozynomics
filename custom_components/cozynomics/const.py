@@ -59,8 +59,9 @@ HEAT_SOURCES = [HEAT_SOURCE_AUTO, HEAT_SOURCE_AC_ONLY, HEAT_SOURCE_BOILER_ONLY]
 MODE_OFF = "off"
 MODE_AC = "ac"
 MODE_BOILER = "boiler"
+MODE_HEATER = "heater"
 MODE_AUTO = "auto"
-ROOM_MODES = [MODE_OFF, MODE_AC, MODE_BOILER, MODE_AUTO]
+ROOM_MODES = [MODE_OFF, MODE_AC, MODE_BOILER, MODE_HEATER, MODE_AUTO]
 
 # A room's thermostat can be an entity the user already has (a physical
 # display, an input_number, a climate entity) or one CozyNomics generates and
@@ -154,8 +155,11 @@ DEFAULT_BOILER: dict = {
     "valve_control": VALVE_CONTROL_THERMOSTATIC,
     # Position control: a valve opens fully this far below the room's target,
     # and never opens less than `valve_min_opening` while the room calls.
-    "valve_full_open_below": 1.0,
+    "valve_full_open_below": 2.0,
     "valve_min_opening": 20,
+    # Radiators stay hot after the heat stops: a room warming fast enough
+    # to reach its target on that stored heat stops calling (coast.py).
+    "valve_coast_minutes": 10,
     # flow_setpoint only: the number entity that takes the flow temperature,
     # the flow temperature asked for while rooms need heat, how long the
     # burner stays on or off at least (External Control switches off the
@@ -166,10 +170,6 @@ DEFAULT_BOILER: dict = {
     "min_on_minutes": 10.0,
     "min_off_minutes": 10.0,
     "flow_refresh_seconds": 300.0,
-    # In Auto, a room with both an AC and controlled radiator valves is
-    # heated by the AC with its valves held at this opening (%) as a base;
-    # 0 turns that off. Rooms can override it.
-    "radiator_base_opening": 30.0,
     # The boiler guard (guard.py): while a room with a manual radiator is
     # above this (°C), CozyNomics doesn't ask the boiler for heat. Rooms can
     # set their own. None = no limit.
@@ -191,6 +191,14 @@ DEFAULT_BOILER: dict = {
     "dhw_entity": None,
 }
 
+# Boiler valve settings a room can set for itself; a room's empty value
+# follows the boiler's (see config_model.with_room_overrides).
+ROOM_VALVE_OVERRIDES: tuple[str, ...] = (
+    "valve_full_open_below",
+    "valve_min_opening",
+    "valve_coast_minutes",
+)
+
 # Where a usage entity comes from
 SOURCE_ENERGY = "energy"
 SOURCE_MANUAL = "manual"
@@ -208,6 +216,9 @@ DEFAULT_GENERAL: dict = {
     "gas_price_source": PRICE_SOURCE_NONE,
     "gas_price_entity": None,
     "gas_static_price": None,
+    # The part of the gas used for space heating (a Utility Meter tariff),
+    # for measuring the boiler (heat_yield.py); None uses the gas meter.
+    "gas_heating_entity": None,
     # Electricity
     "electricity_usage_source": SOURCE_ENERGY,
     "electricity_usage_entity": None,
@@ -240,6 +251,17 @@ DEFAULT_GENERAL: dict = {
     "heat_source_floor": 16.0,
     # Named targets a schedule can pick per room (see presets in number.py).
     "schedule_presets": ["Comfort", "Eco", "Sleep"],
+    # Notify services (notify.mobile_app_phone, ...) for emergencies only,
+    # such as a room far below its target (see manual_radiator.py).
+    "notify_services": [],
+    # Full blast (full_blast.py): a heating setpoint above heat_above, or a
+    # cooling one below cool_below, runs everything at full until the room
+    # reaches the "until" temperature; the setpoint goes back to the limit.
+    # 35 and 10 (the ends of the range) turn it off.
+    "full_blast_heat_above": 23.0,
+    "full_blast_heat_until": 21.0,
+    "full_blast_cool_below": 17.0,
+    "full_blast_cool_until": 18.0,
     # History: from when recorded data counts fully (an ISO date; empty means
     # the first midnight after CozyNomics was added), and how long older data
     # keeps helping. See history.TrustPolicy.
@@ -257,6 +279,8 @@ EVENT_DECISION = f"{DOMAIN}_decision"
 
 SOURCE_BOILER = "boiler"
 SOURCE_AC = "ac"
+# An electric space heater (heaters.py).
+SOURCE_HEATER = "heater"
 
 DIRECTION_HEAT = "heat"
 DIRECTION_COOL = "cool"
@@ -267,7 +291,17 @@ STATUS_OFF = "off"
 STATUS_WINDOW_OPEN = "window_open"
 STATUS_UNAVAILABLE = "unavailable"
 STATUS_IDLE = "idle"
-ROOM_STATUS_OPTIONS = [STATUS_OFF, STATUS_WINDOW_OPEN, STATUS_UNAVAILABLE, STATUS_IDLE, SOURCE_BOILER, SOURCE_AC]
+STATUS_AWAY = "away"
+ROOM_STATUS_OPTIONS = [
+    STATUS_OFF,
+    STATUS_AWAY,
+    STATUS_WINDOW_OPEN,
+    STATUS_UNAVAILABLE,
+    STATUS_IDLE,
+    SOURCE_BOILER,
+    SOURCE_AC,
+    SOURCE_HEATER,
+]
 
 # Boiler status sensor states
 BOILER_STATUS_DISABLED = "disabled"
@@ -278,5 +312,3 @@ BOILER_STATUS_OPTIONS = [BOILER_STATUS_DISABLED, BOILER_STATUS_IDLE, BOILER_STAT
 # A manual radiator's urgency: the room's only heat source (primary,
 # essential) vs alongside already-commanded smart radiators (supplemental,
 # optional extra heat).
-MANUAL_RADIATOR_PRIMARY = "primary"
-MANUAL_RADIATOR_SUPPLEMENTAL = "supplemental"

@@ -13,10 +13,10 @@ from __future__ import annotations
 
 from .const import (
     DIRECTION_HEAT,
-    MANUAL_RADIATOR_SUPPLEMENTAL,
     MODE_OFF,
     SOURCE_AC,
     SOURCE_BOILER,
+    SOURCE_HEATER,
 )
 
 
@@ -29,20 +29,15 @@ def describe(
     target: float | None,
     current: float | None,
     note: str | None,
-    manual_radiator_needed: bool,
-    manual_radiator_priority: str | None,
-    manual_radiator_needed_prev: bool = False,
     pinned_device: str | None = None,
 ) -> str:
     """The sentence explaining what a room is doing and why, e.g. "lost the
     shared AC unit to a room with a conflicting request, and nothing else is
-    wired up here". `manual_radiator_needed_prev` only matters for the
-    Logbook's edge-triggered "you can close it now" wording — leave it at
-    its default for a steady-state read of what's true right now."""
+    wired up here"."""
     note = note or ""
 
     if mode == MODE_OFF:
-        message = "turned off"
+        message = note or "turned off"
     elif window_open:
         message = f"paused — {note or 'a window is open'}"
     elif pinned_device:
@@ -56,15 +51,15 @@ def describe(
 
         if source == SOURCE_BOILER:
             message = f"heating via the boiler{temps}"
-            if manual_radiator_needed and manual_radiator_priority == MANUAL_RADIATOR_SUPPLEMENTAL:
-                message = f"{message} — this room also has a manual radiator you could open for extra heat"
-            elif manual_radiator_needed:
-                message = f"{message} — open this room's radiator by hand, CozyNomics can't control it"
-            elif note:
+            if note:
                 message = f"{message} — {note}"
         elif source == SOURCE_AC:
             verb = "heating" if direction == DIRECTION_HEAT else "cooling"
             message = f"{verb} via the AC unit{temps}"
+            if note:
+                message = f"{message} — {note}"
+        elif source == SOURCE_HEATER:
+            message = f"heating via the electric heater{temps}"
             if note:
                 message = f"{message} — {note}"
         elif direction is None:
@@ -75,13 +70,6 @@ def describe(
             # all) — `note` already spells it out, so use it directly rather
             # than a generic fallback.
             message = note or f"wants to {direction} but nothing capable is wired up for this room"
-
-    # Whatever else happened this cycle, if the manual radiator just stopped
-    # being needed it's worth saying regardless of which branch above fired
-    # — the room could have stopped calling for heat for any reason (window
-    # opened, comfort satisfied, mode switched off).
-    if manual_radiator_needed_prev and not manual_radiator_needed:
-        message = f"you can close this room's radiator now. {message}"
 
     return message
 

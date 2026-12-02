@@ -14,7 +14,21 @@ the street. Two ways to notice it:
     `window_drop_min` °C, the room is treated as having an open window. It
     ends when the temperature stops falling, or after
     `window_drop_max_minutes` at the latest, whichever comes first. Rooms
-    being cooled are left out: there a drop is the point.
+    being cooled are left out: there a drop is the point. After a pause,
+    the drop check rests for `DROP_COOLDOWN`, so the same open window (or a
+    room still cooling down) doesn't pause it again straight away.
+
+    The defaults follow established products and projects:
+      - 3 °C per hour, and the end when the temperature stops falling:
+        Versatile Thermostat's auto window detection (recommended open
+        threshold 3 °C/h, close threshold 0), the Home Assistant project
+        closest to this, which also judges a room sensor's slope;
+      - at least 1 °C: between Danfoss Eco's 0.5 °C in 3 minutes, measured
+        right at the radiator, and FRITZ!DECT's medium 1.1 °C in 2 minutes;
+        a room sensor sits further from the window, and an AC's reports
+        in 0.5 °C steps, so one step must not be enough;
+      - a pause of 30 minutes at most: Danfoss Eco and Danfoss Link;
+      - 15 minutes' rest afterwards: tado°'s block after a window pause.
 
 Either way a pause ends after `window_override_minutes` (0 = never): a room
 aired all afternoon is heated again rather than left to go cold. While
@@ -39,6 +53,8 @@ _NO_DATA = (None, "unknown", "unavailable")
 DROP_SPAN = timedelta(minutes=15)
 # Below this much data the slope says nothing.
 DROP_MIN_SPAN = timedelta(minutes=8)
+# After a drop pause, no new one for this long (as tado° does).
+DROP_COOLDOWN = timedelta(minutes=15)
 
 
 @dataclass(slots=True)
@@ -96,6 +112,8 @@ class RoomWindow:
     paused_since: datetime | None = None
     # Why the room is paused: "sensor", "drop" or None.
     cause: str | None = None
+    # No new drop pause before this (see DROP_COOLDOWN).
+    drop_rest_until: datetime | None = None
 
     def add_sample(self, now: datetime, temperature: float | None) -> None:
         if temperature is None:
@@ -127,20 +145,28 @@ class RoomWindow:
             return False
         samples = list(self.samples)
         if not samples or samples[-1][0] - samples[0][0] < DROP_MIN_SPAN:
-            return self.drop_since is not None and self._drop_running(now, settings)
+            if self.drop_since is not None and not self._drop_running(now, settings):
+                self._end_drop(now)
+            return self.drop_since is not None
         slope = slope_per_hour(samples)
         span_h = (samples[-1][0] - samples[0][0]).total_seconds() / 3600
         falling = slope is not None and slope <= -settings.drop_rate
         if self.drop_since is None:
+            if self.drop_rest_until is not None and now < self.drop_rest_until:
+                return False
             if falling and -slope * span_h >= settings.drop_min:
                 self.drop_since = now
                 return True
             return False
         # Ongoing: until the temperature stops falling, or the time is up.
         if slope is None or slope >= 0 or not self._drop_running(now, settings):
-            self.drop_since = None
+            self._end_drop(now)
             return False
         return True
+
+    def _end_drop(self, now: datetime) -> None:
+        self.drop_since = None
+        self.drop_rest_until = now + DROP_COOLDOWN
 
     def _drop_running(self, now: datetime, settings: WindowSettings) -> bool:
         assert self.drop_since is not None
