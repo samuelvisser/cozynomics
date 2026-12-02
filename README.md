@@ -48,10 +48,10 @@ The architecture behind this, and the steps still to come, are in
 | Learns from history Home Assistant already has, then from its own data | ✅ 0.3.1 |
 | Room temperature blended from all the room's sensors, calibrated per sensor | ✅ 0.3.1 |
 | A device changed by hand serves its room alone until the room's next target | ✅ 0.3.1 |
-| A second device changed by hand helps the first, only where needed | ✅ 0.3.3 |
-| Full blast: a setpoint past the limits heats (or cools) at full, then as normal | ✅ 0.3.3 |
-| Electric space heaters (smart, or on a smart plug), used when cheapest or needed | ✅ 0.3.3 |
-| Auto level 1/2/3 and a Full blast switch per room, reset by the schedule | ✅ 0.3.3 |
+| A second device changed by hand helps the first, only where needed | ✅ 0.4.0 |
+| Full blast: a setpoint past the limits heats (or cools) at full, then as normal | ✅ 0.4.0 |
+| Electric space heaters (smart, or on a smart plug), used when cheapest or needed | ✅ 0.4.0 |
+| Auto level 1/2/3 and a Full blast switch per room, reset by the schedule | ✅ 0.4.0 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
 | Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
@@ -59,14 +59,14 @@ The architecture behind this, and the steps still to come, are in
 | Radiator base under the AC: both heat a room together, the AC first | ✅ 0.3.1 |
 | Boiler guard: no boiler heat while a room with a manual radiator is warm enough | ✅ 0.3.1 |
 | Sidebar overview page: every room's setup and decision on one screen | ✅ 0.3.1 |
-| Sidebar page leads with cost: price gap, the coming day, the last 14 days | ✅ 0.3.3 |
+| Sidebar page leads with cost: price gap, the coming day, the last 14 days | ✅ 0.4.0 |
 | Away switch: everything off, boiler thermostat lowered, restored afterwards | ✅ 0.3.1 |
-| Manual radiators: one set-and-leave setting, revised at most weekly | ✅ 0.3.3 |
+| Manual radiators: one set-and-leave setting, revised at most weekly | ✅ 0.4.0 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
-| Measured heat cost per source, from the house's own meters | ✅ 0.3.3 |
-| Radiator base under the AC chosen from the coming day's price gap | ✅ 0.3.3 |
+| Measured heat cost per source, from the house's own meters | ✅ 0.4.0 |
+| Radiator base under the AC chosen from the coming day's price gap | ✅ 0.4.0 |
 | Cost model: AC versus boiler by price, the AC top-up | ⏳ step 5 |
 | Blueprints (room schedule, presence, radiator notifications) and an ESPHome thermostat example | ⏳ step 7 |
 
