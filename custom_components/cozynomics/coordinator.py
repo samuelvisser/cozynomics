@@ -369,6 +369,8 @@ class CozyNomicsCoordinator:
             self.away = True
         else:
             self.away = False
+            # Room thermostats show their own modes again before the cycle reads them.
+            self._notify_listeners()
             if restore is not None:
                 self.away_restore = restore
             await self._async_release_thermostat(boiler)

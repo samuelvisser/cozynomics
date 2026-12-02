@@ -73,6 +73,9 @@ from .roomtemp import TemperatureSource, room_max_age, room_sources, room_temper
 
 _LOGGER = logging.getLogger(__name__)
 
+# The room's own mode while Away shows it as off.
+ATTR_MODE_AFTER_AWAY = "mode_after_away"
+
 
 def _hvac_modes_for_room(room: dict) -> list[HVACMode]:
     """What this room's virtual thermostat can be asked to do.
@@ -164,6 +167,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._max_age = None
         self._remove_temp_tracker = None
         self._attr_hvac_action = HVACAction.OFF
+        self._shown: tuple[HVACAction, HVACMode] | None = None
         self.update_room(room, write_state=False)
 
     def update_room(self, room: dict, *, write_state: bool = True) -> None:
@@ -228,9 +232,25 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         )
 
     @property
+    def _away(self) -> bool:
+        return self._coordinator is not None and self._coordinator.away
+
+    @property
+    def hvac_mode(self) -> HVACMode:
+        """The room's mode, shown as Off while everyone is away (away.py):
+        nothing heats then, and the Home app shouldn't suggest otherwise.
+        The room's own mode comes back when Away ends."""
+        return HVACMode.OFF if self._away else self._attr_hvac_mode
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        # Kept across a restart during Away, when the state itself says off.
+        return {ATTR_MODE_AFTER_AWAY: self._attr_hvac_mode} if self._away else None
+
+    @property
     def hvac_action(self) -> HVACAction:
         """What CozyNomics is doing for this room right now."""
-        if self._attr_hvac_mode == HVACMode.OFF:
+        if self.hvac_mode == HVACMode.OFF:
             return HVACAction.OFF
         decision = (
             self._coordinator.room_decisions.get(self._room_id) if self._coordinator else None
@@ -266,7 +286,9 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
 
     @callback
     def _handle_decisions(self) -> None:
-        if self.hass is not None and self.hvac_action != self._attr_hvac_action:
+        shown = (self.hvac_action, self.hvac_mode)
+        if self.hass is not None and shown != self._shown:
+            self._shown = shown
             self._attr_hvac_action = self.hvac_action
             self.async_write_ha_state()
 
@@ -279,10 +301,9 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
 
         last_state = await self.async_get_last_state()
         if last_state is not None:
-            if last_state.state in HVACMode._value2member_map_:
-                self._attr_hvac_mode = _closest_mode(
-                    HVACMode(last_state.state), self._attr_hvac_modes
-                )
+            last_mode = last_state.attributes.get(ATTR_MODE_AFTER_AWAY) or last_state.state
+            if last_mode in HVACMode._value2member_map_:
+                self._attr_hvac_mode = _closest_mode(HVACMode(last_mode), self._attr_hvac_modes)
             for key, attr in (
                 (ATTR_TARGET_TEMP_LOW, "_attr_target_temperature_low"),
                 (ATTR_TARGET_TEMP_HIGH, "_attr_target_temperature_high"),
