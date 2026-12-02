@@ -242,6 +242,13 @@ async def test_a_valve_set_by_hand_stays_on_position_control(
     assert decision.source == "boiler" and decision.direction == "heat"
     assert services.to("climate.set_temperature", VALVE)[-1]["temperature"] == 35
 
+    # The valve reporting back the 35 °C CozyNomics sent is not a change
+    # by hand: the room's target stays what the person set.
+    _valve(hass, action="heating", target=35.0)
+    await hass.async_block_till_done()
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].target == 22.0
+
     services.clear()
     _room_temp(hass, 22.1)
     await _run(hass, coordinator)

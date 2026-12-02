@@ -7,7 +7,7 @@ Heating until the room reaches its target therefore overshoots it.
 CozyNomics watches how fast each room is warming. While a radiator-heated
 room is still below its target but warming fast enough that the heat
 stored in its radiators will carry it there (`coast_minutes` of the
-current rise, by default half an hour), it stops calling and coasts.
+current rise, by default 10 minutes), it stops calling and coasts.
 Rooms an AC is serving don't coast: an AC's heat stops the moment it
 does.
 
@@ -23,7 +23,11 @@ from datetime import datetime, timedelta
 
 from .windows import slope_per_hour
 
-DEFAULT_COAST_MINUTES = 30
+# A radiator's output fades within minutes of its valve closing, so the
+# room gains only about this many minutes of its current rise. Measured on
+# a bathroom radiator (2 Dec 2026): warming 2.1 °C/h, it overshot less than
+# 0.5 °C after closing, so this is well under 15 minutes.
+DEFAULT_COAST_MINUTES = 10
 # The window the warming rate is measured over.
 TREND_WINDOW = timedelta(minutes=30)
 # Below this much data the rate says nothing.

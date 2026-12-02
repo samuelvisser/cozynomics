@@ -159,7 +159,7 @@ DEFAULT_BOILER: dict = {
     "valve_min_opening": 20,
     # Radiators stay hot after the heat stops: a room warming fast enough
     # to reach its target on that stored heat stops calling (coast.py).
-    "valve_coast_minutes": 30,
+    "valve_coast_minutes": 10,
     # flow_setpoint only: the number entity that takes the flow temperature,
     # the flow temperature asked for while rooms need heat, how long the
     # burner stays on or off at least (External Control switches off the

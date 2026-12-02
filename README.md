@@ -293,9 +293,10 @@ its valves, so the boiler can heat a single room while the rest stay shut.
 **Coasting on stored heat.** A radiator keeps heating after its valve
 closes, so a radiator-heated room that is warming fast enough to reach its
 target on that stored heat stops calling early instead of overshooting.
-**Radiators stay warm for** (30 minutes by default; 0 turns it off) sets how
-far ahead CozyNomics looks: a room warming 1 °C an hour stops half a degree
-short. Rooms an AC is serving don't coast, since an AC's heat stops at once.
+**Radiators stay warm for** (10 minutes by default; 0 turns it off) sets how
+far ahead CozyNomics looks: a room warming 3 °C an hour stops half a degree
+short. A radiator's heat fades within minutes once its valve closes, so keep
+this short; a long value makes a room stop well short and start again. Rooms an AC is serving don't coast, since an AC's heat stops at once.
 An open valve's own regulation (`smart_temperature_control`) is switched
 off, its setpoint is pushed to its maximum so it keeps calling, and its
 opening and closing degree both hold the chosen opening; a

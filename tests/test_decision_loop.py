@@ -1062,6 +1062,16 @@ def test_a_room_coasts_on_stored_heat() -> None:
     assert not will_coast_to(20.5, 19.6, -0.5, 30)  # cooling down
 
 
+def test_a_fast_warming_room_does_not_stop_far_short() -> None:
+    """A bathroom radiator warmed its room 3.7 °C an hour and overshot less
+    than half a degree after closing: at the default, a room 1.4 °C short
+    keeps heating, and one 0.5 °C short coasts."""
+    from custom_components.cozynomics.coast import DEFAULT_COAST_MINUTES, will_coast_to
+
+    assert not will_coast_to(20.0, 18.6, 3.7, DEFAULT_COAST_MINUTES)
+    assert will_coast_to(20.0, 19.5, 3.7, DEFAULT_COAST_MINUTES)
+
+
 async def test_a_radiator_room_stops_calling_while_coasting(
     hass: HomeAssistant, services: Services
 ) -> None:
@@ -1077,11 +1087,12 @@ async def test_a_radiator_room_stops_calling_while_coasting(
     await _run(hass, coordinator)
     assert coordinator.room_decisions["room"].direction == "heat"
 
-    # Warming 3 °C an hour, half a degree short: stored heat does the rest.
+    # Warming about 3.5 °C an hour, half a degree short: ten minutes of
+    # stored heat do the rest.
     trend = coordinator._trends["room"]
     trend.samples.clear()
     now = dt_util.utcnow()
-    for minutes_ago, temp in ((20, 19.5), (10, 20.0)):
+    for minutes_ago, temp in ((20, 19.3), (10, 19.9)):
         trend.add(now - timedelta(minutes=minutes_ago), temp)
     _room_temp(hass, 20.5)
     await _run(hass, coordinator)
