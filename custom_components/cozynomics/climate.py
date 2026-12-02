@@ -32,7 +32,10 @@ import logging
 from typing import Any
 
 from homeassistant.components.climate import (
+    ATTR_HVAC_MODE,
     ATTR_PRESET_MODE,
+    ATTR_TARGET_TEMP_HIGH,
+    ATTR_TARGET_TEMP_LOW,
     ClimateEntity,
     ClimateEntityFeature,
     HVACAction,
@@ -56,6 +59,8 @@ from .const import (
     SOURCE_AC,
     SOURCE_BOILER,
     THERMOSTAT_SOURCE_VIRTUAL,
+    VIRTUAL_THERMOSTAT_DEFAULT_HIGH,
+    VIRTUAL_THERMOSTAT_DEFAULT_LOW,
     VIRTUAL_THERMOSTAT_DEFAULT_TARGET,
     VIRTUAL_THERMOSTAT_MAX_TEMP,
     VIRTUAL_THERMOSTAT_MIN_TEMP,
@@ -63,6 +68,8 @@ from .const import (
     virtual_thermostat_entity_id,
 )
 from .coordinator import CozyNomicsCoordinator
+from .device_control import DeviceControlManager
+from .roomtemp import TemperatureSource, room_max_age, room_sources, room_temperature
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -77,11 +84,22 @@ def _hvac_modes_for_room(room: dict) -> list[HVACMode]:
     offered: "let CozyNomics decide whether this room needs heat or cool
     right now", which is meaningful even for a heat-only room (it just never
     picks cool).
+
+    A room that can cool has two setpoints instead, like a wall thermostat
+    such as the Plugwise Emma: heat up to the low one, cool down to the high
+    one (see `_has_range`). Heat only heats, Cool only cools, and Heat/Cool
+    does both, which is its Auto (the Home app calls it Auto too).
     """
-    modes = [HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO]
-    if room.get("ac_unit_ids"):
-        modes.append(HVACMode.COOL)
-    return modes
+    if _has_range(room):
+        return [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL, HVACMode.HEAT_COOL]
+    return [HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO]
+
+
+def _has_range(room: dict) -> bool:
+    """Rooms that can cool get a heating and a cooling setpoint; rooms that
+    can only heat keep one setpoint, so nobody sets a cooling point that
+    nothing can reach."""
+    return bool(room.get("ac_unit_ids"))
 
 
 def _preset_modes_for_room(room: dict) -> list[str]:
@@ -100,6 +118,19 @@ def _preset_modes_for_room(room: dict) -> list[str]:
     return presets
 
 
+def _closest_mode(mode: HVACMode | None, modes: list[HVACMode]) -> HVACMode:
+    """`mode`, or what comes closest to it among `modes` (auto and
+    heat_cool both mean "heat or cool as needed")."""
+    if mode in modes:
+        return mode
+    for alias in ((HVACMode.HEAT_COOL, HVACMode.AUTO), (HVACMode.AUTO, HVACMode.HEAT_COOL)):
+        if mode == alias[0] and alias[1] in modes:
+            return alias[1]
+    if mode == HVACMode.COOL or mode in (HVACMode.AUTO, HVACMode.HEAT_COOL):
+        return HVACMode.HEAT if HVACMode.HEAT in modes else HVACMode.OFF
+    return HVACMode.OFF
+
+
 class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
     """A climate entity CozyNomics generates and owns for a single room."""
 
@@ -109,9 +140,8 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
     _attr_target_temperature_step = VIRTUAL_THERMOSTAT_STEP
     _attr_min_temp = VIRTUAL_THERMOSTAT_MIN_TEMP
     _attr_max_temp = VIRTUAL_THERMOSTAT_MAX_TEMP
-    _attr_supported_features = (
-        ClimateEntityFeature.TARGET_TEMPERATURE
-        | ClimateEntityFeature.TURN_ON
+    _BASE_FEATURES = (
+        ClimateEntityFeature.TURN_ON
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.PRESET_MODE
     )
@@ -125,10 +155,13 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._attr_unique_id = f"{DOMAIN}_virtual_thermostat_{self._room_id}"
         self._attr_temperature_unit = hass.config.units.temperature_unit
         self._attr_target_temperature = VIRTUAL_THERMOSTAT_DEFAULT_TARGET
+        self._attr_target_temperature_low = VIRTUAL_THERMOSTAT_DEFAULT_LOW
+        self._attr_target_temperature_high = VIRTUAL_THERMOSTAT_DEFAULT_HIGH
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_preset_mode = MODE_AUTO
         self._attr_preset_modes: list[str] = [MODE_AUTO]
-        self._current_temp_entity: str | None = None
+        self._sources: list[TemperatureSource] = []
+        self._max_age = None
         self._remove_temp_tracker = None
         self._attr_hvac_action = HVACAction.OFF
         self.update_room(room, write_state=False)
@@ -142,19 +175,28 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
             model="Virtual thermostat",
         )
 
+        # One setpoint, or a heating and a cooling setpoint (never both, so
+        # the dashboard and the Home app show exactly one kind of dial).
+        self._range = _has_range(room)
+        self._attr_supported_features = self._BASE_FEATURES | (
+            ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+            if self._range
+            else ClimateEntityFeature.TARGET_TEMPERATURE
+        )
         modes = _hvac_modes_for_room(room)
         self._attr_hvac_modes = modes
         if self._attr_hvac_mode not in modes:
-            self._attr_hvac_mode = HVACMode.OFF
+            self._attr_hvac_mode = _closest_mode(self._attr_hvac_mode, modes)
 
         presets = _preset_modes_for_room(room)
         self._attr_preset_modes = presets
         if self._attr_preset_mode not in presets:
             self._attr_preset_mode = MODE_AUTO
 
-        new_source = room.get("current_temp_entity")
-        if new_source != self._current_temp_entity:
-            self._current_temp_entity = new_source
+        self._max_age = room_max_age(room)
+        sources = room_sources(room)
+        if sources != self._sources:
+            self._sources = sources
             self._subscribe_current_temp()
         self._read_current_temp()
 
@@ -166,10 +208,10 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         if self._remove_temp_tracker is not None:
             self._remove_temp_tracker()
             self._remove_temp_tracker = None
-        if self.hass is None or not self._current_temp_entity:
+        if self.hass is None or not self._sources:
             return
         self._remove_temp_tracker = async_track_state_change_event(
-            self.hass, [self._current_temp_entity], self._handle_current_temp_change
+            self.hass, [s.entity for s in self._sources], self._handle_current_temp_change
         )
 
     @callback
@@ -178,16 +220,12 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self.async_write_ha_state()
 
     def _read_current_temp(self) -> None:
-        self._attr_current_temperature = None
-        if not self._current_temp_entity or self.hass is None:
-            return
-        state = self.hass.states.get(self._current_temp_entity)
-        if state is None or state.state in (None, "unknown", "unavailable"):
-            return
-        try:
-            self._attr_current_temperature = float(state.state)
-        except (TypeError, ValueError):
-            self._attr_current_temperature = None
+        """The room's blended temperature (see roomtemp.py)."""
+        self._attr_current_temperature = (
+            room_temperature(self.hass, self._sources, self._max_age)
+            if self.hass is not None
+            else None
+        )
 
     @property
     def hvac_action(self) -> HVACAction:
@@ -197,6 +235,11 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         decision = (
             self._coordinator.room_decisions.get(self._room_id) if self._coordinator else None
         )
+        if decision is not None and decision.pinned_device and self.hass is not None:
+            # Whatever the device someone set by hand is doing.
+            device = self.hass.states.get(decision.pinned_device)
+            action = device.attributes.get("hvac_action") if device else None
+            return HVACAction(action) if action in HVACAction._value2member_map_ else HVACAction.IDLE
         if decision is None or decision.source is None:
             return HVACAction.IDLE
         if decision.direction == DIRECTION_HEAT:
@@ -204,6 +247,13 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         if decision.direction == DIRECTION_COOL:
             return HVACAction.COOLING
         return HVACAction.IDLE
+
+    @callback
+    def _thermostat_changed(self) -> None:
+        """A new target or mode from anywhere but CozyNomics itself ends a
+        manual device override (see overrides.py)."""
+        if self._coordinator is not None:
+            self._coordinator.room_thermostat_changed(self._room_id, self._context)
 
     @callback
     def _request_decision(self) -> None:
@@ -229,14 +279,32 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
 
         last_state = await self.async_get_last_state()
         if last_state is not None:
-            if last_state.state in (m.value for m in self._attr_hvac_modes):
-                self._attr_hvac_mode = HVACMode(last_state.state)
-            last_target = last_state.attributes.get(ATTR_TEMPERATURE)
-            if last_target is not None:
+            if last_state.state in HVACMode._value2member_map_:
+                self._attr_hvac_mode = _closest_mode(
+                    HVACMode(last_state.state), self._attr_hvac_modes
+                )
+            for key, attr in (
+                (ATTR_TARGET_TEMP_LOW, "_attr_target_temperature_low"),
+                (ATTR_TARGET_TEMP_HIGH, "_attr_target_temperature_high"),
+            ):
                 try:
-                    self._attr_target_temperature = float(last_target)
-                except (TypeError, ValueError):
+                    setattr(self, attr, float(last_state.attributes[key]))
+                except (KeyError, TypeError, ValueError):
                     pass
+            try:
+                last_target = float(last_state.attributes[ATTR_TEMPERATURE])
+            except (KeyError, TypeError, ValueError):
+                last_target = None
+            if last_target is not None:
+                self._attr_target_temperature = last_target
+                if self._range:
+                    # Coming from one setpoint: it becomes the edge that
+                    # was in use, so the room keeps what it was set to.
+                    if last_state.state == HVACMode.COOL:
+                        self._attr_target_temperature_high = last_target
+                    else:
+                        self._attr_target_temperature_low = last_target
+                    self._order_range(prefer_low=last_state.state != HVACMode.COOL)
             last_preset = last_state.attributes.get(ATTR_PRESET_MODE)
             if last_preset in self._attr_preset_modes:
                 self._attr_preset_mode = last_preset
@@ -250,14 +318,39 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         await super().async_will_remove_from_hass()
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
+        if (hvac_mode := kwargs.get(ATTR_HVAC_MODE)) is not None:
+            await self.async_set_hvac_mode(HVACMode(hvac_mode))
+        clamp = lambda value: max(self.min_temp, min(self.max_temp, float(value)))  # noqa: E731
         temperature = kwargs.get(ATTR_TEMPERATURE)
-        if temperature is None:
+        low, high = kwargs.get(ATTR_TARGET_TEMP_LOW), kwargs.get(ATTR_TARGET_TEMP_HIGH)
+        if temperature is None and low is None and high is None:
             return
-        self._attr_target_temperature = max(
-            self.min_temp, min(self.max_temp, float(temperature))
-        )
+        if temperature is not None and self._range:
+            # One temperature for a two-setpoint room: the edge its mode uses.
+            if self._attr_hvac_mode == HVACMode.COOL:
+                high = temperature
+            else:
+                low = temperature
+        elif temperature is not None:
+            self._attr_target_temperature = clamp(temperature)
+        if low is not None:
+            self._attr_target_temperature_low = clamp(low)
+        if high is not None:
+            self._attr_target_temperature_high = clamp(high)
+        self._order_range(prefer_low=low is not None)
+        self._thermostat_changed()
         self.async_write_ha_state()
         self._request_decision()
+
+    def _order_range(self, *, prefer_low: bool) -> None:
+        """Never a range that asks for heat and cool at once: the edge just
+        set wins and the other moves along."""
+        if self._attr_target_temperature_low <= self._attr_target_temperature_high:
+            return
+        if prefer_low:
+            self._attr_target_temperature_high = self._attr_target_temperature_low
+        else:
+            self._attr_target_temperature_low = self._attr_target_temperature_high
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         if hvac_mode not in self._attr_hvac_modes:
@@ -266,6 +359,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
                 " is wired up in CozyNomics room settings."
             )
         self._attr_hvac_mode = hvac_mode
+        self._thermostat_changed()
         self.async_write_ha_state()
         self._request_decision()
 
@@ -280,6 +374,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
                 " is wired up in CozyNomics room settings."
             )
         self._attr_preset_mode = preset_mode
+        self._thermostat_changed()
         self.async_write_ha_state()
         self._request_decision()
 
@@ -347,10 +442,14 @@ async def async_setup_entry(
     entry: CozyNomicsConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up virtual thermostats for rooms that ask for one."""
+    """Set up virtual thermostats for rooms that ask for one, and a device
+    control for every device a room uses (see device_control.py)."""
     config = entry.runtime_data.config
     manager = _VirtualThermostatManager(hass, async_add_entities, entry.runtime_data.coordinator)
 
-    manager.sync(config.data)
-    config.add_listener(manager.sync)
-    entry.async_on_unload(lambda: config.remove_listener(manager.sync))
+    devices = DeviceControlManager(hass, async_add_entities)
+
+    for sync in (manager.sync, devices.sync):
+        sync(config.data)
+        config.add_listener(sync)
+        entry.async_on_unload(lambda sync=sync: config.remove_listener(sync))

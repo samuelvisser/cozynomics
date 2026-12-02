@@ -1,0 +1,126 @@
+"""Open windows, heating that doesn't warm a room, and silent sensors."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
+
+from custom_components.cozynomics.coordinator import HeatingCheck
+from custom_components.cozynomics.roomtemp import TemperatureSource, room_temperature
+from custom_components.cozynomics.windows import (
+    RoomWindow,
+    WindowSettings,
+    slope_per_hour,
+)
+
+WINDOW = "binary_sensor.office_window"
+
+
+async def test_window_sensor_delays(hass: HomeAssistant) -> None:
+    settings = WindowSettings(open_delay=30, close_delay=60)
+    room = RoomWindow()
+    hass.states.async_set(WINDOW, "on")
+    t0 = dt_util.utcnow()
+    # Just opened: someone walking through doesn't pause the room.
+    assert room.update(hass, [WINDOW], t0 + timedelta(seconds=10), settings) is None
+    assert room.update(hass, [WINDOW], t0 + timedelta(seconds=31), settings) == "sensor"
+
+    hass.states.async_set(WINDOW, "off")
+    t1 = dt_util.utcnow()
+    # Closed again: paused until the air settles.
+    assert room.update(hass, [WINDOW], t1 + timedelta(seconds=30), settings) == "sensor"
+    assert room.update(hass, [WINDOW], t1 + timedelta(seconds=61), settings) is None
+
+
+async def test_window_open_too_long_heats_again(hass: HomeAssistant) -> None:
+    settings = WindowSettings(open_delay=0, override_minutes=120)
+    room = RoomWindow()
+    hass.states.async_set(WINDOW, "on")
+    t0 = dt_util.utcnow()
+    assert room.update(hass, [WINDOW], t0, settings) == "sensor"
+    assert room.update(hass, [WINDOW], t0 + timedelta(minutes=119), settings) == "sensor"
+    assert room.update(hass, [WINDOW], t0 + timedelta(minutes=121), settings) is None
+
+
+def _feed(room: RoomWindow, start, temps: list[float], step=timedelta(minutes=1)):
+    for i, temp in enumerate(temps):
+        room.add_sample(start + i * step, temp)
+    return start + (len(temps) - 1) * step
+
+
+async def test_temperature_drop_means_an_open_window(hass: HomeAssistant) -> None:
+    settings = WindowSettings(drop_detection=True, drop_rate=3.0, drop_min=1.0, drop_max_minutes=30)
+    room = RoomWindow()
+    t0 = dt_util.utcnow()
+    # 20 °C falling 0.15 °C a minute: 9 °C/h, 1.5 °C in 10 minutes.
+    now = _feed(room, t0, [20 - 0.15 * i for i in range(11)])
+    assert room.update(hass, [], now, settings) == "drop"
+    # The window is closed and the temperature recovers: the pause ends.
+    now = _feed(room, now + timedelta(minutes=1), [18.5 + 0.1 * i for i in range(16)])
+    assert room.update(hass, [], now, settings) is None
+
+
+async def test_drop_pause_has_a_limit(hass: HomeAssistant) -> None:
+    settings = WindowSettings(drop_detection=True, drop_max_minutes=10)
+    room = RoomWindow()
+    t0 = dt_util.utcnow()
+    now = _feed(room, t0, [20 - 0.15 * i for i in range(11)])
+    assert room.update(hass, [], now, settings) == "drop"
+    # Still falling, but the pause has lasted long enough.
+    now = _feed(room, now + timedelta(minutes=1), [18.4 - 0.15 * i for i in range(12)])
+    assert room.update(hass, [], now, settings) is None
+
+
+async def test_rounding_and_cooling_are_not_windows(hass: HomeAssistant) -> None:
+    settings = WindowSettings(drop_detection=True)
+    room = RoomWindow()
+    t0 = dt_util.utcnow()
+    # An AC sensor that reports in 0.5 °C steps ticks down once.
+    now = _feed(room, t0, [20.0] * 7 + [19.5] * 8)
+    assert room.update(hass, [], now, settings) is None
+    # A room being cooled is supposed to get cooler.
+    room = RoomWindow()
+    now = _feed(room, t0, [26 - 0.2 * i for i in range(11)])
+    assert room.update(hass, [], now, settings, cooling=True) is None
+    # Off by default.
+    room = RoomWindow()
+    now = _feed(room, t0, [20 - 0.2 * i for i in range(11)])
+    assert room.update(hass, [], now, WindowSettings()) is None
+
+
+def test_slope() -> None:
+    t0 = dt_util.utcnow()
+    samples = [(t0 + timedelta(minutes=i), 20 - 0.1 * i) for i in range(10)]
+    assert slope_per_hour(samples) == pytest.approx(-6.0)
+    assert slope_per_hour(samples[:1]) is None
+
+
+def test_heating_check() -> None:
+    t0 = dt_util.utcnow()
+    check = HeatingCheck("heat", t0, 18.0)
+    # Not yet due.
+    check, problem = check.problem(t0 + timedelta(minutes=30), 18.1, 60, 0.3)
+    assert problem is None
+    # An hour without getting 0.3 °C warmer.
+    check, problem = check.problem(t0 + timedelta(minutes=61), 18.1, 60, 0.3)
+    assert problem is not None and "not getting warmer" in problem
+    # It warms up: the clock starts again.
+    check, problem = check.problem(t0 + timedelta(minutes=70), 18.4, 60, 0.3)
+    assert problem is None
+    assert check.start == 18.4
+    # Cooling is judged the other way round.
+    cool = HeatingCheck("cool", t0, 26.0)
+    _, problem = cool.problem(t0 + timedelta(minutes=61), 26.5, 60, 0.3)
+    assert problem is not None and "not getting cooler" in problem
+
+
+async def test_silent_sensors_are_left_out(hass: HomeAssistant, freezer) -> None:
+    hass.states.async_set("sensor.ac", "19.5")
+    sources = [TemperatureSource("sensor.ac", 100, -1.5)]
+    assert room_temperature(hass, sources, timedelta(hours=3)) == 18.0
+    freezer.tick(timedelta(hours=4))
+    assert room_temperature(hass, sources, timedelta(hours=3)) is None
+    assert room_temperature(hass, sources) == 18.0

@@ -1,0 +1,158 @@
+"""The CozyNomics page in the sidebar: an overview, not a settings editor.
+
+Settings stay in Home Assistant's own dialogs (the integration's options and
+its room and compressor-group subentries). This page shows, on one screen,
+how the house is set up and what every room is doing and why, with links
+into those dialogs. It reads everything over one websocket subscription that
+pushes a fresh overview after every decision cycle.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict
+from pathlib import Path
+from typing import Any
+
+import voluptuous as vol
+from homeassistant.components import frontend, panel_custom, websocket_api
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.core import HomeAssistant, callback
+
+from .const import DOMAIN, NAME
+from .guard import guard_limit
+
+PANEL_URL_PATH = DOMAIN
+PANEL_ICON = "mdi:home-thermometer"
+PANEL_ELEMENT = "cozynomics-panel"
+STATIC_URL = f"/{DOMAIN}_static"
+PANEL_DIR = Path(__file__).parent / "panel"
+# Busts the browser's cache of the page's script after an update. Read at
+# import, which Home Assistant does outside the event loop.
+VERSION = int((PANEL_DIR / "cozynomics-panel.js").stat().st_mtime)
+
+_DATA_REGISTERED = f"{DOMAIN}_panel"
+
+
+def _entry(hass: HomeAssistant):
+    entries = hass.config_entries.async_loaded_entries(DOMAIN)
+    return entries[0] if entries else None
+
+
+def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
+    """Everything the page shows, as plain JSON."""
+    config = entry.runtime_data.config.data
+    coordinator = entry.runtime_data.coordinator
+    decisions = coordinator.room_decisions
+    boiler = config.get("boiler", {})
+    groups = [g for g in config.get("compressor_groups", []) if not g.get("implicit")]
+    group_of = {ac: g["name"] for g in groups for ac in g.get("ac_entities", [])}
+
+    rooms = []
+    for room in config.get("rooms", []):
+        decision = decisions.get(room["id"])
+        rooms.append(
+            {
+                "id": room["id"],
+                "name": room.get("name"),
+                "mode": room.get("mode"),
+                "thermostat_entity": room.get("thermostat_entity"),
+                "ac_entities": [
+                    {"entity_id": ac, "outdoor_unit": group_of.get(ac)}
+                    for ac in room.get("ac_entities", [])
+                ],
+                "radiator_entities": room.get("radiator_entities", []),
+                "manual_radiator": room.get("manual_radiator", False),
+                "window_entities": room.get("window_entities", []),
+                "temperature_sources": room.get("temperature_sources", []),
+                "radiator_base_opening": room.get("radiator_base_opening"),
+                "boiler_off_above": guard_limit(room, boiler),
+                "decision": asdict(decision) if decision else None,
+            }
+        )
+
+    status = coordinator.boiler_status
+    return {
+        "name": NAME,
+        "entry_id": entry.entry_id,
+        "rooms": rooms,
+        "compressor_groups": [
+            {
+                "id": g["id"],
+                "name": g["name"],
+                "ac_entities": g.get("ac_entities", []),
+                "can_heat": g.get("can_heat", True),
+                "can_cool": g.get("can_cool", True),
+            }
+            for g in groups
+        ],
+        "boiler": {
+            "enabled": bool(boiler.get("enabled")),
+            "strategy": boiler.get("demand_strategy"),
+            "climate_entity": boiler.get("climate_entity"),
+            "flow_entity": boiler.get("flow_entity"),
+            "radiator_base_opening": boiler.get("radiator_base_opening"),
+            "boiler_off_above": boiler.get("boiler_off_above"),
+            **asdict(status),
+        },
+    }
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/overview/subscribe"})
+@websocket_api.require_admin
+@callback
+def ws_subscribe_overview(
+    hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]
+) -> None:
+    entry = _entry(hass)
+    if entry is None:
+        connection.send_error(msg["id"], "not_loaded", f"{NAME} isn't loaded")
+        return
+    coordinator = entry.runtime_data.coordinator
+
+    @callback
+    def push() -> None:
+        connection.send_message(
+            websocket_api.event_message(msg["id"], build_overview(hass, entry))
+        )
+
+    coordinator.add_listener(push)
+    connection.subscriptions[msg["id"]] = lambda: coordinator.remove_listener(push)
+    connection.send_result(msg["id"])
+    push()
+
+
+async def async_register_panel(hass: HomeAssistant) -> None:
+    """Add the page to the sidebar. The files and the websocket command are
+    registered once per Home Assistant run; the sidebar entry comes and goes
+    with the config entry."""
+    if not {"frontend", "http", "websocket_api"} <= hass.config.components:
+        return  # no frontend (tests, headless setups): nothing to show it in
+    data = hass.data.setdefault(_DATA_REGISTERED, {"static": False, "panel": False})
+    if not data["static"]:
+        websocket_api.async_register_command(hass, ws_subscribe_overview)
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(STATIC_URL, str(PANEL_DIR), cache_headers=False)]
+        )
+        data["static"] = True
+    if data["panel"]:
+        return
+    await panel_custom.async_register_panel(
+        hass,
+        frontend_url_path=PANEL_URL_PATH,
+        webcomponent_name=PANEL_ELEMENT,
+        module_url=f"{STATIC_URL}/cozynomics-panel.js?v={VERSION}",
+        sidebar_title=NAME,
+        sidebar_icon=PANEL_ICON,
+        require_admin=True,
+        config={},
+    )
+    data["panel"] = True
+
+
+@callback
+def async_remove_panel(hass: HomeAssistant) -> None:
+    """Take the page out of the sidebar."""
+    data = hass.data.get(_DATA_REGISTERED)
+    if data and data["panel"]:
+        frontend.async_remove_panel(hass, PANEL_URL_PATH)
+        data["panel"] = False

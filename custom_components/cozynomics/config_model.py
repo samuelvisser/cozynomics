@@ -19,15 +19,20 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Iterable, Mapping
+from datetime import date, timedelta
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
+from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from .const import (
+    VALVE_IDLE_MODES,
+    VALVE_IDLE_STANDBY,
     BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
     DEFAULT_BOILER,
+    DEFAULT_CEILING_HEIGHT,
     DEFAULT_GENERAL,
     MODE_AUTO,
     OPT_BOILER,
@@ -40,6 +45,7 @@ from .const import (
     SUBENTRY_ROOM,
     THERMOSTAT_SOURCE_VIRTUAL,
     THERMOSTAT_SOURCES,
+    VALVE_CONTROLS,
     virtual_thermostat_entity_id,
 )
 
@@ -77,6 +83,18 @@ def as_float(value: Any, fallback: float | None = None) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return fallback
+
+
+def as_date(value: Any) -> str | None:
+    """A date as an ISO string, or None when empty or not a date."""
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, str) and value:
+        try:
+            return date.fromisoformat(value[:10]).isoformat()
+        except ValueError:
+            return None
+    return None
 
 
 def as_int(value: Any, fallback: int | None = None) -> int | None:
@@ -128,7 +146,33 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         raw.get("default_window_override_minutes"),
         DEFAULT_GENERAL["default_window_override_minutes"],
     )
+    for key in (
+        "default_window_open_delay",
+        "default_window_close_delay",
+        "default_window_drop_rate",
+        "default_window_drop_min",
+        "default_window_drop_max_minutes",
+        "sensor_max_age_minutes",
+        "heating_check_minutes",
+        "heating_check_rise",
+        "override_window_hours",
+        "heat_source_floor",
+    ):
+        general[key] = as_float(raw.get(key), DEFAULT_GENERAL[key])
+    names = [str(n).strip() for n in raw.get("schedule_presets") or [] if str(n).strip()]
+    general["schedule_presets"] = list(dict.fromkeys(names)) if "schedule_presets" in raw else list(
+        DEFAULT_GENERAL["schedule_presets"]
+    )
+    general["data_trusted_from"] = as_date(raw.get("data_trusted_from"))
+    general["learning_days"] = as_int(raw.get("learning_days"), DEFAULT_GENERAL["learning_days"])
     return general
+
+
+def default_trusted_from(entry: ConfigEntry) -> str:
+    """The first local midnight after the entry was created: from then on,
+    whatever CozyNomics was set up with has been recorded for whole days."""
+    created = dt_util.as_local(getattr(entry, "created_at", None) or dt_util.now())
+    return (created.date() + timedelta(days=1)).isoformat()
 
 
 def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
@@ -148,10 +192,27 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     boiler["demand_strategy"] = (
         strategy if strategy in BOILER_DEMAND_STRATEGIES else DEFAULT_BOILER["demand_strategy"]
     )
-    for key in ("standby_setpoint", "demand_offset", "max_setpoint", "valve_standby_temp"):
+    for key in (
+        "standby_setpoint",
+        "demand_offset",
+        "max_setpoint",
+        "valve_standby_temp",
+        "valve_full_open_below",
+        "valve_min_opening",
+        "flow_setpoint",
+        "min_on_minutes",
+        "min_off_minutes",
+        "flow_refresh_seconds",
+        "radiator_base_opening",
+    ):
         boiler[key] = as_float(raw.get(key), DEFAULT_BOILER[key])
+    boiler["boiler_off_above"] = as_float(raw.get("boiler_off_above"))
+    boiler["away_setpoint"] = as_float(raw.get("away_setpoint"))
+    control = raw.get("valve_control")
+    boiler["valve_control"] = control if control in VALVE_CONTROLS else DEFAULT_BOILER["valve_control"]
     for key in (
         "climate_entity",
+        "flow_entity",
         "flame_entity",
         "water_temp_entity",
         "return_temp_entity",
@@ -196,7 +257,7 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "mode": mode,
         "thermostat_source": thermostat_source,
         "thermostat_entity": thermostat_entity,
-        "current_temp_entity": as_entity(raw.get("current_temp_entity")),
+        **temperature_sources(raw),
         "window_entities": as_entity_list(raw.get("window_entities")),
         "radiator_entities": as_entity_list(raw.get("radiator_entities")),
         # A radiator CozyNomics can't control: a person opens it by hand.
@@ -204,11 +265,67 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         # Feed the room's temperature sensor to radiator valves that accept an
         # external reading, so they regulate on the room, not the radiator.
         "feed_valve_temperature": bool(raw.get("feed_valve_temperature", True)),
+        # None follows the house-wide `valve_control` of the boiler settings.
+        "valve_control": (
+            raw.get("valve_control") if raw.get("valve_control") in VALVE_CONTROLS else None
+        ),
         "ac_entities": as_entity_list(raw.get("ac_entities")),
         # None means "inherit the house-wide default".
         "comfort_band": as_float(raw.get("comfort_band")),
         "window_override_minutes": as_int(raw.get("window_override_minutes")),
+        # None follows the house default (see windows.WindowSettings).
+        "window_open_delay": as_float(raw.get("window_open_delay")),
+        "window_close_delay": as_float(raw.get("window_close_delay")),
+        "window_drop_detection": bool(raw.get("window_drop_detection", False)),
+        # None follows the boiler's `radiator_base_opening`.
+        "radiator_base_opening": as_float(raw.get("radiator_base_opening")),
+        "valve_idle": (
+            raw.get("valve_idle")
+            if raw.get("valve_idle") in VALVE_IDLE_MODES
+            else VALVE_IDLE_STANDBY
+        ),
+        # Manual radiators only; None follows the boiler's `boiler_off_above`.
+        "boiler_off_above": as_float(raw.get("boiler_off_above")),
+        # None follows the house-wide `override_window_hours`.
+        "override_window_hours": as_float(raw.get("override_window_hours")),
+        **room_size(raw),
     }
+
+
+def temperature_sources(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Every reading the room's temperature is blended from (see roomtemp.py).
+
+    Rooms from before 0.3.1 had one `current_temp_entity`; it becomes the
+    only source. `current_temp_entity` stays as the room's main sensor: the
+    first source that counts.
+    """
+    entities = as_entity_list(raw.get("temperature_entities"))
+    if not entities and (single := as_entity(raw.get("current_temp_entity"))):
+        entities = [single]
+    calibration = raw.get("temperature_calibration") or {}
+    sources = [
+        {
+            "entity": entity_id,
+            "weight": as_float((calibration.get(entity_id) or {}).get("weight"), 100.0),
+            "offset": as_float((calibration.get(entity_id) or {}).get("offset"), 0.0),
+        }
+        for entity_id in entities
+    ]
+    main = next((s["entity"] for s in sources if s["weight"] > 0), None)
+    return {"temperature_sources": sources, "current_temp_entity": main}
+
+
+def room_size(raw: Mapping[str, Any]) -> dict[str, float | None]:
+    """How big a room is: what it takes to warm it up or cool it down.
+
+    Floor area is what people know (it's on every floor plan); the volume
+    of air is what heating and cooling actually work on. Without a ceiling
+    height the volume assumes `DEFAULT_CEILING_HEIGHT`.
+    """
+    area = as_float(raw.get("floor_area"))
+    height = as_float(raw.get("ceiling_height"))
+    volume = round(area * (height or DEFAULT_CEILING_HEIGHT), 2) if area else None
+    return {"floor_area": area, "ceiling_height": height, "volume": volume}
 
 
 def normalise_group(group_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | None:
@@ -308,6 +425,10 @@ def build_config(entry: ConfigEntry) -> dict[str, Any]:
         else:
             _LOGGER.debug("Ignoring unknown subentry type %s", subentry.subentry_type)
     _resolve_ac_units(config)
+    for room in config["rooms"]:
+        room["sensor_max_age_minutes"] = config["general"]["sensor_max_age_minutes"]
+    if config["general"]["data_trusted_from"] is None:
+        config["general"]["data_trusted_from"] = default_trusted_from(entry)
     return config
 
 

@@ -1,0 +1,176 @@
+"""Open windows: from window sensors, and from a sudden drop in temperature.
+
+A room pauses while a window is open, so CozyNomics doesn't heat (or cool)
+the street. Two ways to notice it:
+
+  * **Window sensors.** A window counts as open once it has been open for
+    `window_open_delay` seconds (so a door walked through doesn't pause the
+    room), and as closed once every window has been shut for
+    `window_close_delay` seconds (so the air can mix before heating
+    starts again).
+  * **Temperature drop**, for rooms without window sensors (or windows the
+    sensors don't cover). When the room's temperature falls at
+    `window_drop_rate` °C per hour or faster, by at least
+    `window_drop_min` °C, the room is treated as having an open window. It
+    ends when the temperature stops falling, or after
+    `window_drop_max_minutes` at the latest, whichever comes first. Rooms
+    being cooled are left out: there a drop is the point.
+
+Either way a pause ends after `window_override_minutes` (0 = never): a room
+aired all afternoon is heated again rather than left to go cold. While
+paused, radiator valves fall back to their standby temperature, so the room
+stays frost-safe.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+
+from homeassistant.core import HomeAssistant
+
+# States of a window, door or cover entity that mean "open".
+OPEN_STATES = ("on", "open", "opening")
+_NO_DATA = (None, "unknown", "unavailable")
+
+# How far back the temperature drop is judged.
+DROP_SPAN = timedelta(minutes=15)
+# Below this much data the slope says nothing.
+DROP_MIN_SPAN = timedelta(minutes=8)
+
+
+@dataclass(slots=True)
+class WindowSettings:
+    open_delay: float = 30.0  # seconds
+    close_delay: float = 60.0  # seconds
+    override_minutes: int = 0  # 0 = the pause lasts as long as the window is open
+    drop_detection: bool = False
+    drop_rate: float = 3.0  # °C per hour
+    drop_min: float = 1.0  # °C
+    drop_max_minutes: int = 30
+
+    @classmethod
+    def for_room(cls, room: dict[str, Any], general: dict[str, Any]) -> WindowSettings:
+        def pick(key: str, default: Any) -> Any:
+            value = room.get(key)
+            if value is None:
+                value = general.get(f"default_{key}")
+            return default if value is None else value
+
+        return cls(
+            open_delay=float(pick("window_open_delay", cls.open_delay)),
+            close_delay=float(pick("window_close_delay", cls.close_delay)),
+            override_minutes=int(pick("window_override_minutes", cls.override_minutes)),
+            drop_detection=bool(room.get("window_drop_detection", False)),
+            drop_rate=float(pick("window_drop_rate", cls.drop_rate)),
+            drop_min=float(pick("window_drop_min", cls.drop_min)),
+            drop_max_minutes=int(pick("window_drop_max_minutes", cls.drop_max_minutes)),
+        )
+
+
+def slope_per_hour(samples: list[tuple[datetime, float]]) -> float | None:
+    """Least-squares slope of (time, temperature) samples, in °C per hour."""
+    if len(samples) < 2:
+        return None
+    t0 = samples[0][0]
+    xs = [(t - t0).total_seconds() / 3600 for t, _ in samples]
+    ys = [v for _, v in samples]
+    n = len(xs)
+    mean_x, mean_y = sum(xs) / n, sum(ys) / n
+    var = sum((x - mean_x) ** 2 for x in xs)
+    if var == 0:
+        return None
+    return sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys, strict=True)) / var
+
+
+@dataclass
+class RoomWindow:
+    """What one room's windows are doing, across cycles."""
+
+    samples: deque[tuple[datetime, float]] = field(default_factory=lambda: deque(maxlen=120))
+    # When the temperature drop was first seen; None when there is none.
+    drop_since: datetime | None = None
+    # When the current pause began, for `override_minutes`.
+    paused_since: datetime | None = None
+    # Why the room is paused: "sensor", "drop" or None.
+    cause: str | None = None
+
+    def add_sample(self, now: datetime, temperature: float | None) -> None:
+        if temperature is None:
+            return
+        self.samples.append((now, temperature))
+        while self.samples and now - self.samples[0][0] > DROP_SPAN:
+            self.samples.popleft()
+
+    def _sensor_open(
+        self, hass: HomeAssistant, entities: list[str], now: datetime, settings: WindowSettings
+    ) -> bool:
+        states = [s for e in entities if (s := hass.states.get(e)) and s.state not in _NO_DATA]
+        opened = [s for s in states if s.state in OPEN_STATES]
+        if opened:
+            longest = min(s.last_changed for s in opened)
+            if (now - longest).total_seconds() >= settings.open_delay:
+                return True
+            # Only just opened: count it once the delay has passed, but stay
+            # paused if the room was already paused for it.
+            return self.cause == "sensor"
+        if self.cause == "sensor" and states:
+            closed_for = min((now - s.last_changed).total_seconds() for s in states)
+            return closed_for < settings.close_delay
+        return False
+
+    def _drop_open(self, now: datetime, settings: WindowSettings, cooling: bool) -> bool:
+        if not settings.drop_detection or cooling:
+            self.drop_since = None
+            return False
+        samples = list(self.samples)
+        if not samples or samples[-1][0] - samples[0][0] < DROP_MIN_SPAN:
+            return self.drop_since is not None and self._drop_running(now, settings)
+        slope = slope_per_hour(samples)
+        span_h = (samples[-1][0] - samples[0][0]).total_seconds() / 3600
+        falling = slope is not None and slope <= -settings.drop_rate
+        if self.drop_since is None:
+            if falling and -slope * span_h >= settings.drop_min:
+                self.drop_since = now
+                return True
+            return False
+        # Ongoing: until the temperature stops falling, or the time is up.
+        if slope is None or slope >= 0 or not self._drop_running(now, settings):
+            self.drop_since = None
+            return False
+        return True
+
+    def _drop_running(self, now: datetime, settings: WindowSettings) -> bool:
+        assert self.drop_since is not None
+        return now - self.drop_since < timedelta(minutes=settings.drop_max_minutes)
+
+    def update(
+        self,
+        hass: HomeAssistant,
+        entities: list[str],
+        now: datetime,
+        settings: WindowSettings,
+        *,
+        cooling: bool = False,
+    ) -> str | None:
+        """Whether the room should pause now, and why ("sensor" or "drop")."""
+        cause = None
+        if self._sensor_open(hass, entities, now, settings):
+            cause = "sensor"
+        elif self._drop_open(now, settings, cooling):
+            cause = "drop"
+        if cause is None:
+            self.paused_since = None
+        elif self.paused_since is None:
+            self.paused_since = now
+        self.cause = cause
+        if (
+            cause is not None
+            and settings.override_minutes > 0
+            and now - self.paused_since >= timedelta(minutes=settings.override_minutes)
+        ):
+            # Open too long: heat (or cool) again regardless.
+            return None
+        return cause

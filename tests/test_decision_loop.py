@@ -35,6 +35,9 @@ AC = "climate.room_ac"
 VALVE = "climate.room_valve"
 VALVE_INPUT = "number.room_valve_external_temperature_input"
 VALVE_SELECT = "select.room_valve_temperature_sensor_select"
+VALVE_OPENING = "number.room_valve_valve_opening_degree"
+VALVE_CLOSING = "number.room_valve_valve_closing_degree"
+VALVE_PID = "switch.room_valve_smart_temperature_control"
 EMMA = "climate.living_room_thermostat"
 
 
@@ -49,6 +52,7 @@ class Services:
                 ("climate", "set_temperature"),
                 ("number", "set_value"),
                 ("select", "select_option"),
+                ("switch", "turn_off"),
             )
         }
 
@@ -141,7 +145,7 @@ def _valve(hass: HomeAssistant, action: str = "idle", target: float = 12.0) -> N
     )
 
 
-def _register_trvzb(hass: HomeAssistant) -> None:
+def _register_trvzb(hass: HomeAssistant, *, position: bool = False) -> None:
     """A valve shaped like a SONOFF TRVZB in Zigbee2MQTT: a climate entity
     with an external temperature input and a sensor selector on its device."""
     entry = MockConfigEntry(domain="mqtt")
@@ -154,6 +158,15 @@ def _register_trvzb(hass: HomeAssistant) -> None:
         ("climate", "room_valve"),
         ("number", "room_valve_external_temperature_input"),
         ("select", "room_valve_temperature_sensor_select"),
+        *(
+            (
+                ("number", "room_valve_valve_opening_degree"),
+                ("number", "room_valve_valve_closing_degree"),
+                ("switch", "room_valve_smart_temperature_control"),
+            )
+            if position
+            else ()
+        ),
     ):
         registry.async_get_or_create(
             domain,
@@ -165,8 +178,12 @@ def _register_trvzb(hass: HomeAssistant) -> None:
         )
     hass.states.async_set(VALVE_INPUT, "0", {"min": 0, "max": 99.9})
     hass.states.async_set(
-        VALVE_SELECT, "internal", {"options": ["internal", "external", "external_2"]}
+        VALVE_SELECT, "local_temperature", {"options": ["local_temperature", "remote_temperature"]}
     )
+    if position:
+        hass.states.async_set(VALVE_OPENING, "100", {"min": 0, "max": 100})
+        hass.states.async_set(VALVE_CLOSING, "100", {"min": 0, "max": 100})
+        hass.states.async_set(VALVE_PID, "on")
 
 
 @pytest.fixture
@@ -311,7 +328,7 @@ async def test_valve_heats_and_emma_fires(hass: HomeAssistant, services: Service
     assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 21}]
     assert services.to("number.set_value", VALVE_INPUT) == [{"entity_id": VALVE_INPUT, "value": 19.0}]
     assert services.to("select.select_option", VALVE_SELECT) == [
-        {"entity_id": VALVE_SELECT, "option": "external"}
+        {"entity_id": VALVE_SELECT, "option": "remote_temperature"}
     ]
     # Emma raised to its own temperature plus the offset, and never switched mode.
     assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 21.5}]
@@ -324,7 +341,9 @@ async def test_satisfied_room_puts_valve_and_emma_on_standby(
     hass: HomeAssistant, services: Services
 ) -> None:
     _register_trvzb(hass)
-    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler(standby_setpoint=15)
+    )
     _thermostat(hass, 21)
     _room_temp(hass, 21.0)
     _valve(hass, target=21)
@@ -425,3 +444,571 @@ async def test_external_reading_is_not_resent_while_unchanged(
     _room_temp(hass, 19.3)
     await _run(hass, coordinator)
     assert services.to("number.set_value", VALVE_INPUT)[-1]["value"] == 19.3
+
+
+# -- Radiator valves under position control --------------------------------------
+
+
+async def _position_room(hass: HomeAssistant, **room: Any) -> CozyNomicsCoordinator:
+    _register_trvzb(hass, position=True)
+    coordinator = await _coordinator(
+        hass,
+        _room(radiator_entities=[VALVE], **room),
+        boiler=_emma_boiler(valve_control="position"),
+    )
+    _thermostat(hass, 21)
+    _valve(hass)
+    _emma(hass, own=20.0)
+    return coordinator
+
+
+async def test_cold_room_opens_its_valve_fully(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _position_room(hass)
+    _room_temp(hass, 19.0)
+
+    await _run(hass, coordinator)
+
+    assert services.to("switch.turn_off", VALVE_PID) == [{"entity_id": VALVE_PID}]
+    assert services.to("number.set_value", VALVE_OPENING) == []  # already at 100
+    assert services.to("number.set_value", VALVE_CLOSING) == [
+        {"entity_id": VALVE_CLOSING, "value": 0.0}
+    ]
+    assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 35}]
+    assert coordinator.boiler_status.firing is True
+
+
+async def test_valve_opens_less_close_to_the_target(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _position_room(hass)
+    _room_temp(hass, 20.6)  # 0.4 below: 20 % + 80 % x 0.4 = 52 %, rounded to 50 %
+
+    await _run(hass, coordinator)
+
+    assert services.to("number.set_value", VALVE_OPENING) == [
+        {"entity_id": VALVE_OPENING, "value": 50.0}
+    ]
+    assert services.to("number.set_value", VALVE_CLOSING) == [
+        {"entity_id": VALVE_CLOSING, "value": 50.0}
+    ]
+    assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 35}]
+
+
+async def test_warm_room_closes_to_frost_protection(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _position_room(hass)
+    hass.states.async_set(VALVE_OPENING, "40", {"min": 0, "max": 100})
+    hass.states.async_set(VALVE_CLOSING, "60", {"min": 0, "max": 100})
+    _room_temp(hass, 21.5)
+
+    await _run(hass, coordinator)
+
+    # Back to fully open at the standby temperature: shut above it, open below it.
+    assert services.to("number.set_value", VALVE_OPENING) == [
+        {"entity_id": VALVE_OPENING, "value": 100.0}
+    ]
+    assert services.to("number.set_value", VALVE_CLOSING) == [
+        {"entity_id": VALVE_CLOSING, "value": 100.0}
+    ]
+    assert services.to("climate.set_temperature", VALVE) == []  # already at standby
+    assert services.to("climate.set_hvac_mode", VALVE) == []  # never off
+    assert coordinator.boiler_status.firing is False
+
+
+async def test_room_can_keep_its_valves_thermostatic(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _position_room(hass, valve_control="thermostatic")
+    _room_temp(hass, 19.0)
+
+    await _run(hass, coordinator)
+
+    assert services.to("number.set_value", VALVE_OPENING) == []
+    assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 21}]
+
+
+async def test_valve_without_position_control_stays_thermostatic(
+    hass: HomeAssistant, services: Services
+) -> None:
+    _register_trvzb(hass)
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler(valve_control="position")
+    )
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _valve(hass)
+    _emma(hass)
+
+    await _run(hass, coordinator)
+
+    assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 21}]
+
+
+def test_valve_opening_curve() -> None:
+    from custom_components.cozynomics.drivers import valve_opening
+
+    boiler = {"valve_full_open_below": 1.0, "valve_min_opening": 20}
+    assert valve_opening(None, 19, boiler) == 0
+    assert valve_opening(21, None, boiler) == 100
+    assert valve_opening(21, 19, boiler) == 100
+    assert valve_opening(21, 20.5, boiler) == 60
+    assert valve_opening(21, 21, boiler) == 20
+    assert valve_opening(21, 21.3, boiler) == 20  # still held on heat in the band
+
+
+async def test_valve_is_not_fed_its_own_reading(hass: HomeAssistant, services: Services) -> None:
+    """A room measured only by its valve (a bathroom) must not echo the
+    valve's reading back as the external one: it would freeze there."""
+    _register_trvzb(hass)
+    own = "sensor.room_valve_local_temperature"
+    registry = er.async_get(hass)
+    device_id = registry.async_get(VALVE).device_id
+    registry.async_get_or_create(
+        "sensor", "mqtt", "0xtrvzb_local_temperature", suggested_object_id="room_valve_local_temperature",
+        device_id=device_id,
+    )
+    hass.states.async_set(own, "19.0")
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE], current_temp_entity=own), boiler=_emma_boiler()
+    )
+    _thermostat(hass, 21)
+    _valve(hass)
+    _emma(hass)
+
+    await _run(hass, coordinator)
+
+    assert services.to("number.set_value", VALVE_INPUT) == []
+    assert services.to("select.select_option", VALVE_SELECT) == []
+    assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 21}]
+
+
+async def test_emma_returns_to_the_households_setpoint(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """Without a standby setpoint, Emma goes back to what it was set to before
+    demand raised it, and is then left alone."""
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _valve(hass)
+    _emma(hass, own=19.0, target=19.0)
+
+    await _run(hass, coordinator)
+    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 20.5}]
+
+    services.clear()
+    _emma(hass, own=19.5, target=20.5)
+    _room_temp(hass, 21.0)
+    await _run(hass, coordinator)
+    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 19.0}]
+
+    services.clear()
+    _emma(hass, own=19.5, target=18.0)  # the household lowers it later
+    await _run(hass, coordinator)
+    assert services.to("climate.set_temperature", EMMA) == []
+
+
+# -- Radiator plus AC ---------------------------------------------------------------
+
+
+async def _hybrid_room(
+    hass: HomeAssistant, *, position: bool = True, boiler: dict[str, Any] | None = None, **room: Any
+) -> CozyNomicsCoordinator:
+    _register_trvzb(hass, position=position)
+    coordinator = await _coordinator(
+        hass,
+        _room(radiator_entities=[VALVE], ac_entities=[AC], **room),
+        boiler=boiler or _emma_boiler(valve_control="position"),
+    )
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _valve(hass)
+    _ac(hass)
+    _emma(hass, own=20.0)
+    return coordinator
+
+
+async def test_ac_heats_with_a_radiator_base(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _hybrid_room(hass)
+
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "ac"
+    assert decision.radiator_assist == 30
+    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "heat"}]
+    assert services.to("number.set_value", VALVE_OPENING) == [
+        {"entity_id": VALVE_OPENING, "value": 30.0}
+    ]
+    assert coordinator.boiler_status.room_ids == ["room"]
+    assert coordinator.boiler_status.firing is True
+
+
+async def test_room_sets_its_own_radiator_base(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _hybrid_room(hass, radiator_base_opening=0)
+
+    await _run(hass, coordinator)
+
+    assert coordinator.room_decisions["room"].radiator_assist is None
+    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "heat"}]
+    assert coordinator.boiler_status.room_ids == []
+
+
+async def test_thermostatic_valve_base_sits_under_the_target(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(hass, position=False, boiler=_emma_boiler())
+
+    await _run(hass, coordinator)
+
+    assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 20}]
+    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "heat"}]
+
+
+async def test_without_the_ac_the_radiator_heats_alone(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(hass)
+    hass.states.async_set(AC, "unavailable")
+
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "boiler"
+    assert decision.radiator_assist is None
+    assert services.to("number.set_value", VALVE_OPENING) == []  # fully open, already at 100
+
+
+# -- Boiler guard -------------------------------------------------------------------
+
+GUARD = "sensor.living_room_temperature"
+
+
+async def _guarded(hass: HomeAssistant, **living: Any) -> CozyNomicsCoordinator:
+    """The hybrid room, plus a living room with a manual radiator."""
+    _register_trvzb(hass, position=True)
+    coordinator = await _coordinator(
+        hass,
+        _room(radiator_entities=[VALVE], ac_entities=[AC]),
+        _room(
+            room_id="living",
+            name="Living room",
+            mode="off",
+            manual_radiator=True,
+            current_temp_entity=GUARD,
+            **living,
+        ),
+        boiler=_emma_boiler(valve_control="position", boiler_off_above=21),
+    )
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _valve(hass)
+    _ac(hass)
+    _emma(hass, own=21.4, target=15)  # the Emma's own room doesn't call
+    hass.states.async_set(GUARD, "21.4")
+    return coordinator
+
+
+async def test_warm_manual_radiator_room_keeps_the_boiler_off(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _guarded(hass)
+
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "ac"
+    assert decision.radiator_assist is None
+    assert "Living room is 21.4°C, above 21.0°C" in decision.note
+    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "heat"}]
+    assert services.to("climate.set_temperature", EMMA) == []
+    assert coordinator.boiler_status.firing is False
+    assert coordinator.boiler_status.guard
+
+    # Still on just under the limit; released 0.3 below it.
+    hass.states.async_set(GUARD, "20.9")
+    await _run(hass, coordinator)
+    assert coordinator.boiler_guard is not None
+    hass.states.async_set(GUARD, "20.7")
+    await _run(hass, coordinator)
+    assert coordinator.boiler_guard is None
+    assert coordinator.room_decisions["room"].radiator_assist == 30
+
+
+async def test_room_sets_its_own_boiler_limit(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _guarded(hass, boiler_off_above=22)
+
+    await _run(hass, coordinator)
+
+    assert coordinator.boiler_guard is None
+
+
+async def test_controlled_radiators_lift_the_guard(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _guarded(hass)
+    room = next(r for r in coordinator._config.data["rooms"] if r["id"] == "living")
+    room["manual_radiator"] = False
+
+    await _run(hass, coordinator)
+
+    assert coordinator.boiler_guard is None
+
+
+async def test_guard_gives_way_to_the_emmas_own_call(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _guarded(hass)
+    _emma(hass, own=21.4, target=22)  # the Emma wants heat for its own room
+
+    await _run(hass, coordinator)
+
+    assert coordinator.boiler_guard is None
+    assert coordinator.room_decisions["room"].radiator_assist == 30
+
+
+# -- Valves while no heat is needed -------------------------------------------------
+
+
+async def test_room_can_switch_its_valves_off(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _position_room(hass, valve_idle="off")
+    _room_temp(hass, 21.5)
+
+    await _run(hass, coordinator)
+
+    assert services.to("climate.set_hvac_mode", VALVE) == [{"entity_id": VALVE, "hvac_mode": "off"}]
+    assert services.to("number.set_value", VALVE_OPENING) == []
+
+    # Needs heat again: back on and open.
+    services.clear()
+    hass.states.async_set(VALVE, "off", {"temperature": 12, "min_temp": 4, "max_temp": 35})
+    _room_temp(hass, 19.0)
+    await _run(hass, coordinator)
+    assert services.to("climate.set_hvac_mode", VALVE) == [{"entity_id": VALVE, "hvac_mode": "heat"}]
+
+
+# -- Heat/cool range ------------------------------------------------------------------
+
+
+async def test_range_heats_below_and_cools_above(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
+    hass.states.async_set(
+        THERMOSTAT, "heat_cool", {"target_temp_low": 19, "target_temp_high": 25}
+    )
+    _ac(hass)
+
+    _room_temp(hass, 22.0)  # in between: nothing
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].direction is None
+    assert services.to("climate.set_hvac_mode", AC) == []
+
+    _room_temp(hass, 18.0)
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert (decision.direction, decision.target) == ("heat", 19)
+    assert services.to("climate.set_hvac_mode", AC)[-1]["hvac_mode"] == "heat"
+
+    _room_temp(hass, 26.0)
+    await _run(hass, coordinator)  # lets go of heat first, never straight to cool
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert (decision.direction, decision.target) == ("cool", 25)
+    assert services.to("climate.set_hvac_mode", AC)[-1]["hvac_mode"] == "cool"
+
+
+# -- Away and the boiler's own thermostat -----------------------------------------------
+
+
+async def test_away_stops_every_room_and_lowers_the_emma(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(
+        hass, boiler=_emma_boiler(valve_control="position", away_setpoint=12)
+    )
+    _emma(hass, own=20.0, target=19)
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].source == "ac"
+    services.clear()
+    _ac(hass, mode="heat")
+
+    previous = await coordinator.async_set_away(True)
+    await hass.async_block_till_done()
+
+    assert previous == 19
+    assert coordinator.room_decisions["room"].source is None
+    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 12.0}]
+    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
+
+    services.clear()
+    _emma(hass, own=20.0, target=12)  # the Emma took the away setpoint
+    await coordinator.async_set_away(False, previous)
+    await hass.async_block_till_done()
+    # Given back first; then the room's radiator base raises it as usual.
+    assert services.to("climate.set_temperature", EMMA)[0] == {"entity_id": EMMA, "temperature": 19.0}
+    assert coordinator.room_decisions["room"].source == "ac"
+
+
+async def test_away_lowers_a_range_only_emma(hass: HomeAssistant, services: Services) -> None:
+    """The Zigbee2MQTT Emma only takes a range: Away moves its heating edge."""
+    coordinator = await _hybrid_room(
+        hass, boiler=_emma_boiler(valve_control="position", away_setpoint=12)
+    )
+    hass.states.async_set(
+        EMMA,
+        "heat",
+        {
+            "target_temp_low": 19,
+            "target_temp_high": 26,
+            "current_temperature": 20,
+            "min_temp": 5,
+            "max_temp": 30,
+            "target_temp_step": 0.5,
+            "supported_features": 386,
+        },
+    )
+    await _run(hass, coordinator)
+    services.clear()
+
+    previous = await coordinator.async_set_away(True)
+    await hass.async_block_till_done()
+
+    assert previous == 19
+    assert services.to("climate.set_temperature", EMMA) == [
+        {"entity_id": EMMA, "target_temp_low": 12.0, "target_temp_high": 26.0}
+    ]
+    assert coordinator.room_decisions["room"].source is None
+
+
+async def test_away_beats_schedules_and_automations(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """While away, a schedule that raises the Emma, turns an AC on or sets
+    a room's target changes nothing; the Emma's new setpoint is the one
+    given back when Away ends."""
+    coordinator = await _hybrid_room(
+        hass, boiler=_emma_boiler(valve_control="position", away_setpoint=12)
+    )
+    _emma(hass, own=20.0, target=19)
+    await _run(hass, coordinator)
+    await coordinator.async_set_away(True)
+    _emma(hass, own=20.0, target=12)
+    await hass.async_block_till_done()
+    services.clear()
+
+    # A schedule: the Emma up to 20, the AC on, the room's target to 23.
+    _emma(hass, own=20.0, target=20)
+    _ac(hass, mode="heat", target=23)
+    _thermostat(hass, 23)
+    await hass.async_block_till_done()
+    await _run(hass, coordinator)
+
+    assert coordinator.overrides == {}
+    assert coordinator.room_decisions["room"].source is None
+    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 12.0}]
+    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
+    assert coordinator.away_restore == 20
+
+    services.clear()
+    _emma(hass, own=20.0, target=12)
+    await coordinator.async_set_away(False)
+    await hass.async_block_till_done()
+    assert services.to("climate.set_temperature", EMMA)[0] == {"entity_id": EMMA, "temperature": 20.0}
+
+
+async def test_emma_off_keeps_the_boiler_off(hass: HomeAssistant, services: Services) -> None:
+    flow = "number.living_room_thermostat_external_heat_demand"
+    hass.states.async_set(flow, "0", {"min": 0, "max": 90})
+    coordinator = await _hybrid_room(
+        hass,
+        boiler=_emma_boiler(
+            valve_control="position", demand_strategy="flow_setpoint", flow_entity=flow
+        ),
+    )
+    _emma(hass, mode="off")
+
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "ac"
+    assert decision.radiator_assist is None
+    assert services.to("number.set_value", flow) == []
+
+
+# -- House heat source ------------------------------------------------------------------
+
+
+async def test_ac_only_heats_with_the_ac_and_lowers_the_emma(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(
+        hass, boiler=_emma_boiler(valve_control="position", away_setpoint=12)
+    )
+    _emma(hass, own=20.0, target=19)
+    await _run(hass, coordinator)
+    services.clear()
+
+    await coordinator.async_set_heat_source("ac_only")
+    await hass.async_block_till_done()
+    decision = coordinator.room_decisions["room"]
+    assert (decision.source, decision.radiator_assist) == ("ac", None)
+    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 12.0}]
+
+    services.clear()
+    _emma(hass, own=20.0, target=12)
+    await coordinator.async_set_heat_source("auto")
+    await hass.async_block_till_done()
+    assert services.to("climate.set_temperature", EMMA)[0] == {"entity_id": EMMA, "temperature": 19.0}
+    assert coordinator.room_decisions["room"].radiator_assist == 30
+
+
+async def test_boiler_only_heats_with_the_radiator_and_keeps_acs_off(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(hass)
+    _ac(hass, mode="heat")  # switched on by something else
+    await coordinator.async_set_heat_source("boiler_only")
+    await hass.async_block_till_done()
+    assert coordinator.room_decisions["room"].source == "boiler"
+    assert services.to("climate.set_hvac_mode", AC)[-1] == {"entity_id": AC, "hvac_mode": "off"}
+
+
+async def test_a_cold_room_sets_the_house_heat_source_aside(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(hass)
+    _room_temp(hass, 15.0)  # below the 16 °C floor
+    await coordinator.async_set_heat_source("boiler_only")
+    await hass.async_block_till_done()
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "ac" and decision.radiator_assist == 30
+    assert "set aside" in decision.note
+
+
+async def test_away_beats_the_house_heat_source(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _hybrid_room(hass)
+    await coordinator.async_set_heat_source("boiler_only")
+    await coordinator.async_set_away(True)
+    await hass.async_block_till_done()
+    assert coordinator.room_decisions["room"].source is None
+
+
+async def test_manual_radiator_rooms_work_with_every_house_heat_source(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A room without valves (a manual radiator and an AC) follows the
+    house heat source like any other room."""
+    coordinator = await _coordinator(
+        hass, _room(ac_entities=[AC], manual_radiator=True), boiler=_emma_boiler()
+    )
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _ac(hass)
+    _emma(hass, own=20.0)
+
+    await coordinator.async_set_heat_source("boiler_only")
+    await hass.async_block_till_done()
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "boiler" and decision.manual_radiator_needed
+
+    await coordinator.async_set_heat_source("ac_only")
+    await hass.async_block_till_done()
+    assert coordinator.room_decisions["room"].source == "ac"
+
+    await coordinator.async_set_away(True)
+    await hass.async_block_till_done()
+    assert coordinator.room_decisions["room"].source is None

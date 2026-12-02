@@ -16,7 +16,11 @@ import logging
 import re
 from typing import Any
 
-from homeassistant.const import ATTR_DEVICE_CLASS, ATTR_FRIENDLY_NAME, ATTR_UNIT_OF_MEASUREMENT
+from homeassistant.const import (
+    ATTR_DEVICE_CLASS,
+    ATTR_FRIENDLY_NAME,
+    ATTR_UNIT_OF_MEASUREMENT,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
@@ -62,6 +66,10 @@ _GAS_UNITS = {"m³", "m3", "ft³", "CCF", "MJ"}
 
 _RADIATOR_HINTS = ("radiator", "trv", "valve", "thermostatic", "knob", "heater", "rad ")
 _AC_HINTS = ("ac", "aircon", "air con", "airco", "split", "heat pump", "heatpump", "hvac", "climate")
+_WALL_THERMOSTAT_HINTS = ("thermostat", "emma", "tado")
+# The setpoint hints include "thermostat", which also names a wall
+# thermostat's own temperature sensor.
+_ROOM_TEMP_HINTS = ("thermostat temperature", "thermostat_temperature", "room temp")
 _SETPOINT_HINTS = ("setpoint", "set point", "target", "thermostat", "desired", "wanted")
 _OUTSIDE_HINTS = ("outside", "outdoor", "buiten", "external", "ambient", "weather")
 
@@ -159,8 +167,11 @@ def _classify(hass: HomeAssistant, entity_id: str) -> list[tuple[str, int, str]]
     # --- What the room actually measures ---------------------------------
     if domain == "sensor" and (device_class == "temperature" or unit in _TEMP_UNITS):
         outside = hint(_OUTSIDE_HINTS)
+        # A sensor that records a setpoint (a wrapper kept for statistics)
+        # says what someone wants, not what the room is.
+        setpoint = hint(_SETPOINT_HINTS) and not hint(_ROOM_TEMP_HINTS)
         hits.append(
-            (ROLE_CURRENT_TEMP, 45 if outside else 90, "Temperature sensor")
+            (ROLE_CURRENT_TEMP, 45 if outside or setpoint else 90, "Temperature sensor")
         )
         if outside:
             hits.append((ROLE_OUTSIDE_TEMP, 90, "Reads outdoor temperature"))
@@ -178,7 +189,9 @@ def _classify(hass: HomeAssistant, entity_id: str) -> list[tuple[str, int, str]]
         hits.append((ROLE_WINDOW, 50, "Cover reports open/closed"))
 
     # --- Radiators / TRVs -------------------------------------------------
-    if domain in ("climate", "valve", "number", "switch"):
+    # Only the valve's climate entity: its switches and numbers (child lock,
+    # opening degree) share the valve's name but aren't radiators.
+    if domain == "climate":
         if hint(_RADIATOR_HINTS):
             hits.append((ROLE_RADIATOR, 85, "Name suggests a radiator or valve"))
         elif domain == "climate":
@@ -189,7 +202,9 @@ def _classify(hass: HomeAssistant, entity_id: str) -> list[tuple[str, int, str]]
     # --- AC ---------------------------------------------------------------
     if domain == "climate":
         hvac_modes = _attr(hass, entity_id, "hvac_modes") or []
-        if "cool" in hvac_modes:
+        if hint(_WALL_THERMOSTAT_HINTS):
+            pass  # a wall thermostat (Plugwise Emma lists cool too) is not an AC
+        elif "cool" in hvac_modes:
             hits.append((ROLE_AC, 90, "Climate entity that can cool"))
         elif hint(_AC_HINTS):
             hits.append((ROLE_AC, 70, "Name suggests an AC unit"))

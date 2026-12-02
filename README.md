@@ -23,7 +23,7 @@ The architecture behind this, and the steps still to come, are in
 
 | Area | Status |
 |---|---|
-| Setup through a normal config flow; no custom panel | ✅ |
+| Setup through a normal config flow; settings in Home Assistant's own dialogs | ✅ |
 | Rooms and compressor groups as subentries, added under the integration's page | ✅ |
 | Room devices pre-filled from the room's areas | ✅ |
 | Energy, prices, weather and boiler in the integration's options | ✅ |
@@ -34,14 +34,27 @@ The architecture behind this, and the steps still to come, are in
 | Decision loop: comfort band, source routing, compressor arbitration, drivers | ✅ |
 | Logbook "triggered by CozyNomics" reasoning | ✅ |
 | HomeKit-safe room thermostats: mode and target only, no fan, live `hvac_action` | ✅ 0.3 |
+| Heat/cool range on room thermostats (heating and cooling setpoints) | ✅ 0.3.1 |
 | AC held at target while it serves a room; released once, then left alone | ✅ 0.3 |
 | Smart radiator valves, fed the room's temperature (SONOFF TRVZB and others) | ✅ 0.3 |
+| Radiator valves opened by percentage, room by room (position control) | ✅ 0.3.1 |
 | Boiler demand through a wall thermostat's setpoint (Plugwise Emma) | ✅ 0.3 |
 | Decision-loop tests | ✅ 0.3 |
+| Learns from history Home Assistant already has, then from its own data | ✅ 0.3.1 |
+| Room temperature blended from all the room's sensors, calibrated per sensor | ✅ 0.3.1 |
+| A device changed by hand serves its room alone until the room's next target | ✅ 0.3.1 |
+| HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
+| Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
+| Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
+| Boiler flow temperature (Plugwise External Control), with minimum on/off times | ✅ 0.3.1 |
+| Radiator base under the AC: both heat a room together, the AC first | ✅ 0.3.1 |
+| Boiler guard: no boiler heat while a room with a manual radiator is warm enough | ✅ 0.3.1 |
+| Sidebar overview page: every room's setup and decision on one screen | ✅ 0.3.1 |
+| Away switch: everything off, boiler thermostat lowered, restored afterwards | ✅ 0.3.1 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
-| Cost model and combined boiler base + AC top-up plan | ⏳ step 5 |
+| Cost model, tuning the radiator base and the AC top-up by price | ⏳ step 5 |
 | Learning boiler efficiency and AC COP from history | ⏳ step 6 |
 | Blueprints (room schedule, presence, radiator notifications) and an ESPHome thermostat example | ⏳ step 7 |
 
@@ -76,6 +89,79 @@ areas (an open-plan kitchen and living room), or none.
    `climate`, `number` or `input_number` entity, such as an ESP32 display.
 4. Tick **Has a radiator that must be opened by hand** for a radiator that
    isn't smart yet.
+5. If you picked more than one temperature sensor, the last form calibrates
+   them (see below).
+
+### The room's temperature
+
+A room can have several thermometers: a wall sensor, the AC's own sensor, a
+radiator valve's sensor. Pick all of them under **Temperature sensors**
+(sensors and climate entities both work; for a climate entity its current
+temperature is used). The **Calibrate** form then shows what each reads now,
+and asks for each:
+
+- **Weight**: its share of the room's temperature. 0 keeps it out of the
+  average (handy for a valve that sits next to a hot radiator).
+- **Correction**: added to its reading. If a sensor reads 18.6 °C while the
+  room is 18.0 °C, enter −0.6.
+
+The result is `sensor.cozynomics_<room>_temperature`, which the room's
+thermostat shows and the decision loop works with. Its attributes list every
+source with its reading, weight and correction. Unavailable sensors are left
+out until they come back.
+
+### Changing a device by hand
+
+You can still change an AC or a radiator valve directly, from a dashboard,
+the AC's remote or the valve's knob. CozyNomics notices, and:
+
+- the room's thermostat takes that device's mode and target, so it always
+  shows what is happening;
+- that device alone serves the room until the room's thermostat gets a new
+  target from anywhere else (a schedule, the Home app, a dashboard), or the
+  room is switched off. Then CozyNomics is in charge again.
+
+The room's reasoning sensor says when a room is following a device set by
+hand.
+
+### Device controls
+
+Every AC and radiator valve a room uses also gets a plain thermostat of its
+own, `climate.cozynomics_<device>` (for `climate.office_ac`:
+`climate.cozynomics_office_ac`). It shows the device's mode, target, current
+temperature and action, and offers only off, heat, cool, heat/cool and auto
+and a target temperature: no fan, no swing, no dry. That makes it safe to
+share with HomeKit in place of the device's own entity. A change made through
+it is a change by hand, as described above.
+
+### Open windows
+
+A room pauses while a window is open, and its valves fall back to their
+standby temperature, so it stays frost-safe. Two ways to notice:
+
+- **Window sensors** (Window and door sensors in the room). A window counts
+  as open after it has been open for 30 s, so walking through a door doesn't
+  pause the room. Heating resumes once every window has been shut for 60 s.
+- **A sudden temperature drop**, for rooms without sensors: tick **Detect
+  open windows from a temperature drop**. Falling at 3 °C per hour or faster,
+  by at least 1 °C over the last 15 minutes, pauses the room until the
+  temperature stops falling, or for 30 minutes at most. Rooms being cooled
+  are left out.
+
+After a window has been open for 2 hours the room is heated again anyway. All
+of these are house-wide settings under **Open windows** in the options; the
+delays and the 2 hours can also be set per room.
+
+### Safety checks
+
+- **Silent sensors.** A temperature sensor that hasn't reported for 3 hours
+  is left out of its room's temperature, so a sensor with a flat battery
+  can't keep a room heating on its last reading. With no sensor left, the
+  room stops calling and its valves go to standby.
+- **Heating that doesn't warm the room.** A room that is heated (or cooled)
+  for an hour without getting 0.3 °C warmer (or cooler) is flagged: its
+  attention sensor turns on and its reasoning says what's wrong. Nothing is
+  switched off for it. Both numbers are in the options.
 
 To change a room later, open it from the integration page and choose
 **Reconfigure**. Changes apply right away, without a restart.
@@ -104,6 +190,12 @@ auto) and a target temperature, and nothing else. It has no fan mode or swing,
 so the Home app has no fan to switch on by accident. Its `hvac_action` shows
 whether CozyNomics is heating or cooling the room right now.
 
+A room with an AC has two setpoints, like a Plugwise Emma: a heating
+setpoint and a cooling setpoint, always shown together. **Heat** heats up to
+the heating setpoint, **Cool** cools down to the cooling setpoint, and
+**Heat/Cool** does both, with nothing running in between (the Home app calls
+it Auto). A room that can only heat keeps one setpoint, with Heat and Auto.
+
 In the HomeKit Bridge options, include the room thermostats and leave out the
 AC units' own climate entities. Keep the AC units' fan, vane and night mode
 entities in the bridge if you want those in the Home app.
@@ -127,6 +219,20 @@ the boiler's demand strategy:
 The thermostat's own room is heated whenever the boiler fires, so give that
 room a radiator valve too, or the highest setpoint is what bounds it.
 
+### Boilers with a flow temperature input (Plugwise External Control, OpenTherm)
+
+With **Set the boiler's flow temperature**, CozyNomics writes a flow
+temperature (55 °C by default) to a number entity while rooms need heat, and 0
+when they don't. On a Plugwise Emma or Anna with External Control that number
+is `number.<thermostat>_external_heat_demand`. 0 hands the boiler back to the
+thermostat, and so does a value that isn't rewritten in time (900 s by
+default on the thermostat), so if CozyNomics stops, the thermostat heats the
+house on its own again. CozyNomics rewrites it every 5 minutes. External
+Control switches off the thermostat's own anti-cycling, so CozyNomics keeps
+the burner on and off for at least 10 minutes each. The thermostat's own
+setpoint is left alone; switching to this strategy from **Raise the
+thermostat's setpoint** puts back the setpoint it had.
+
 ### Radiator valves
 
 Add a room's valves under **Smart radiators**. While the room needs boiler heat
@@ -137,25 +243,234 @@ stops. A valve heating on its own also makes the boiler fire.
 A valve's own sensor sits next to the radiator and reads warm. Valves that
 accept an external reading get the room's temperature sensor instead (turn
 this off per room under Advanced). Supported today: SONOFF TRVZB in
-Zigbee2MQTT. Adding another valve family is one entry in
-`valves.EXTERNAL_SENSOR_PROFILES`.
+Zigbee2MQTT.
 
-### Data reference date
+**Position control.** Set **How radiator valves are driven** (boiler
+settings, or per room under Advanced) to *Position*, and CozyNomics decides how
+far each valve opens instead of letting it regulate itself. A room that needs
+heat opens its valves in proportion to how far it is below its target: fully
+open 1 °C below (**Fully open at**), never less than 20 % while it calls
+(**Smallest opening**), in steps of 5 %. A room that doesn't need heat closes
+its valves, so the boiler can heat a single room while the rest stay shut.
+An open valve's own regulation (`smart_temperature_control`) is switched
+off, its setpoint is pushed to its maximum so it keeps calling, and its
+opening and closing degree both hold the chosen opening; a
+closed one goes back to the standby temperature at full opening, so it is
+shut above 12 °C and still protects the room below it, also if CozyNomics
+stops. Valves that can't take a position stay thermostatic.
 
-From **1 December 2026** on, Home Assistant records everything CozyNomics
-needs in long-term statistics (boiler, gas split between heating and hot
-water, AC setpoints and modes, tariffs, weather). Data from that date counts as
-accurate. It is `DATA_REFERENCE_DATE` in `const.py`.
+**Valves off instead of standby.** A room that is aired all the time (a
+bathroom with its window open, say) wastes heat at standby. Set **Radiator
+valves while no heat is needed** (room, Advanced) to *Off*, and its valves
+switch off whenever the room needs no heat, and back on when it does. Off
+has no frost protection.
 
-Older data has gaps. Until **1 June 2027** (`LEGACY_DATA_SUNSET`) CozyNomics may
-still use it, but only through the workarounds in `legacy_data/`. From then on
-it uses only data from the reference date onward. Until then, older data counts
-for less: at most half as much as accurate data on the reference date, falling
-to nothing by the sunset, and falling faster wherever accurate data already
-covers what is being estimated (`history.sample_weight`). From the sunset on,
-`legacy_data/` and every
-import of it are deleted, and `tests/test_data_reference.py` fails until they
-are. All history reads go through `history.py`, which applies this rule.
+Adding another valve family is one entry in
+`valves.EXTERNAL_SENSOR_PROFILES` or `valves.POSITION_PROFILES`.
+
+### Radiator and AC together
+
+In Auto, a room with both an AC and controlled radiator valves is heated by
+both. The AC heats to the target, because it's the cheaper source (a heat
+pump gives 3 to 4 kWh of heat per kWh of electricity). The valves are held
+at **Radiator base under the AC** (30 % by default, boiler settings, or per
+room under Advanced) while the room calls, so the radiator adds a base of
+warmth that lingers after the AC stops, which feels better than the AC alone.
+Valves that can't take a position are set 1 °C under the target instead.
+Set the base to 0 for AC only.
+
+When the AC can't heat (offline, or its outdoor unit is cooling for another
+room), the radiator heats the room on its own, as before. A room without an
+AC uses its radiator; a room without radiators uses its AC.
+
+### Boiler guard
+
+A boiler heats every radiator whose valve is open, not only the ones
+CozyNomics controls, so firing it for one room also heats rooms whose
+radiators can't be shut yet (a **manual radiator**). **Keep the boiler off
+above** (boiler settings, or per room under Advanced) stops that from
+overheating them: while a room with a manual radiator is warmer than this,
+CozyNomics doesn't ask the boiler for heat, and rooms that still need heat
+use their AC. It stops applying to a room once its radiators are controlled
+(manual radiator switched off). The boiler's own thermostat still wins: when
+it calls for heat for its own room, the boiler fires anyway. The guard lifts
+once the room is 0.3 °C under the limit. The boiler status sensor's `guard`
+attribute says why the boiler is held off.
+
+### Schedules, presets and changes by hand
+
+A schedule (the Scheduler integration, an automation) doesn't write a room's
+thermostat. It writes the room's **Scheduled temperature**
+(`number.cozynomics_<room>_scheduled_temperature`, plus
+`..._scheduled_cooling_temperature` for rooms with an AC), or picks a preset
+with **Scheduled preset** (`select.cozynomics_<room>_scheduled_preset`). That
+way CozyNomics can tell a schedule from a person.
+
+**Presets** are named in the house settings (Defaults → Presets; Comfort, Eco
+and Sleep to start with). Each room has its own temperatures for them, on the
+room's device page (`number.cozynomics_<room>_comfort_temperature`, ...).
+Changing the temperature of the preset a room is on moves the room along.
+
+**Changes by hand** (on the room's thermostat, or on one of its devices) hold
+until the next schedule change. A change made shortly before a schedule change
+(**Hand changes before a schedule change**, 2 hours by default, per room in
+its advanced settings) also holds through that next block, and ends at the
+change after it. A device changed by hand stays the room's only device for as
+long. Away holds every schedule back; when it ends, each room takes what its
+schedule asks for at that moment.
+
+### Heat source for the whole house
+
+`select.cozynomics_heat_source` picks which source may heat the house:
+**Auto** (each room chooses, as usual), **AC only** or **Boiler only**. Use
+it to compare real costs on test days, or while a boiler or an AC is broken.
+It beats each room's own mode and preset; Away still beats it, and changes
+by hand keep working.
+
+* **AC only**: rooms heat with their AC, the boiler gets no demand, valves
+  go to their idle state, and the boiler's own thermostat is lowered to
+  **Thermostat while away**, as with Away, and given back afterwards. Rooms
+  without an AC get no heat.
+* **Boiler only**: rooms heat with their radiators, without the AC base, and
+  every AC is held off. The boiler guard for manual radiators is set aside.
+
+A room colder than **Lowest temperature with one heat source** (16 °C by
+default), or whose chosen source is unavailable, goes back to choosing for
+itself until that changes; its status says why. The select's history is the
+record of which days ran on what.
+
+### Away
+
+`switch.cozynomics_away` stops all heating and cooling in one go, for
+leaving the house. Every room stops: its ACs go off and its radiator valves go
+to their idle state (frost standby, unless the room switches them off). The
+boiler's own thermostat goes down to **Thermostat while away** (boiler
+settings, empty leaves it alone), so a wall thermostat like a Plugwise Emma
+doesn't keep heating its own room. Switching Away off gives that thermostat
+back its setpoint and the rooms carry on. Away survives a restart. Share it
+with HomeKit to have it in the Home app.
+
+Away beats every schedule and automation. Room targets set while away wait
+until it ends. An AC that something switches on goes back off at the next
+cycle, and CozyNomics doesn't follow it the way it follows a change by hand.
+If a schedule raises the boiler's thermostat, it goes back down, and that new
+setpoint is the one given back when Away ends.
+
+With **Set the boiler's flow temperature**, switching the boiler's own
+thermostat off also keeps CozyNomics from using the boiler: rooms that need
+heat use their AC.
+
+### The CozyNomics page
+
+CozyNomics adds a page to the sidebar (admins only) with every room on one
+screen: its temperature and target, what heats or cools it and why, and how
+it is set up (thermostat, ACs and their outdoor unit, radiators, windows,
+temperature sensors). Below that the boiler and the outdoor units. Tap a
+device to open it; settings stay in Home Assistant's own dialogs, which
+**Settings** on the page opens.
+
+### Learning from history
+
+CozyNomics is useful straight after install and gets more accurate on its own.
+
+Every install has a **trusted-from** date: from then on, the sensors
+CozyNomics uses are set up and recorded, so their data counts fully. It
+defaults to the day after you add CozyNomics; set it under **Configure →
+House-wide settings → Learning from history**, for example to the day you
+finished adding the sensors below.
+
+Before that date, the `backfill` package uses whatever Home Assistant already
+has, best source first, hour by hour:
+
+1. the entity's own long-term statistics (kept forever for any sensor with a
+   state class),
+2. its recorded states (as far back as the recorder keeps them),
+3. a stand-in entity, such as the weather entity's temperature for an outdoor
+   sensor that did not exist yet.
+
+Backfilled data never counts for more than half of a trusted sample (less for
+a recorded state or a stand-in). Its weight fades to nothing over the
+**learning period** (182 days by default), and faster wherever trusted data
+already covers what is being estimated. Once the period is over CozyNomics
+uses only its own trusted data; nothing has to be removed by hand. The
+**Learning progress** sensor (`sensor.cozynomics_learning_progress`) shows how
+far along it is.
+
+All history reads go through `history.py` (`async_series`), which applies this
+rule; every gap filler or estimate for older data lives in `backfill/`.
+
+### Sensors that make CozyNomics better
+
+CozyNomics works with what you configure, but it learns faster and estimates
+costs better when Home Assistant keeps **long-term statistics** for these.
+Long-term statistics need a `state_class`; where a device's own sensor has
+none, a template helper (Settings → Devices & services → Helpers → Template →
+Sensor) with state class *Measurement* wraps it. Tag them all with one label
+(this house uses *CozyNomics data*) so they are easy to find.
+
+The entity ids are the ones in the house CozyNomics was built for; use your
+own names.
+
+**Boiler** (here a Plugwise Emma Wired Pro over OpenTherm, in Zigbee2MQTT)
+
+| Sensor | What it records | How |
+|---|---|---|
+| `sensor.boiler_flow_temperature` | Flow (supply) water temperature, °C | Template wrapper around the thermostat's flow temperature |
+| `sensor.boiler_flow_setpoint` | The flow temperature the boiler is asked for, °C | Template wrapper, only available while > 0, so its mean is the setpoint during demand |
+| `sensor.boiler_hot_water_temperature` | Domestic hot water temperature, °C | Template wrapper |
+| `sensor.boiler_heat_demand` | Heat demand, 0 or 100 (its hourly mean is the duty cycle in %) | Template: 100 while the OpenTherm CH setpoint is above 0. Not the climate entity's `hvac_action`, which flaps every few seconds |
+| `sensor.living_room_thermostat_setpoint` | The wall thermostat's setpoint, °C | Template wrapper around the climate entity's `temperature` attribute |
+
+**Gas, split between heating and hot water**
+
+| Entity | What it does | How |
+|---|---|---|
+| `select.gas_use` | Which tariff the gas meter counts into: `space_heating` or `hot_water_other` | A Utility Meter helper "Gas use" on the gas meter (`sensor.slimmelezer_gas_consumed`) with those two tariffs |
+| `sensor.gas_use_space_heating` | Gas used for heating, m³ | Created by that Utility Meter |
+| `sensor.gas_use_hot_water` | Gas used for everything else (hot water, here; cooking is electric), m³ | Created by that Utility Meter |
+| `automation.gas_use_switch_tariff_on_boiler_heat_demand` | Switches the tariff on `sensor.boiler_heat_demand`; after demand ends it waits for the next gas reading before switching back | Automation. Hot water drawn during a heat call counts as heating |
+
+**Air conditioners** (one set per indoor unit: `living_room`, `office`, `master_bedroom`, `child_room`)
+
+| Sensor | What it records | How |
+|---|---|---|
+| `sensor.<room>_ac_setpoint` | The AC's target temperature while it is on, °C | Template wrapper, unavailable while the unit is off |
+| `sensor.<room>_ac_heating` | 100 while the unit heats, else 0 | Template on the climate entity's `hvac_action` |
+| `sensor.<room>_ac_cooling` | 100 while the unit cools, else 0 | Template on the climate entity's `hvac_action` |
+| `sensor.outdoor_unit_ac_input_power` | Power of the shared outdoor unit, W | Template: the AC circuit's plug power minus the indoor units' input power, at least 0 |
+| `sensor.outdoor_unit_ac_energy_usage` | Energy of the outdoor unit, kWh | Integral helper on the power sensor above |
+
+The units' compressor frequency, input power, room and outdoor temperature
+already had statistics through the ESPHome CN105 firmware.
+
+**Prices**
+
+| Sensor | What it records | How |
+|---|---|---|
+| `sensor.gas_price` | Gas price, €/m³ | Template with the contract price. When a price changes, edit the value, so history keeps each price |
+| `sensor.electricity_price_tariff_1` | Electricity price, normal tariff, €/kWh | Same |
+| `sensor.electricity_price_tariff_2` | Electricity price, low tariff, €/kWh | Same |
+| `sensor.electricity_export_price` | What exported solar earns, €/kWh | Same |
+
+With a dynamic contract, use your provider's price sensor instead.
+
+**Weather**
+
+| Entity | What it records | How |
+|---|---|---|
+| `sensor.outdoor_wind_speed` | Wind speed, km/h | Template on the weather entity's `wind_speed` attribute |
+| `sensor.outdoor_cloud_coverage` | Cloud cover now, % | Template on the weather entity's `cloud_coverage` attribute |
+| `automation.weather_forecast_snapshot_day_ahead` | Each day at 18:00, stores the next 30 hours of the hourly forecast | Automation writing into `input_text.forecast_snapshot_cloud_cover` and `input_text.forecast_snapshot_temperature` |
+| `sensor.cloud_cover_forecast_day_ahead` | What yesterday's forecast said about cloud cover for this hour, % | Template reading the snapshot, so forecast and actual line up hour by hour in statistics |
+| `sensor.outdoor_temperature_forecast_day_ahead` | Same for the outside temperature, °C | Same |
+
+For the outside temperature itself, this house uses the AC outdoor unit's
+sensor (`sensor.living_room_ac_outside_air_temp`) and the weather entity only
+as a stand-in.
+
+**Recorder.** Long-term statistics are kept forever, but recorded states only
+for `purge_keep_days` (10 by default). A longer window (this house uses 30)
+gives backfill more to work with for sensors without a state class.
 
 ---
 
@@ -165,7 +480,7 @@ are. All history reads go through `history.py`, which applies this rule.
 |---|---|
 | Entry options, `general` | Outside temperature, weather entity, gas and electricity meters and prices, default comfort band and window timeout |
 | Entry options, `boiler` | Whether CozyNomics manages the boiler, its protocol, its climate entity and optional telemetry |
-| Subentry `room` | Name, areas, thermostat, temperature sensor, windows, AC units, smart radiators, manual radiator, source mode, overrides |
+| Subentry `room` | Name, areas, thermostat, temperature sensors and their calibration, windows, AC units, smart radiators, manual radiator, source mode, floor area and ceiling height, overrides |
 | Subentry `compressor_group` | Indoor units sharing one outdoor unit, its power sensor, whether it can heat and cool |
 
 `config_model.build_config()` flattens all of this into the one dict the
@@ -205,9 +520,18 @@ coordinator.py    the decision loop
 decision.py       what a cycle decides, shared by the loop, drivers and entities
 drivers.py        AC, radiator valve and boiler drivers; boiler demand strategies
 valves.py         external temperature inputs on radiator valves
-history.py        which history may be read (data reference date, legacy sunset)
-legacy_data/      workarounds for data before 2026-12-01; removed on 2027-06-01
+roomtemp.py       a room's temperature, blended and calibrated from its sensors
+overrides.py      telling a person's device change from CozyNomics' own
+windows.py        open windows from sensors and from a sudden temperature drop
+guard.py          keeping the boiler off while a room with a manual radiator is warm
+away.py           the Away switch
+overview.py       the sidebar page: its websocket feed and registration
+panel/            the sidebar page itself (a plain web component)
+history.py        reads history: trusted data from the trusted-from date, backfill before it
+backfill/         older data Home Assistant already has, weighted below trusted data
+samples.py        the shapes history is passed around in
 climate.py        virtual thermostats
+device_control.py mode-and-target controls for each AC and valve
 sensor.py         room status and reasoning, boiler status, house reasoning
 binary_sensor.py  attention needed, per room and for the house
 reasoning.py      the sentences that explain a decision
@@ -221,11 +545,14 @@ change. Each cycle, per room:
 
 1. **Comfort band.** Compares the thermostat's target with the room's
    temperature, with hysteresis so a room doesn't chatter at the band's edge.
-2. **Window pause.** Any open window pauses the room.
+2. **Window pause.** An open window, or a sudden temperature drop, pauses
+   the room (see "Open windows").
 3. **Source routing.** Boiler or AC. The thermostat's preset (`ac`, `boiler`,
    `auto`) wins; otherwise the room's configured mode decides. In `auto`, heat
-   prefers the boiler when the room has a radiator and cooling is always AC.
-   The cost model (step 5) replaces this rule without changing anything after it.
+   goes to the AC, with a radiator base where the room has controlled valves
+   (`radiator_assist`), and to the radiator when the AC can't; cooling is
+   always AC. The boiler guard (`guard.py`) can hold the boiler off. The cost
+   model (step 5) replaces this rule without changing anything after it.
 4. **Arbitration.** Rooms sharing a compressor group can't heat and cool at
    once; the side with fewer rooms loses and falls back to the boiler if it can.
 5. **Drivers.** Command the AC units, radiator valves and the boiler

@@ -11,7 +11,13 @@ blocked. One place, so richer reasoning — the cost estimator's projected
 
 from __future__ import annotations
 
-from .const import DIRECTION_HEAT, MANUAL_RADIATOR_SUPPLEMENTAL, MODE_OFF, SOURCE_AC, SOURCE_BOILER
+from .const import (
+    DIRECTION_HEAT,
+    MANUAL_RADIATOR_SUPPLEMENTAL,
+    MODE_OFF,
+    SOURCE_AC,
+    SOURCE_BOILER,
+)
 
 
 def describe(
@@ -26,6 +32,7 @@ def describe(
     manual_radiator_needed: bool,
     manual_radiator_priority: str | None,
     manual_radiator_needed_prev: bool = False,
+    pinned_device: str | None = None,
 ) -> str:
     """The sentence explaining what a room is doing and why, e.g. "lost the
     shared AC unit to a room with a conflicting request, and nothing else is
@@ -37,7 +44,9 @@ def describe(
     if mode == MODE_OFF:
         message = "turned off"
     elif window_open:
-        message = "paused — a window is open"
+        message = f"paused — {note or 'a window is open'}"
+    elif pinned_device:
+        message = note or f"{pinned_device} was changed by hand"
     else:
         temps = (
             f" ({current:.1f}°C → {target:.1f}°C)"

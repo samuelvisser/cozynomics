@@ -16,12 +16,19 @@ from __future__ import annotations
 
 import logging
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorStateClass,
+)
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
+from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
 
 from . import CozyNomicsConfigEntry
+from .backfill import MAX_BACKFILL_WEIGHT
 from .const import (
     BOILER_STATUS_DISABLED,
     BOILER_STATUS_FIRING,
@@ -36,6 +43,8 @@ from .const import (
     STATUS_WINDOW_OPEN,
 )
 from .coordinator import BoilerStatus, CozyNomicsCoordinator, RoomDecision
+from .history import TrustPolicy
+from .roomtemp import reading, room_max_age, room_sources, room_temperature
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -219,6 +228,116 @@ class CozyNomicsBoilerStatusSensor(SensorEntity):
             "room_ids": status.room_ids,
             "valve_entities": status.valve_entities,
             "setpoint": status.setpoint,
+            "guard": status.guard,
+        }
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+
+class CozyNomicsRoomTemperatureSensor(SensorEntity):
+    """The room's temperature: the weighted, calibrated blend of every
+    sensor in it (see roomtemp.py). What the room's thermostat shows and the
+    decision loop works with, kept in long-term statistics."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Temperature"
+    _attr_should_poll = False
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, room: dict) -> None:
+        self._room_id = room["id"]
+        self.entity_id = f"sensor.{DOMAIN}_{self._room_id}_temperature"
+        self._attr_unique_id = f"{DOMAIN}_room_temperature_{self._room_id}"
+        self._room = room
+        self._unsub = None
+        self.update_room(room, write_state=False)
+
+    def update_room(self, room: dict, *, write_state: bool = True) -> None:
+        self._room = room
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"room_{self._room_id}")},
+            name=room.get("name") or "Room",
+            manufacturer=NAME,
+            model="Room",
+        )
+        if self.hass is not None:
+            self._subscribe()
+        self._refresh(write_state=write_state)
+
+    @callback
+    def _subscribe(self) -> None:
+        if self._unsub is not None:
+            self._unsub()
+            self._unsub = None
+        entities = [s.entity for s in room_sources(self._room)]
+        if entities:
+            self._unsub = async_track_state_change_event(
+                self.hass, entities, self._source_changed
+            )
+
+    @callback
+    def _source_changed(self, _event: Event) -> None:
+        self._refresh()
+
+    @callback
+    def _refresh(self, *, write_state: bool = True) -> None:
+        if self.hass is None:
+            return
+        sources = room_sources(self._room)
+        self._attr_native_value = room_temperature(self.hass, sources, room_max_age(self._room))
+        self._attr_extra_state_attributes = {
+            "sources": [
+                {
+                    "entity_id": s.entity,
+                    "reading": reading(self.hass, s.entity),
+                    "weight": s.weight,
+                    "offset": s.offset,
+                }
+                for s in sources
+            ]
+        }
+        if write_state:
+            self.async_write_ha_state()
+
+    async def async_added_to_hass(self) -> None:
+        self._subscribe()
+        self._refresh(write_state=False)
+
+    async def async_will_remove_from_hass(self) -> None:
+        if self._unsub is not None:
+            self._unsub()
+            self._unsub = None
+
+
+class CozyNomicsLearningProgressSensor(SensorEntity):
+    """How far CozyNomics is through its learning period: 0 % on the day its
+    data starts counting, 100 % once older data from Home Assistant no longer
+    counts at all (see history.TrustPolicy)."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Learning progress"
+    _attr_should_poll = False
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:school-outline"
+    _attr_unique_id = f"{DOMAIN}_learning_progress"
+    _attr_device_info = DeviceInfo(
+        identifiers={(DOMAIN, "system")}, name=NAME, manufacturer=NAME, model="System"
+    )
+
+    @callback
+    def update_from_config(self, config: dict) -> None:
+        policy = TrustPolicy.from_general(config.get("general", {}))
+        progress = policy.progress()
+        self._attr_native_value = round(progress * 100, 1)
+        self._attr_extra_state_attributes = {
+            "trusted_from": policy.trusted_from.date().isoformat(),
+            "learning_days": policy.learning_period.days,
+            # What the best backfilled sample counts for right now.
+            "backfill_weight": round(MAX_BACKFILL_WEIGHT * (1 - progress), 3),
         }
         if self.hass is not None:
             self.async_write_ha_state()
@@ -239,11 +358,15 @@ class _StatusSensorManager:
         self._async_add_entities = async_add_entities
         self._room_entities: dict[str, CozyNomicsRoomStatusSensor] = {}
         self._room_reasoning_entities: dict[str, CozyNomicsRoomReasoningSensor] = {}
+        self._room_temperature_entities: dict[str, CozyNomicsRoomTemperatureSensor] = {}
         self._boiler_entity: CozyNomicsBoilerStatusSensor | None = None
         self._system_reasoning_entity: CozyNomicsSystemReasoningSensor | None = None
+        self._learning_entity: CozyNomicsLearningProgressSensor | None = None
+        self._config: dict = {}
 
     @callback
     def sync_config(self, config: dict) -> None:
+        self._config = config
         wanted = {room["id"]: room for room in config.get("rooms", [])}
 
         for room_id in list(self._room_entities):
@@ -258,6 +381,11 @@ class _StatusSensorManager:
                     reasoning_entity.async_remove(force_remove=True),
                     f"cozynomics_remove_room_reasoning_{room_id}",
                 )
+                if temperature_entity := self._room_temperature_entities.pop(room_id, None):
+                    self._hass.async_create_task(
+                        temperature_entity.async_remove(force_remove=True),
+                        f"cozynomics_remove_room_temperature_{room_id}",
+                    )
 
         new_entities: list[SensorEntity] = []
         for room_id, room in wanted.items():
@@ -265,6 +393,7 @@ class _StatusSensorManager:
             if existing is not None:
                 existing.update_room(room.get("name", room_id))
                 self._room_reasoning_entities[room_id].update_room(room.get("name", room_id))
+                self._room_temperature_entities[room_id].update_room(room)
             else:
                 entity = CozyNomicsRoomStatusSensor(room_id, room.get("name", room_id))
                 self._room_entities[room_id] = entity
@@ -272,6 +401,9 @@ class _StatusSensorManager:
                 reasoning_entity = CozyNomicsRoomReasoningSensor(room_id, room.get("name", room_id))
                 self._room_reasoning_entities[room_id] = reasoning_entity
                 new_entities.append(reasoning_entity)
+                temperature_entity = CozyNomicsRoomTemperatureSensor(room)
+                self._room_temperature_entities[room_id] = temperature_entity
+                new_entities.append(temperature_entity)
 
         boiler_enabled = bool(config.get("boiler", {}).get("enabled"))
         if boiler_enabled and self._boiler_entity is None:
@@ -287,6 +419,10 @@ class _StatusSensorManager:
         if self._system_reasoning_entity is None:
             self._system_reasoning_entity = CozyNomicsSystemReasoningSensor()
             new_entities.append(self._system_reasoning_entity)
+
+        if self._learning_entity is None:
+            self._learning_entity = CozyNomicsLearningProgressSensor()
+            new_entities.append(self._learning_entity)
 
         if new_entities:
             self._async_add_entities(new_entities)
@@ -305,6 +441,8 @@ class _StatusSensorManager:
             self._system_reasoning_entity.update_from_decisions(
                 list(self._coordinator.room_decisions.values())
             )
+        if self._learning_entity is not None:
+            self._learning_entity.update_from_config(self._config)
 
 
 async def async_setup_entry(

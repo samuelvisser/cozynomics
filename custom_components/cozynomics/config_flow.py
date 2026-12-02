@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+import voluptuous as vol
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -20,11 +21,13 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.util import slugify
 
-from . import discovery
+from . import discovery, roomtemp
 from .config_model import room_id_for
 from .const import (
+    BOILER_DEMAND_FLOW_SETPOINT,
     BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
     DEFAULT_BOILER,
@@ -44,12 +47,18 @@ from .const import (
     THERMOSTAT_SOURCE_EXISTING,
     THERMOSTAT_SOURCE_VIRTUAL,
     THERMOSTAT_SOURCES,
+    VALVE_CONTROL_INHERIT,
+    VALVE_IDLE_MODES,
+    VALVE_IDLE_STANDBY,
+    VALVE_CONTROLS,
 )
 from .flow_fields import (
     AREAS,
+    DATE,
     POWER_SENSOR,
     TEMPERATURE_SENSOR,
     TEXT,
+    TEXT_LIST,
     TOGGLE,
     WINDOW_SENSORS,
     Field,
@@ -77,6 +86,8 @@ GENERAL_SECTIONS = (
     Section("gas", collapsed=False),
     Section("electricity", collapsed=False),
     Section("defaults"),
+    Section("windows"),
+    Section("history"),
 )
 GENERAL_FIELDS: tuple[Field, ...] = (
     Field("outside_temp_entity", TEMPERATURE_SENSOR),
@@ -101,6 +112,31 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["default_comfort_band"]),
     Field("default_window_override_minutes", number(0, 1440, 1, "min"), section="defaults",
           default=DEFAULT_GENERAL["default_window_override_minutes"]),
+    Field("sensor_max_age_minutes", number(0, 1440, 5, "min"), section="defaults",
+          default=DEFAULT_GENERAL["sensor_max_age_minutes"]),
+    Field("heating_check_minutes", number(0, 480, 5, "min"), section="defaults",
+          default=DEFAULT_GENERAL["heating_check_minutes"]),
+    Field("heating_check_rise", number(0.1, 3, 0.1, "°C"), section="defaults",
+          default=DEFAULT_GENERAL["heating_check_rise"]),
+    Field("override_window_hours", number(0, 24, 0.25, "h"), section="defaults",
+          default=DEFAULT_GENERAL["override_window_hours"]),
+    Field("heat_source_floor", number(5, 25, 0.5, "°C"), section="defaults",
+          default=DEFAULT_GENERAL["heat_source_floor"]),
+    Field("schedule_presets", TEXT_LIST, section="defaults",
+          default=DEFAULT_GENERAL["schedule_presets"]),
+    Field("default_window_open_delay", number(0, 3600, 5, "s"), section="windows",
+          default=DEFAULT_GENERAL["default_window_open_delay"]),
+    Field("default_window_close_delay", number(0, 3600, 5, "s"), section="windows",
+          default=DEFAULT_GENERAL["default_window_close_delay"]),
+    Field("default_window_drop_rate", number(0.5, 20, 0.5, "°C/h"), section="windows",
+          default=DEFAULT_GENERAL["default_window_drop_rate"]),
+    Field("default_window_drop_min", number(0.2, 5, 0.1, "°C"), section="windows",
+          default=DEFAULT_GENERAL["default_window_drop_min"]),
+    Field("default_window_drop_max_minutes", number(5, 240, 5, "min"), section="windows",
+          default=DEFAULT_GENERAL["default_window_drop_max_minutes"]),
+    Field("data_trusted_from", DATE, section="history"),
+    Field("learning_days", number(0, 1095, 1, "d"), section="history",
+          default=DEFAULT_GENERAL["learning_days"]),
 )
 
 BOILER_SECTIONS = (Section("demand"), Section("telemetry"))
@@ -112,16 +148,35 @@ BOILER_FIELDS: tuple[Field, ...] = (
     Field("climate_entity", entity("climate")),
     Field("demand_strategy", choice(BOILER_DEMAND_STRATEGIES, "boiler_demand_strategy"),
           required=True, default=DEFAULT_BOILER["demand_strategy"]),
+    Field("standby_setpoint", number(5, 30, 0.5, "°C"), section="demand"),
     *(
         Field(key, number(*limits, "°C"), section="demand", required=True,
               default=DEFAULT_BOILER[key])
         for key, limits in (
-            ("standby_setpoint", (5, 30, 0.5)),
             ("demand_offset", (0.5, 5, 0.5)),
             ("max_setpoint", (10, 30, 0.5)),
             ("valve_standby_temp", (4, 25, 0.5)),
         )
     ),
+    Field("valve_control", choice(VALVE_CONTROLS, "valve_control"), section="demand",
+          required=True, default=DEFAULT_BOILER["valve_control"]),
+    Field("valve_full_open_below", number(0.2, 5, 0.1, "°C"), section="demand",
+          required=True, default=DEFAULT_BOILER["valve_full_open_below"]),
+    Field("valve_min_opening", number(0, 100, 5, "%"), section="demand",
+          required=True, default=DEFAULT_BOILER["valve_min_opening"]),
+    Field("flow_entity", entity(["number", "input_number"]), section="demand"),
+    Field("flow_setpoint", number(20, 90, 1, "°C"), section="demand", required=True,
+          default=DEFAULT_BOILER["flow_setpoint"]),
+    Field("min_on_minutes", number(0, 60, 1, "min"), section="demand", required=True,
+          default=DEFAULT_BOILER["min_on_minutes"]),
+    Field("min_off_minutes", number(0, 60, 1, "min"), section="demand", required=True,
+          default=DEFAULT_BOILER["min_off_minutes"]),
+    Field("flow_refresh_seconds", number(30, 3600, 30, "s"), section="demand", required=True,
+          default=DEFAULT_BOILER["flow_refresh_seconds"]),
+    Field("radiator_base_opening", number(0, 100, 5, "%"), section="demand", required=True,
+          default=DEFAULT_BOILER["radiator_base_opening"]),
+    Field("boiler_off_above", number(10, 30, 0.5, "°C"), section="demand"),
+    Field("away_setpoint", number(5, 25, 0.5, "°C"), section="demand"),
     Field("flame_entity", entity("binary_sensor"), section="telemetry"),
     Field("water_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
     Field("return_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
@@ -151,7 +206,12 @@ def _validate_general(values: Mapping[str, Any]) -> dict[str, str]:
 
 
 def _validate_boiler(values: Mapping[str, Any]) -> dict[str, str]:
-    if values.get("enabled") and not values.get("climate_entity"):
+    if not values.get("enabled"):
+        return {}
+    if values.get("demand_strategy") == BOILER_DEMAND_FLOW_SETPOINT:
+        if not values.get("flow_entity"):
+            return {"demand": "flow_entity_required"}
+    elif not values.get("climate_entity"):
         return {"climate_entity": "boiler_entity_required"}
     return {}
 
@@ -302,26 +362,38 @@ ROOM_FIELDS: tuple[Field, ...] = (
     Field("name", TEXT, required=True),
     Field("areas", AREAS),
 )
-ROOM_DEVICE_SECTIONS = (Section("advanced"),)
+ROOM_DEVICE_SECTIONS = (Section("size"), Section("advanced"))
 ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("thermostat_source", choice(THERMOSTAT_SOURCES, "thermostat_source"), required=True,
           default=THERMOSTAT_SOURCE_VIRTUAL),
     Field("thermostat_entity", entity(["climate", "number", "input_number"])),
-    Field("current_temp_entity", TEMPERATURE_SENSOR),
+    Field("temperature_entities", entity(["sensor", "climate"], multiple=True)),
     Field("window_entities", WINDOW_SENSORS),
+    Field("window_drop_detection", TOGGLE, required=True, default=False),
     Field("ac_entities", entity("climate", multiple=True)),
     Field("radiator_entities", entity("climate", multiple=True)),
     Field("manual_radiator", TOGGLE, required=True, default=False),
     Field("mode", choice(ROOM_MODES, "room_mode"), required=True, default=MODE_AUTO),
+    Field("floor_area", number(1, 500, 0.1, "m²"), section="size"),
+    Field("ceiling_height", number(1, 10, 0.01, "m"), section="size"),
     Field("comfort_band", number(0.1, 3, 0.1, "°C"), section="advanced"),
     Field("window_override_minutes", number(0, 1440, 1, "min"), section="advanced"),
+    Field("window_open_delay", number(0, 3600, 5, "s"), section="advanced"),
+    Field("window_close_delay", number(0, 3600, 5, "s"), section="advanced"),
     Field("feed_valve_temperature", TOGGLE, section="advanced", required=True, default=True),
+    Field("valve_control", choice([VALVE_CONTROL_INHERIT, *VALVE_CONTROLS], "room_valve_control"),
+          section="advanced", required=True, default=VALVE_CONTROL_INHERIT),
+    Field("radiator_base_opening", number(0, 100, 5, "%"), section="advanced"),
+    Field("valve_idle", choice(VALVE_IDLE_MODES, "valve_idle"), section="advanced",
+          required=True, default=VALVE_IDLE_STANDBY),
+    Field("boiler_off_above", number(10, 30, 0.5, "°C"), section="advanced"),
+    Field("override_window_hours", number(0, 24, 0.25, "h"), section="advanced"),
 )
 
 # Which discovery role pre-fills which room field, and whether it takes
 # every confident match or only the best one.
 _ROOM_SUGGESTION_ROLES: dict[str, tuple[str, bool]] = {
-    "current_temp_entity": (discovery.ROLE_CURRENT_TEMP, False),
+    "temperature_entities": (discovery.ROLE_CURRENT_TEMP, True),
     "window_entities": (discovery.ROLE_WINDOW, True),
     "ac_entities": (discovery.ROLE_AC, True),
     "radiator_entities": (discovery.ROLE_RADIATOR, True),
@@ -360,6 +432,9 @@ class RoomSubentryFlow(_SubentryFlow):
         if not self._data:
             subentry = self._get_reconfigure_subentry()
             self._data = {**subentry.data, "room_id": room_id_for(subentry)}
+            # Rooms from before 0.3.1 had a single temperature sensor.
+            if not self._data.get("temperature_entities") and self._data.get("current_temp_entity"):
+                self._data["temperature_entities"] = [self._data["current_temp_entity"]]
         return await self.async_step_room(user_input)
 
     async def async_step_room(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
@@ -402,9 +477,10 @@ class RoomSubentryFlow(_SubentryFlow):
                 errors["thermostat_entity"] = "thermostat_required"
             else:
                 self._data.update(values)
-                if not self._data.get("room_id"):
-                    self._data["room_id"] = self._new_room_id(self._data["name"])
-                return self._finish(self._data["name"], unique_id=self._data["room_id"])
+                self._data.pop("current_temp_entity", None)
+                if self._data.get("temperature_entities"):
+                    return await self.async_step_calibration()
+                return self._finish_room()
 
         return self.async_show_form(
             step_id="devices",
@@ -412,6 +488,56 @@ class RoomSubentryFlow(_SubentryFlow):
             errors=errors,
             description_placeholders={"room": self._data.get("name", "")},
         )
+
+    async def async_step_calibration(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """A weight and an offset for each of the room's temperature sources,
+        one section per source (see roomtemp.py)."""
+        entities: list[str] = self._data.get("temperature_entities") or []
+        current: dict[str, dict[str, float]] = self._data.get("temperature_calibration") or {}
+        if user_input is not None:
+            self._data["temperature_calibration"] = {
+                entity_id: {
+                    "weight": float((user_input.get(entity_id) or {}).get("weight", 100)),
+                    "offset": float((user_input.get(entity_id) or {}).get("offset", 0)),
+                }
+                for entity_id in entities
+            }
+            return self._finish_room()
+
+        schema: dict[vol.Marker, Any] = {}
+        readings = []
+        for entity_id in entities:
+            cal = current.get(entity_id) or {}
+            schema[vol.Required(entity_id)] = section(
+                vol.Schema(
+                    {
+                        vol.Required("weight", default=cal.get("weight", 100.0)): number(
+                            0, 100, 5, "%"
+                        ),
+                        vol.Required("offset", default=cal.get("offset", 0.0)): number(
+                            -10, 10, 0.1, "°C"
+                        ),
+                    }
+                ),
+                {"collapsed": False},
+            )
+            value = roomtemp.reading(self.hass, entity_id)
+            readings.append(f"{entity_id}: {value if value is not None else '-'} °C")
+        return self.async_show_form(
+            step_id="calibration",
+            data_schema=vol.Schema(schema),
+            description_placeholders={
+                "room": self._data.get("name", ""),
+                "readings": "\n".join(readings),
+            },
+        )
+
+    def _finish_room(self) -> SubentryFlowResult:
+        if not self._data.get("room_id"):
+            self._data["room_id"] = self._new_room_id(self._data["name"])
+        return self._finish(self._data["name"], unique_id=self._data["room_id"])
 
     def _new_room_id(self, name: str) -> str:
         """A readable, stable id (it becomes part of the room's entity ids)."""

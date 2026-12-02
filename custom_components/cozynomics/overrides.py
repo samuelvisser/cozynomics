@@ -1,0 +1,120 @@
+"""Manual device changes: the room follows the person, then takes over again.
+
+Each room has one thermostat, and CozyNomics picks the device that reaches its
+target. People can still change a device directly (a dashboard, the AC's
+remote, the knob on a radiator valve). When they do:
+
+  * the room's thermostat takes the device's new target (and mode), so the
+    one control per room always shows what is happening;
+  * that device alone serves the room: CozyNomics leaves it exactly as set
+    and keeps the room's other devices idle;
+  * the override lasts like any change by hand (schedule.py): until the
+    next schedule change, or the one after if it was made shortly before
+    it; or until the room's thermostat is set by hand, or the room is
+    switched off. Then CozyNomics is in charge again, including of the
+    device that was overridden.
+
+A change made on the device itself (an AC's IR remote, read back by its
+CN105 board; a radiator valve's knob, reported over Zigbee) arrives as a
+state change like any other, so it counts the same as one from a dashboard.
+
+Telling a person's change from CozyNomics' own takes two checks, because a
+device's confirmation can arrive under a fresh context (a sleepy Zigbee
+valve answers late): the change must come from a context CozyNomics didn't
+create, and it must differ from what CozyNomics last asked of that device.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from homeassistant.core import Context, State
+
+KIND_AC = "ac"
+KIND_VALVE = "valve"
+
+# Climate states that don't say anything about what a person wants.
+_NO_DATA = (None, "unknown", "unavailable")
+
+
+@dataclass(slots=True)
+class ManualOverride:
+    """One room following a device someone changed by hand."""
+
+    room_id: str
+    device: str
+    kind: str
+    # The device's mode and target right after the change; mode "off" means
+    # the person switched it off.
+    mode: str
+    target: float | None
+    since: datetime
+
+
+def climate_target(state: State | None) -> float | None:
+    """A climate entity's target: `temperature`, or the heating edge of a
+    range-only one."""
+    if state is None:
+        return None
+    for key in ("temperature", "target_temp_low"):
+        value = state.attributes.get(key)
+        if value is not None:
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return None
+    return None
+
+
+class OwnCommands:
+    """Remembers what CozyNomics itself asked of each device."""
+
+    def __init__(self) -> None:
+        self._contexts: deque[str] = deque(maxlen=1024)
+        self._expected: dict[str, dict[str, Any]] = {}
+
+    def context(self, context: Context | None = None) -> Context:
+        """A context for a CozyNomics command, remembered as its own."""
+        context = context or Context()
+        if context.id not in self._contexts:
+            self._contexts.append(context.id)
+        return context
+
+    def is_own(self, context: Context | None) -> bool:
+        if context is None:
+            return False
+        return context.id in self._contexts or (
+            context.parent_id is not None and context.parent_id in self._contexts
+        )
+
+    def expect(self, entity_id: str, **values: Any) -> None:
+        """What a device should report once it has done as asked."""
+        self._expected.setdefault(entity_id, {}).update(values)
+
+    def is_manual_change(self, old: State | None, new: State | None) -> bool:
+        """Whether a climate entity's state change is a person's doing."""
+        if old is None or new is None or old.state in _NO_DATA or new.state in _NO_DATA:
+            return False
+        mode_changed = old.state != new.state
+        target = climate_target(new)
+        old_target = climate_target(old)
+        target_changed = (
+            target is not None and old_target is not None and abs(target - old_target) >= 0.05
+        )
+        if not (mode_changed or target_changed):
+            return False
+        if self.is_own(new.context):
+            return False
+        expected = self._expected.get(new.entity_id, {})
+        if mode_changed and expected.get("mode") != new.state:
+            return True
+        wanted = expected.get("target")
+        return target_changed and (wanted is None or abs(wanted - target) >= 0.05)
+
+
+# One per Home Assistant instance: CozyNomics runs as a single config entry,
+# and the drivers' module-level service helpers record into it.
+OWN_COMMANDS = OwnCommands()

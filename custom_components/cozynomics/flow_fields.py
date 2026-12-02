@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass
 from homeassistant.components.sensor import SensorDeviceClass
 from homeassistant.data_entry_flow import section
@@ -131,4 +130,6 @@ WINDOW_SENSORS = entity(
 )
 TOGGLE = selector.BooleanSelector()
 TEXT = selector.TextSelector()
+TEXT_LIST = selector.TextSelector(selector.TextSelectorConfig(multiple=True))
+DATE = selector.DateSelector()
 AREAS = selector.AreaSelector(selector.AreaSelectorConfig(multiple=True))

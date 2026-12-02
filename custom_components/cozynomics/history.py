@@ -1,72 +1,276 @@
-"""The one place that decides which history CozyNomics may use.
+"""The one place CozyNomics reads history from.
 
-Anything that reads recorder history or long-term statistics (cost model,
-learning boiler efficiency and AC COP, solar calibration) asks this module
-for its window. Data from `DATA_REFERENCE_DATE` on is accurate. Until
-`LEGACY_DATA_SUNSET`, older data may be used too, but only through the
-workarounds in `legacy_data`, and weighted by `sample_weight`: always less than
-accurate data, and less the more accurate data there is. From the sunset on,
-windows start at the reference date and `legacy_data` is gone.
+Anything that learns from the past (cost model, boiler efficiency and AC COP,
+solar calibration) asks `async_series` for an hourly series and gets weighted
+`Sample`s back. It never reads the recorder itself.
+
+Every install has a *trusted-from* moment (`TrustPolicy`): from then on, the
+sensors CozyNomics needs are set up and recorded, so their data counts fully.
+It defaults to the first midnight after CozyNomics was added, and can be set
+in the options. Before it, `backfill` fills in whatever Home Assistant already
+has, at a lower weight that fades out over the install's learning period (six
+months by default). So CozyNomics is useful straight after install and gets
+more accurate on its own as trusted data builds up; nothing has to be removed
+later.
 """
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from typing import Any
 
+from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
-from .const import DATA_REFERENCE_DATE, LEGACY_DATA_SUNSET
-from .legacy_data.weighting import legacy_weight
+from .backfill import async_backfill, backfill_weight, learning_progress
+from .const import DEFAULT_LEARNING_DAYS
+from .samples import HourlyReader, Sample, SeriesRequest, Statistic
+
+_LOGGER = logging.getLogger(__name__)
+
+HOUR = timedelta(hours=1)
+
+# Entities whose number lives in an attribute rather than their state, by
+# domain. Lets a weather or climate entity stand in for a sensor.
+_VALUE_ATTRIBUTE = {
+    "weather": "temperature",
+    "climate": "current_temperature",
+}
 
 
-def accurate_data_start() -> datetime:
-    """Local midnight at the start of the data reference date."""
-    return dt_util.start_of_local_day(DATA_REFERENCE_DATE)
+# -- Which data counts -------------------------------------------------------
 
 
-def is_accurate(moment: datetime) -> bool:
-    """Whether data from this moment can be trusted without workarounds."""
-    return moment >= accurate_data_start()
+@dataclass(frozen=True, slots=True)
+class TrustPolicy:
+    """From when data counts fully, and how long backfill keeps helping."""
+
+    trusted_from: datetime
+    learning_period: timedelta = timedelta(days=DEFAULT_LEARNING_DAYS)
+
+    @classmethod
+    def from_general(cls, general: Mapping[str, Any]) -> TrustPolicy:
+        """Built from the `general` options (see config_model)."""
+        trusted = general.get("data_trusted_from")
+        day = date.fromisoformat(trusted) if trusted else dt_util.now().date() + timedelta(days=1)
+        days = general.get("learning_days")
+        return cls(
+            trusted_from=dt_util.start_of_local_day(day),
+            learning_period=timedelta(days=DEFAULT_LEARNING_DAYS if days is None else days),
+        )
+
+    def is_trusted(self, moment: datetime) -> bool:
+        return moment >= self.trusted_from
+
+    def progress(self, now: datetime | None = None) -> float:
+        """How far the install is through its learning period, 0 to 1."""
+        return learning_progress(now or dt_util.now(), self.trusted_from, self.learning_period)
+
+    def sample_weight(
+        self,
+        moment: datetime,
+        now: datetime | None = None,
+        *,
+        quality: float = 1.0,
+        trusted_samples: float | None = None,
+        enough_samples: float | None = None,
+    ) -> float:
+        """How much one sample from `moment` counts in an estimate made `now`.
+
+        Trusted data weighs 1. Backfill weighs less, and less again as the
+        learning period passes and as the caller's bucket (season, outdoor
+        temperature, room) fills with trusted samples. See
+        `backfill.weighting`.
+        """
+        if self.is_trusted(moment):
+            return 1.0
+        return backfill_weight(
+            now or dt_util.now(),
+            self.trusted_from,
+            self.learning_period,
+            quality=quality,
+            trusted_samples=trusted_samples,
+            enough_samples=enough_samples,
+        )
 
 
-def legacy_data_allowed(today: date | None = None) -> bool:
-    """Whether data from before the reference date may still be used."""
-    return (today or dt_util.now().date()) < LEGACY_DATA_SUNSET
+# -- Reading the recorder ------------------------------------------------------
 
 
-def history_window(span: timedelta, now: datetime | None = None) -> tuple[datetime, datetime]:
-    """The (start, end) of the last `span` of history CozyNomics may read.
-
-    Before the sunset the window reaches back the whole span, and the caller
-    must pass anything before `accurate_data_start()` through `legacy_data`.
-    From the sunset on, it never starts before the reference date.
-    """
-    end = now or dt_util.now()
-    start = end - span
-    if not legacy_data_allowed(end.date()):
-        start = max(start, accurate_data_start())
-    return start, end
+def _floor_hour(moment: datetime) -> datetime:
+    return moment.replace(minute=0, second=0, microsecond=0)
 
 
-def sample_weight(
-    moment: datetime,
-    now: datetime | None = None,
-    *,
-    accurate_samples: float | None = None,
-    enough_samples: float | None = None,
-) -> float:
-    """How much a data point from `moment` counts in an estimate made `now`.
-
-    Accurate data weighs 1. Older data weighs less, and less again as time
-    passes and as the caller's own bucket (season, outdoor temperature, room)
-    fills with accurate data: pass how many accurate samples the bucket holds
-    and how many make it trustworthy on its own. See
-    `legacy_data.weighting`.
-    """
-    if is_accurate(moment):
-        return 1.0
-    return legacy_weight(
-        now or dt_util.now(),
-        accurate_samples=accurate_samples,
-        enough_samples=enough_samples,
+def _numeric(state: State) -> float | None:
+    raw = (
+        state.attributes.get(attribute)
+        if (attribute := _VALUE_ATTRIBUTE.get(state.domain))
+        else state.state
     )
+    try:
+        return float(raw)
+    except (TypeError, ValueError):
+        return None
+
+
+def hourly_means(
+    points: Iterable[tuple[datetime, float | None]], start: datetime, end: datetime
+) -> dict[datetime, float]:
+    """Time-weighted hourly averages of a step series. A `None` value (the
+    sensor was unavailable) counts as a gap, not as zero."""
+    totals: dict[datetime, list[float]] = {}
+    ordered = sorted(points, key=lambda p: p[0])
+    for (since, value), until in zip(
+        ordered, [p[0] for p in ordered[1:]] + [end], strict=True
+    ):
+        moment, until = max(since, start), min(until, end)
+        if value is None:
+            continue
+        while moment < until:
+            hour = _floor_hour(moment)
+            step_end = min(hour + HOUR, until)
+            seconds = (step_end - moment).total_seconds()
+            acc = totals.setdefault(hour, [0.0, 0.0])
+            acc[0] += value * seconds
+            acc[1] += seconds
+            moment = step_end
+    return {hour: total / seconds for hour, (total, seconds) in totals.items() if seconds}
+
+
+def hourly_changes(
+    points: Iterable[tuple[datetime, float | None]], start: datetime, end: datetime
+) -> dict[datetime, float]:
+    """How much a growing total grew in each hour. A drop is a meter reset:
+    that hour counts from zero."""
+    readings = sorted((t, v) for t, v in points if v is not None)
+    changes: dict[datetime, float] = {}
+    if not readings:
+        return changes
+    hour = _floor_hour(max(start, readings[0][0]))
+    index, last = 0, None
+    while hour < end:
+        while index < len(readings) and readings[index][0] <= hour:
+            last = readings[index][1]
+            index += 1
+        at_start = last
+        while index < len(readings) and readings[index][0] < hour + HOUR:
+            last = readings[index][1]
+            index += 1
+        if at_start is not None and last is not None:
+            changes[hour] = last - at_start if last >= at_start else last
+        hour += HOUR
+    return changes
+
+
+class RecorderReader(HourlyReader):
+    """Reads Home Assistant's recorder: long-term statistics and states."""
+
+    def __init__(self, hass: HomeAssistant) -> None:
+        self._hass = hass
+
+    def _recorder(self):
+        from homeassistant.helpers.recorder import get_instance
+
+        try:
+            return get_instance(self._hass)
+        except KeyError:  # recorder not loaded
+            return None
+
+    async def statistics(
+        self, entity_id: str, start: datetime, end: datetime, statistic: Statistic
+    ) -> dict[datetime, float]:
+        if (recorder := self._recorder()) is None:
+            return {}
+        from homeassistant.components.recorder.statistics import (
+            statistics_during_period,
+        )
+
+        rows = await recorder.async_add_executor_job(
+            statistics_during_period,
+            self._hass, start, end, {entity_id}, "hour", None, {statistic.value},
+        )
+        values: dict[datetime, float] = {}
+        for row in rows.get(entity_id, []):
+            value = row.get(statistic.value)
+            if value is None:
+                continue
+            row_start = row["start"]
+            if not isinstance(row_start, datetime):
+                row_start = dt_util.utc_from_timestamp(row_start)
+            values[row_start] = float(value)
+        return values
+
+    async def states(
+        self, entity_id: str, start: datetime, end: datetime, statistic: Statistic
+    ) -> dict[datetime, float]:
+        if (recorder := self._recorder()) is None:
+            return {}
+        from homeassistant.components.recorder.history import (
+            state_changes_during_period,
+        )
+
+        domain = entity_id.partition(".")[0]
+        found = await recorder.async_add_executor_job(
+            lambda: state_changes_during_period(
+                self._hass, start, end, entity_id,
+                no_attributes=domain not in _VALUE_ATTRIBUTE,
+                include_start_time_state=True,
+            )
+        )
+        points = [(s.last_changed, _numeric(s)) for s in found.get(entity_id, [])]
+        resample = hourly_changes if statistic is Statistic.CHANGE else hourly_means
+        return resample(points, start, end)
+
+
+# -- What callers use ----------------------------------------------------------
+
+
+async def async_series(
+    hass: HomeAssistant,
+    policy: TrustPolicy,
+    request: SeriesRequest,
+    span: timedelta,
+    *,
+    now: datetime | None = None,
+    enough_samples: float | None = None,
+    reader: HourlyReader | None = None,
+) -> list[Sample]:
+    """The last `span` of one hourly series, oldest first, each hour weighted.
+
+    Trusted hours come from the entity's own long-term statistics (or its
+    states, for a sensor without a state class). Hours before the
+    trusted-from moment come from `backfill`. Pass `enough_samples` when the
+    caller knows how many trusted hours make this series trustworthy on its
+    own: backfill then fades as they arrive.
+    """
+    reader = reader or RecorderReader(hass)
+    end = _floor_hour(now or dt_util.now())
+    start = end - span
+    split = min(max(start, policy.trusted_from), end)
+
+    source = "statistics"
+    trusted = await reader.statistics(request.entity_id, split, end, request.statistic)
+    if not trusted:
+        source = "states"
+        trusted = await reader.states(request.entity_id, split, end, request.statistic)
+    samples = [
+        Sample(hour, value, 1.0, source, trusted=True)
+        for hour, value in sorted(trusted.items())
+        if split <= hour < end
+    ]
+
+    for hour in await async_backfill(reader, request, start, split):
+        weight = policy.sample_weight(
+            hour.start, end,
+            quality=hour.quality,
+            trusted_samples=len(samples) if enough_samples else None,
+            enough_samples=enough_samples,
+        )
+        if weight > 0:
+            samples.append(Sample(hour.start, hour.value, weight, hour.source))
+
+    samples.sort(key=lambda s: s.start)
+    return samples
