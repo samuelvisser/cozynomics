@@ -352,6 +352,7 @@
             "thermostat_entity": "Only used when the thermostat is an existing one.",
             "temperature_entities": "Everything in this room that measures its temperature: sensors, the AC, a radiator valve. The next step sets how much each counts. Leave empty to use the thermostat's own temperature.",
             "window_entities": "Climate pauses while any of these is open.",
+            "ac_entities": "Ductless split units (wall or ceiling units with their own remote), one per indoor unit. Ducted and central air systems aren't supported yet.",
             "manual_radiator": "A radiator only you can turn. CozyNomics advises one setting to leave it on, and revises it at most once a week.",
             "heater_entities": "Smart electric heaters, or the smart plug or switch a heater is plugged into. Used when they are the cheapest heat, when nothing else can heat the room, and on full blast.",
             "mode": "Auto lets CozyNomics pick the cheapest source.",
@@ -440,6 +441,9 @@
             "power_entity": "Outdoor unit power sensor",
             "can_heat": "Can heat",
             "can_cool": "Can cool"
+          },
+          "data_description": {
+            "ac_entities": "The ductless split indoor units on this outdoor unit."
           }
         }
       },
@@ -522,9 +526,9 @@
       "auto_level": {
         "name": "Auto level",
         "state": {
-          "1": "1 (gentle)",
-          "2": "2 (normal)",
-          "3": "3 (fast)"
+          "1_gentle": "1 (gentle)",
+          "2_normal": "2 (normal)",
+          "3_fast": "3 (fast)"
         }
       },
       "heat_source": {

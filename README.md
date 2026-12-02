@@ -6,6 +6,11 @@ A Home Assistant custom integration that decides, per room, where heat should
 come from (the boiler, the AC units, or both) based on what each costs to run
 right now.
 
+The AC units it expects are **ductless splits** (mini-splits): an indoor
+unit on the wall or ceiling of each room, with its own setpoint, piped to
+an outdoor unit. Ducted and central forced-air systems, which push air
+through vents from one unit, aren't supported yet.
+
 CozyNomics is built to feel like the rest of Home Assistant:
 
 - **It owns the heating plan.** Each room gets a thermostat, and CozyNomics
@@ -215,6 +220,13 @@ In the HomeKit Bridge options, include the room thermostats and leave out the
 AC units' own climate entities. Keep the AC units' fan, vane and night mode
 entities in the bridge if you want those in the Home app.
 
+Each room's **Full blast** switch (`switch.cozynomics_<room>_full_blast`)
+shows in the Home app as a switch. Its **Auto level**
+(`select.cozynomics_<room>_auto_level`) shows as one accessory with three
+switches, "1 gentle", "2 normal" and "3 fast", of which one is on. Include
+them in the bridge too if you want them there; as with every accessory, set
+the names in Home Assistant before adding them.
+
 ### Boilers fired by a wall thermostat (Plugwise Emma)
 
 A Plugwise Emma or Anna without External Control fires the boiler whenever its
@@ -317,14 +329,16 @@ attribute says why the boiler is held off.
 Like a car's climate control, each room has two controls beside its setpoint.
 Both are temporary.
 
-**Auto level** (`select.cozynomics_<room>_auto_level`): how eagerly the room
-works toward its setpoint.
+**Auto level** (`select.cozynomics_<room>_auto_level`): how hard the room's
+noisy sources, the AC and electric heaters, work toward the setpoint. When
+the room calls for heat or cooling doesn't change, and radiators and the
+boiler always run as normal: a radiator is gentle by nature.
 
-| Level | The room calls | Radiator valves open fully at | Radiator base under the AC | AC setpoint while behind |
-|---|---|---|---|---|
-| 1, gentle | 1.5 × the comfort band off | 2 × as far below the target | as set | the target, not rounded up |
-| 2, normal | at the comfort band | as set (1 °C) | as set | the target |
-| 3, fast | ½ × the comfort band off | ½ × as far below the target | doubled | 2 °C past the target |
+| Level | AC and smart heaters | Plug-in heaters |
+|---|---|---|
+| 1, gentle | set at most 1 °C past the room's temperature, creeping up to the target, so they stay quiet | as normal |
+| 2, normal | the target | as normal |
+| 3, fast | 2 °C past the target while the room is more than 0.5 °C behind | join in once the room is more than 1 °C behind |
 
 CozyNomics never touches an AC's fan: the inverter follows the setpoint.
 

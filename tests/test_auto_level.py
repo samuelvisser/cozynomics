@@ -6,11 +6,14 @@ from datetime import timedelta
 
 import pytest
 from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import async_mock_service
 
+from custom_components.cozynomics.auto_level import device_setpoint, level
 from custom_components.cozynomics.schedule import EDGE_LOW, ScheduleHolds
 
 from .test_decision_loop import (
     AC,
+    VALVE,
     Services,
     _ac,
     _coordinator,
@@ -18,6 +21,7 @@ from .test_decision_loop import (
     _room_temp,
     _run,
     _thermostat,
+    _valve,
 )
 from .test_schedule import SCHEDULED, T0, WINDOW, _number, _setup
 
@@ -53,23 +57,58 @@ def test_temporary_states_end_like_a_change_by_hand() -> None:
     assert holds.ended == [("room", "full_blast")]
 
 
-async def test_level_1_waits_longer_and_level_3_sooner(
-    hass: HomeAssistant, services: Services
-) -> None:
-    for level, calls in ((1, False), (2, True)):
-        coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
-        coordinator.auto_levels["room"] = level
-        _thermostat(hass, 20)
-        _room_temp(hass, 19.5)  # 0.5 under: past band 0.4, within 0.6
-        _ac(hass)
-        await _run(hass, coordinator)
-        assert (coordinator.room_decisions["room"].direction == "heat") is calls
+def test_the_device_setpoint_per_level() -> None:
+    gentle, normal, fast = level(1), level(2), level(3)
+    assert device_setpoint(21, 18, True, gentle) == 19  # creeps up, a degree ahead
+    assert device_setpoint(21, 20.5, True, gentle) == 21
+    assert device_setpoint(21, 18, True, normal) == 21
+    assert device_setpoint(21, 18, True, fast) == 23
+    assert device_setpoint(21, 20.8, True, fast) == 21  # nearly there: no push
+    assert device_setpoint(22, 26, False, gentle) == 25
+    assert device_setpoint(22, 26, False, fast) == 20
 
+
+async def test_level_1_keeps_the_ac_gentle(hass: HomeAssistant, services: Services) -> None:
     coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
-    coordinator.auto_levels["room"] = 3
-    _room_temp(hass, 19.7)  # 0.3 under: level 3's band is 0.2
+    coordinator.auto_levels["room"] = 1
+    _thermostat(hass, 21)
+    _room_temp(hass, 18.0)
+    _ac(hass)
     await _run(hass, coordinator)
     assert coordinator.room_decisions["room"].direction == "heat"
+    assert services.to("climate.set_temperature", AC) == [{"entity_id": AC, "temperature": 19}]
+
+
+async def test_levels_leave_the_radiators_alone(hass: HomeAssistant, services: Services) -> None:
+    openings = []
+    for value in (1, 2, 3):
+        coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]))
+        coordinator.auto_levels["room"] = value
+        _thermostat(hass, 21)
+        _room_temp(hass, 18.0)
+        _valve(hass)
+        await _run(hass, coordinator)
+        decision = coordinator.room_decisions["room"]
+        openings.append((decision.direction, decision.source, decision.helper_devices))
+    assert openings[0] == openings[1] == openings[2]
+
+
+async def test_level_3_brings_in_the_heaters_when_far_behind(
+    hass: HomeAssistant, services: Services
+) -> None:
+    plug = "switch.room_heater_plug"
+    turn_on = async_mock_service(hass, "switch", "turn_on")
+    for value, helps in ((2, False), (3, True)):
+        coordinator = await _coordinator(hass, _room(ac_entities=[AC], heater_entities=[plug]))
+        coordinator.auto_levels["room"] = value
+        _thermostat(hass, 21)
+        _room_temp(hass, 18.0)
+        _ac(hass)
+        hass.states.async_set(plug, "off")
+        await _run(hass, coordinator)
+        decision = coordinator.room_decisions["room"]
+        assert (plug in decision.helper_devices) is helps
+    assert [call.data["entity_id"] for call in turn_on] == [plug]
 
 
 async def test_level_3_pushes_the_ac_while_behind(
@@ -89,7 +128,7 @@ async def test_select_and_switch_reset_at_the_schedule(hass: HomeAssistant) -> N
     coordinator = entry.runtime_data.coordinator
     level = "select.cozynomics_bedroom_auto_level"
     blast = "switch.cozynomics_bedroom_full_blast"
-    assert hass.states.get(level).state == "2"
+    assert hass.states.get(level).state == "2_normal"
     assert hass.states.get(blast).state == "off"
 
     await _number(hass, SCHEDULED, 21)
@@ -97,7 +136,7 @@ async def test_select_and_switch_reset_at_the_schedule(hass: HomeAssistant) -> N
     coordinator.schedule.room("bedroom").hold = None
     coordinator.schedule.room("bedroom").last_change = None
     await hass.services.async_call(
-        "select", "select_option", {"entity_id": level, "option": "3"}, blocking=True
+        "select", "select_option", {"entity_id": level, "option": "3_fast"}, blocking=True
     )
     await hass.services.async_call("switch", "turn_on", {"entity_id": blast}, blocking=True)
     await hass.async_block_till_done()
@@ -107,13 +146,13 @@ async def test_select_and_switch_reset_at_the_schedule(hass: HomeAssistant) -> N
 
     # Set just now, so the next schedule change carries them; the one after ends them.
     await _number(hass, SCHEDULED, 21.5)
-    assert hass.states.get(level).state == "3"
+    assert hass.states.get(level).state == "3_fast"
     coordinator.schedule.room("bedroom").last_change = None
     for temp in coordinator.schedule.room("bedroom").temporary.values():
         temp.since -= timedelta(hours=3)
     await _number(hass, SCHEDULED, 21)
     await hass.async_block_till_done()
-    assert hass.states.get(level).state == "2"
+    assert hass.states.get(level).state == "2_normal"
     assert hass.states.get(blast).state == "off"
 
 

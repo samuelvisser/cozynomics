@@ -859,7 +859,7 @@ class CozyNomicsCoordinator:
                         room,
                         override,
                         decision,
-                        (room.get("comfort_band") or default_band) * eagerness.band_factor,
+                        room.get("comfort_band") or default_band,
                         ac_units_by_id,
                     )
                 else:
@@ -926,7 +926,7 @@ class CozyNomicsCoordinator:
                     )
                     continue
 
-            band = (room.get("comfort_band") or default_band) * eagerness.band_factor
+            band = room.get("comfort_band") or default_band
             direction_limit = _room_direction_limit(hass, room)
             direction = self._hysteresis_direction(
                 room_id,
@@ -1028,7 +1028,6 @@ class CozyNomicsCoordinator:
                     base = room.get("radiator_base_opening")
                     if base is None:
                         base = boiler.get("radiator_base_opening") or 0
-                    base = min(100.0, base * eagerness.base_factor)
                     candidates = [
                         source
                         for source, usable in (
@@ -1086,6 +1085,21 @@ class CozyNomicsCoordinator:
                         decision.note = "cooling is always via the AC — the boiler can't cool"
                     else:
                         decision.note = "nothing capable is wired up for this request"
+
+            if (
+                eagerness.heaters_behind is not None
+                and direction == DIRECTION_HEAT
+                and has_heater
+                and decision.source != SOURCE_HEATER
+                and low - current > eagerness.heaters_behind
+            ):
+                # Auto level 3: the electric heaters help while far behind.
+                decision.helper_devices = [
+                    e for e in decision.heater_entities if heater_available(hass, e)
+                ]
+                if decision.source is None:
+                    decision.source = SOURCE_HEATER
+                decision.note = f"{decision.note}; auto level 3, so the electric heaters help"
 
             if fallback is not None:
                 label = house.replace("_", " ").replace("ac", "AC")

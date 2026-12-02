@@ -20,7 +20,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import CozyNomicsConfigEntry
-from .auto_level import DEFAULT_LEVEL, LEVELS
+from .auto_level import LEVELS, from_option
+from .auto_level import level as auto_level
 from .const import DOMAIN, HEAT_SOURCE_AUTO, HEAT_SOURCES, NAME
 from .coordinator import CozyNomicsCoordinator
 
@@ -92,14 +93,14 @@ class CozyNomicsAutoLevel(SelectEntity):
     _attr_should_poll = False
     _attr_translation_key = "auto_level"
     _attr_icon = "mdi:speedometer"
-    _attr_options = [str(level) for level in LEVELS]
+    _attr_options = [option.option for option in LEVELS.values()]
 
     def __init__(self, coordinator: CozyNomicsCoordinator, room: dict) -> None:
         self._coordinator = coordinator
         self._room_id = room["id"]
         self.entity_id = f"select.{DOMAIN}_{self._room_id}_auto_level"
         self._attr_unique_id = f"{DOMAIN}_{self._room_id}_auto_level"
-        self._attr_current_option = str(DEFAULT_LEVEL)
+        self._attr_current_option = auto_level(None).option
         self.update(room, write_state=False)
 
     def update(self, room: dict, *_: object, write_state: bool = True) -> None:
@@ -115,7 +116,7 @@ class CozyNomicsAutoLevel(SelectEntity):
     @callback
     def _handle_cycle(self) -> None:
         # The schedule (or Away) may have put it back to 2.
-        option = str(self._coordinator.auto_levels.get(self._room_id, DEFAULT_LEVEL))
+        option = auto_level(self._coordinator.auto_levels.get(self._room_id)).option
         if option != self._attr_current_option and self.hass is not None:
             self._attr_current_option = option
             self.async_write_ha_state()
@@ -123,7 +124,7 @@ class CozyNomicsAutoLevel(SelectEntity):
     async def async_select_option(self, option: str) -> None:
         self._attr_current_option = option
         self.async_write_ha_state()
-        await self._coordinator.async_set_auto_level(self._room_id, int(option))
+        await self._coordinator.async_set_auto_level(self._room_id, from_option(option).level)
 
 
 class CozyNomicsHeatSource(SelectEntity, RestoreEntity):
