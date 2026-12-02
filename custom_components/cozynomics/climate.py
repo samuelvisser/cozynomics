@@ -83,15 +83,23 @@ def _hvac_modes_for_room(room: dict) -> list[HVACMode]:
     doesn't, and nothing needs to be kept in sync by hand. Auto is always
     offered: "let CozyNomics decide whether this room needs heat or cool
     right now", which is meaningful even for a heat-only room (it just never
-    picks cool). A room that can cool also gets Heat/Cool: a range, heating
-    below its low setpoint and cooling above its high one, as a wall
-    thermostat like the Plugwise Emma offers (and the Home app's Auto with
-    two setpoints).
+    picks cool).
+
+    A room that can cool has two setpoints instead, like a wall thermostat
+    such as the Plugwise Emma: heat up to the low one, cool down to the high
+    one (see `_has_range`). Heat only heats, Cool only cools, and Heat/Cool
+    does both, which is its Auto (the Home app calls it Auto too).
     """
-    modes = [HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO]
-    if room.get("ac_unit_ids"):
-        modes += [HVACMode.COOL, HVACMode.HEAT_COOL]
-    return modes
+    if _has_range(room):
+        return [HVACMode.OFF, HVACMode.HEAT, HVACMode.COOL, HVACMode.HEAT_COOL]
+    return [HVACMode.OFF, HVACMode.HEAT, HVACMode.AUTO]
+
+
+def _has_range(room: dict) -> bool:
+    """Rooms that can cool get a heating and a cooling setpoint; rooms that
+    can only heat keep one setpoint, so nobody sets a cooling point that
+    nothing can reach."""
+    return bool(room.get("ac_unit_ids"))
 
 
 def _preset_modes_for_room(room: dict) -> list[str]:
@@ -110,6 +118,19 @@ def _preset_modes_for_room(room: dict) -> list[str]:
     return presets
 
 
+def _closest_mode(mode: HVACMode | None, modes: list[HVACMode]) -> HVACMode:
+    """`mode`, or what comes closest to it among `modes` (auto and
+    heat_cool both mean "heat or cool as needed")."""
+    if mode in modes:
+        return mode
+    for alias in ((HVACMode.HEAT_COOL, HVACMode.AUTO), (HVACMode.AUTO, HVACMode.HEAT_COOL)):
+        if mode == alias[0] and alias[1] in modes:
+            return alias[1]
+    if mode == HVACMode.COOL or mode in (HVACMode.AUTO, HVACMode.HEAT_COOL):
+        return HVACMode.HEAT if HVACMode.HEAT in modes else HVACMode.OFF
+    return HVACMode.OFF
+
+
 class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
     """A climate entity CozyNomics generates and owns for a single room."""
 
@@ -119,10 +140,8 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
     _attr_target_temperature_step = VIRTUAL_THERMOSTAT_STEP
     _attr_min_temp = VIRTUAL_THERMOSTAT_MIN_TEMP
     _attr_max_temp = VIRTUAL_THERMOSTAT_MAX_TEMP
-    _attr_supported_features = (
-        ClimateEntityFeature.TARGET_TEMPERATURE
-        | ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
-        | ClimateEntityFeature.TURN_ON
+    _BASE_FEATURES = (
+        ClimateEntityFeature.TURN_ON
         | ClimateEntityFeature.TURN_OFF
         | ClimateEntityFeature.PRESET_MODE
     )
@@ -156,10 +175,18 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
             model="Virtual thermostat",
         )
 
+        # One setpoint, or a heating and a cooling setpoint (never both, so
+        # the dashboard and the Home app show exactly one kind of dial).
+        self._range = _has_range(room)
+        self._attr_supported_features = self._BASE_FEATURES | (
+            ClimateEntityFeature.TARGET_TEMPERATURE_RANGE
+            if self._range
+            else ClimateEntityFeature.TARGET_TEMPERATURE
+        )
         modes = _hvac_modes_for_room(room)
         self._attr_hvac_modes = modes
         if self._attr_hvac_mode not in modes:
-            self._attr_hvac_mode = HVACMode.OFF
+            self._attr_hvac_mode = _closest_mode(self._attr_hvac_mode, modes)
 
         presets = _preset_modes_for_room(room)
         self._attr_preset_modes = presets
@@ -252,14 +279,10 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
 
         last_state = await self.async_get_last_state()
         if last_state is not None:
-            if last_state.state in (m.value for m in self._attr_hvac_modes):
-                self._attr_hvac_mode = HVACMode(last_state.state)
-            last_target = last_state.attributes.get(ATTR_TEMPERATURE)
-            if last_target is not None:
-                try:
-                    self._attr_target_temperature = float(last_target)
-                except (TypeError, ValueError):
-                    pass
+            if last_state.state in HVACMode._value2member_map_:
+                self._attr_hvac_mode = _closest_mode(
+                    HVACMode(last_state.state), self._attr_hvac_modes
+                )
             for key, attr in (
                 (ATTR_TARGET_TEMP_LOW, "_attr_target_temperature_low"),
                 (ATTR_TARGET_TEMP_HIGH, "_attr_target_temperature_high"),
@@ -268,6 +291,20 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
                     setattr(self, attr, float(last_state.attributes[key]))
                 except (KeyError, TypeError, ValueError):
                     pass
+            try:
+                last_target = float(last_state.attributes[ATTR_TEMPERATURE])
+            except (KeyError, TypeError, ValueError):
+                last_target = None
+            if last_target is not None:
+                self._attr_target_temperature = last_target
+                if self._range:
+                    # Coming from one setpoint: it becomes the edge that
+                    # was in use, so the room keeps what it was set to.
+                    if last_state.state == HVACMode.COOL:
+                        self._attr_target_temperature_high = last_target
+                    else:
+                        self._attr_target_temperature_low = last_target
+                    self._order_range(prefer_low=last_state.state != HVACMode.COOL)
             last_preset = last_state.attributes.get(ATTR_PRESET_MODE)
             if last_preset in self._attr_preset_modes:
                 self._attr_preset_mode = last_preset
@@ -288,21 +325,32 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         low, high = kwargs.get(ATTR_TARGET_TEMP_LOW), kwargs.get(ATTR_TARGET_TEMP_HIGH)
         if temperature is None and low is None and high is None:
             return
-        if temperature is not None:
+        if temperature is not None and self._range:
+            # One temperature for a two-setpoint room: the edge its mode uses.
+            if self._attr_hvac_mode == HVACMode.COOL:
+                high = temperature
+            else:
+                low = temperature
+        elif temperature is not None:
             self._attr_target_temperature = clamp(temperature)
         if low is not None:
             self._attr_target_temperature_low = clamp(low)
         if high is not None:
             self._attr_target_temperature_high = clamp(high)
-        if self._attr_target_temperature_low > self._attr_target_temperature_high:
-            # Never a range that asks for heat and cool at once.
-            if high is not None and low is None:
-                self._attr_target_temperature_low = self._attr_target_temperature_high
-            else:
-                self._attr_target_temperature_high = self._attr_target_temperature_low
+        self._order_range(prefer_low=low is not None)
         self._thermostat_changed()
         self.async_write_ha_state()
         self._request_decision()
+
+    def _order_range(self, *, prefer_low: bool) -> None:
+        """Never a range that asks for heat and cool at once: the edge just
+        set wins and the other moves along."""
+        if self._attr_target_temperature_low <= self._attr_target_temperature_high:
+            return
+        if prefer_low:
+            self._attr_target_temperature_high = self._attr_target_temperature_low
+        else:
+            self._attr_target_temperature_low = self._attr_target_temperature_high
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
         if hvac_mode not in self._attr_hvac_modes:

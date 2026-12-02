@@ -189,11 +189,11 @@ auto) and a target temperature, and nothing else. It has no fan mode or swing,
 so the Home app has no fan to switch on by accident. Its `hvac_action` shows
 whether CozyNomics is heating or cooling the room right now.
 
-A room with an AC also gets **Heat/Cool**: a range with a heating and a
-cooling setpoint, like a Plugwise Emma. Below the low setpoint the room is
-heated, above the high one it is cooled, and in between nothing runs. The
-Home app shows this as Auto with two setpoints. **Auto** keeps one setpoint
-and heats or cools toward it.
+A room with an AC has two setpoints, like a Plugwise Emma: a heating
+setpoint and a cooling setpoint, always shown together. **Heat** heats up to
+the heating setpoint, **Cool** cools down to the cooling setpoint, and
+**Heat/Cool** does both, with nothing running in between (the Home app calls
+it Auto). A room that can only heat keeps one setpoint, with Heat and Auto.
 
 In the HomeKit Bridge options, include the room thermostats and leave out the
 AC units' own climate entities. Keep the AC units' fan, vane and night mode

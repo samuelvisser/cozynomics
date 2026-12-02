@@ -22,6 +22,7 @@ from typing import Any
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from homeassistant.components.climate import ClimateEntityFeature
 from homeassistant.core import (
     Context,
     Event,
@@ -95,9 +96,12 @@ def _room_targets(hass: HomeAssistant, room: dict) -> tuple[float | None, float 
         return None, None
     low = _as_float(state.attributes.get("target_temp_low"))
     high = _as_float(state.attributes.get("target_temp_high"))
-    if state.state == "heat_cool" and low is not None and high is not None:
-        return min(low, high), max(low, high)
     target = _as_float(state.attributes.get("temperature"))
+    if low is not None and high is not None and (state.state == "heat_cool" or target is None):
+        # A range: heat below the low edge, cool above the high one. In heat
+        # or cool mode the thermostat's mode rules out the other edge
+        # (see _room_direction_limit), as on a Plugwise Emma.
+        return min(low, high), max(low, high)
     if target is None:
         target = low if low is not None else high
     return target, target
@@ -310,8 +314,23 @@ class CozyNomicsCoordinator:
                     blocking=True, context=OWN_COMMANDS.context(),
                 )
             if target is not None:
+                features = int(state.attributes.get("supported_features") or 0)
+                range_only = features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE and not (
+                    features & ClimateEntityFeature.TARGET_TEMPERATURE
+                )
+                if not range_only:
+                    data: dict[str, Any] = {"temperature": target}
+                else:
+                    # Two setpoints: move the edge the device works on.
+                    low = _as_float(state.attributes.get("target_temp_low")) or target
+                    high = _as_float(state.attributes.get("target_temp_high")) or target
+                    if mode == "cool":
+                        high, low = target, min(low, target)
+                    else:
+                        low, high = target, max(high, target)
+                    data = {"target_temp_low": low, "target_temp_high": high}
                 await self._hass.services.async_call(
-                    "climate", "set_temperature", {"entity_id": thermostat, "temperature": target},
+                    "climate", "set_temperature", {"entity_id": thermostat, **data},
                     blocking=True, context=OWN_COMMANDS.context(),
                 )
         await self.async_run_once()
