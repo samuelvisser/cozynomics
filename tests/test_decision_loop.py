@@ -564,6 +564,38 @@ async def test_valve_without_position_control_stays_thermostatic(
     assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 21}]
 
 
+async def test_a_room_sets_its_own_full_open_distance(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A bathroom with its window always open opens fully until 1 °C below,
+    while the boiler setting stays at 2 °C."""
+    coordinator = await _position_room(hass, valve_full_open_below=1.0)
+    # 0.4 below, fully open at 1 below: 20 % + 80 % x 0.4 = 52 %, rounded to 50 %
+    _room_temp(hass, 20.6)
+
+    await _run(hass, coordinator)
+
+    assert services.to("number.set_value", VALVE_OPENING) == [
+        {"entity_id": VALVE_OPENING, "value": 50.0}
+    ]
+
+
+def test_room_valve_settings_follow_the_boiler_unless_set() -> None:
+    from custom_components.cozynomics.config_model import (
+        normalise_room,
+        with_room_overrides,
+    )
+
+    boiler = {"valve_full_open_below": 2.0, "valve_min_opening": 20.0, "valve_coast_minutes": 10.0}
+    room = normalise_room("bathroom", {"name": "Bathroom", "valve_full_open_below": 1, "valve_coast_minutes": 0})
+    assert room is not None
+    merged = with_room_overrides(boiler, room)
+    assert merged["valve_full_open_below"] == 1.0
+    assert merged["valve_coast_minutes"] == 0.0  # 0 is a setting, not "follow"
+    assert merged["valve_min_opening"] == 20.0
+    assert boiler["valve_full_open_below"] == 2.0  # the boiler's own stay
+
+
 def test_valve_opening_curve() -> None:
     from custom_components.cozynomics.drivers import valve_opening
 

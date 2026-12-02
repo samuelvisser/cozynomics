@@ -43,6 +43,7 @@ from .const import (
     VALVE_IDLE_OFF,
     VALVE_CONTROL_POSITION,
 )
+from .config_model import with_room_overrides
 from .decision import BoilerStatus, RoomDecision, float_attr, float_state
 from .auto_level import device_setpoint
 from .auto_level import level as auto_level
@@ -601,6 +602,7 @@ class Drivers:
             room_temp = room_current(hass, room)
             measured_by = [s.entity for s in room_sources(room) if s.weight > 0]
             control = room.get("valve_control") or boiler.get("valve_control")
+            room_boiler = with_room_overrides(boiler, room)
             if not wants_heat:
                 opening = 0.0
             elif decision.full_blast == DIRECTION_HEAT:
@@ -608,7 +610,7 @@ class Drivers:
             elif assist is not None:
                 opening = assist
             else:
-                opening = valve_opening(decision.target, room_temp, boiler)
+                opening = valve_opening(decision.target, room_temp, room_boiler)
             room_wants_heat, room_opening = wants_heat, opening
             # A valve set by hand, with helpers: under position control the
             # room's radiators still heat to its target by opening.
@@ -625,7 +627,7 @@ class Drivers:
                     and room_temp < decision.target
                 )
                 room_opening = (
-                    valve_opening(decision.target, room_temp, boiler) if room_wants_heat else 0.0
+                    valve_opening(decision.target, room_temp, room_boiler) if room_wants_heat else 0.0
                 )
             for valve in decision.radiator_entities:
                 # Following a device set by hand: only its helpers heat.

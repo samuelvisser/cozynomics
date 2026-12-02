@@ -38,6 +38,7 @@ from .const import (
     OPT_BOILER,
     OPT_GENERAL,
     PRICE_SOURCES,
+    ROOM_VALVE_OVERRIDES,
     ROOM_MODES,
     SOURCE_ENERGY,
     SOURCE_MANUAL,
@@ -302,8 +303,20 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "boiler_off_above": as_float(raw.get("boiler_off_above")),
         # None follows the house-wide `override_window_hours`.
         "override_window_hours": as_float(raw.get("override_window_hours")),
+        # None follows the boiler's setting of the same name.
+        **{key: as_float(raw.get(key)) for key in ROOM_VALVE_OVERRIDES},
         **room_size(raw),
     }
+
+
+def with_room_overrides(boiler: Mapping[str, Any], room: Mapping[str, Any]) -> dict[str, Any]:
+    """The boiler settings as one room sees them: its own valve settings
+    (`ROOM_VALVE_OVERRIDES`) where it has them, the boiler's otherwise."""
+    merged = dict(boiler)
+    for key in ROOM_VALVE_OVERRIDES:
+        if room.get(key) is not None:
+            merged[key] = room[key]
+    return merged
 
 
 def temperature_sources(raw: Mapping[str, Any]) -> dict[str, Any]:

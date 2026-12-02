@@ -38,7 +38,7 @@ from homeassistant.helpers.event import (
 from homeassistant.util import dt as dt_util
 
 from . import reasoning
-from .config_model import RuntimeConfig
+from .config_model import RuntimeConfig, with_room_overrides
 from .const import (
     VALVE_CONTROL_POSITION,
     COORDINATOR_UPDATE_INTERVAL_SECONDS,
@@ -956,7 +956,10 @@ class CozyNomicsCoordinator:
             )
             trend = self._trends.setdefault(room_id, RoomTrend())
             trend.add(dt_util.utcnow(), current)
-            coast_minutes = float(boiler.get("valve_coast_minutes", DEFAULT_COAST_MINUTES) or 0)
+            coast_minutes = float(
+                with_room_overrides(boiler, room).get("valve_coast_minutes", DEFAULT_COAST_MINUTES)
+                or 0
+            )
             coasting = (
                 direction == DIRECTION_HEAT
                 and self._served_by.get(room_id) != SOURCE_AC

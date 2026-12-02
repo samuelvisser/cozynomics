@@ -296,7 +296,12 @@ target on that stored heat stops calling early instead of overshooting.
 **Radiators stay warm for** (10 minutes by default; 0 turns it off) sets how
 far ahead CozyNomics looks: a room warming 3 °C an hour stops half a degree
 short. A radiator's heat fades within minutes once its valve closes, so keep
-this short; a long value makes a room stop well short and start again. Rooms an AC is serving don't coast, since an AC's heat stops at once.
+this short; a long value makes a room stop well short and start again.
+Rooms an AC is serving don't coast, since an AC's heat stops at once.
+**Fully open at**, **Smallest opening** and **Radiators stay warm for** can
+also be set per room (room settings, Advanced; empty follows the boiler). A
+small room with a big radiator, or one that is aired all the time, may want
+its valves fully open until closer to the target.
 An open valve's own regulation (`smart_temperature_control`) is switched
 off, its setpoint is pushed to its maximum so it keeps calling, and its
 opening and closing degree both hold the chosen opening; a

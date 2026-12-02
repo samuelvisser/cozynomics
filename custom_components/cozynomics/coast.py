@@ -11,8 +11,8 @@ current rise, by default 10 minutes), it stops calling and coasts.
 Rooms an AC is serving don't coast: an AC's heat stops the moment it
 does.
 
-The coast time is a boiler setting (`valve_coast_minutes`); 0 turns it
-off. Learning it per room from history can replace the fixed value later.
+The coast time is a boiler setting (`valve_coast_minutes`) that a room can
+set for itself; 0 turns it off. Learning it per room from history can replace the fixed value later.
 """
 
 from __future__ import annotations

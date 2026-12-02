@@ -195,6 +195,14 @@ DEFAULT_BOILER: dict = {
     "dhw_entity": None,
 }
 
+# Boiler valve settings a room can set for itself; a room's empty value
+# follows the boiler's (see config_model.with_room_overrides).
+ROOM_VALVE_OVERRIDES: tuple[str, ...] = (
+    "valve_full_open_below",
+    "valve_min_opening",
+    "valve_coast_minutes",
+)
+
 # Where a usage entity comes from
 SOURCE_ENERGY = "energy"
 SOURCE_MANUAL = "manual"
