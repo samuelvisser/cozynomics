@@ -52,6 +52,7 @@ from .const import (
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available
 from .overrides import KIND_AC, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
+from .roomtemp import room_current
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -78,21 +79,7 @@ def _room_target(hass: HomeAssistant, room: dict) -> float | None:
 
 
 def _room_current(hass: HomeAssistant, room: dict) -> float | None:
-    current_entity = room.get("current_temp_entity")
-    if current_entity:
-        temp = float_state(hass, current_entity)
-        if temp is not None:
-            return temp
-    thermostat_entity = room.get("thermostat_entity") or ""
-    if thermostat_entity.startswith("climate."):
-        state = hass.states.get(thermostat_entity)
-        if state is not None:
-            temp = state.attributes.get("current_temperature")
-            try:
-                return float(temp) if temp is not None else None
-            except (TypeError, ValueError):
-                return None
-    return None
+    return room_current(hass, room)
 
 
 def _room_direction_limit(hass: HomeAssistant, room: dict) -> str | None:

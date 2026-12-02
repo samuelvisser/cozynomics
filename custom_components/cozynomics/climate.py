@@ -63,6 +63,7 @@ from .const import (
     virtual_thermostat_entity_id,
 )
 from .coordinator import CozyNomicsCoordinator
+from .roomtemp import TemperatureSource, room_sources, room_temperature
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -128,7 +129,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._attr_hvac_mode = HVACMode.OFF
         self._attr_preset_mode = MODE_AUTO
         self._attr_preset_modes: list[str] = [MODE_AUTO]
-        self._current_temp_entity: str | None = None
+        self._sources: list[TemperatureSource] = []
         self._remove_temp_tracker = None
         self._attr_hvac_action = HVACAction.OFF
         self.update_room(room, write_state=False)
@@ -152,9 +153,9 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         if self._attr_preset_mode not in presets:
             self._attr_preset_mode = MODE_AUTO
 
-        new_source = room.get("current_temp_entity")
-        if new_source != self._current_temp_entity:
-            self._current_temp_entity = new_source
+        sources = room_sources(room)
+        if sources != self._sources:
+            self._sources = sources
             self._subscribe_current_temp()
         self._read_current_temp()
 
@@ -166,10 +167,10 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         if self._remove_temp_tracker is not None:
             self._remove_temp_tracker()
             self._remove_temp_tracker = None
-        if self.hass is None or not self._current_temp_entity:
+        if self.hass is None or not self._sources:
             return
         self._remove_temp_tracker = async_track_state_change_event(
-            self.hass, [self._current_temp_entity], self._handle_current_temp_change
+            self.hass, [s.entity for s in self._sources], self._handle_current_temp_change
         )
 
     @callback
@@ -178,16 +179,10 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self.async_write_ha_state()
 
     def _read_current_temp(self) -> None:
-        self._attr_current_temperature = None
-        if not self._current_temp_entity or self.hass is None:
-            return
-        state = self.hass.states.get(self._current_temp_entity)
-        if state is None or state.state in (None, "unknown", "unavailable"):
-            return
-        try:
-            self._attr_current_temperature = float(state.state)
-        except (TypeError, ValueError):
-            self._attr_current_temperature = None
+        """The room's blended temperature (see roomtemp.py)."""
+        self._attr_current_temperature = (
+            room_temperature(self.hass, self._sources) if self.hass is not None else None
+        )
 
     @property
     def hvac_action(self) -> HVACAction:

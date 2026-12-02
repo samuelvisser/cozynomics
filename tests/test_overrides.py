@@ -19,7 +19,6 @@ from .test_decision_loop import (
     _room,
     _room_temp,
     _run,
-    _thermostat,
     _valve,
 )
 

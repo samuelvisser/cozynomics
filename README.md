@@ -40,6 +40,8 @@ The architecture behind this, and the steps still to come, are in
 | Boiler demand through a wall thermostat's setpoint (Plugwise Emma) | ✅ 0.3 |
 | Decision-loop tests | ✅ 0.3 |
 | Learns from history Home Assistant already has, then from its own data | ✅ 0.3.1 |
+| Room temperature blended from all the room's sensors, calibrated per sensor | ✅ 0.3.1 |
+| A device changed by hand serves its room alone until the room's next target | ✅ 0.3.1 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
@@ -78,6 +80,40 @@ areas (an open-plan kitchen and living room), or none.
    `climate`, `number` or `input_number` entity, such as an ESP32 display.
 4. Tick **Has a radiator that must be opened by hand** for a radiator that
    isn't smart yet.
+5. If you picked more than one temperature sensor, the last form calibrates
+   them (see below).
+
+### The room's temperature
+
+A room can have several thermometers: a wall sensor, the AC's own sensor, a
+radiator valve's sensor. Pick all of them under **Temperature sensors**
+(sensors and climate entities both work; for a climate entity its current
+temperature is used). The **Calibrate** form then shows what each reads now,
+and asks for each:
+
+- **Weight**: its share of the room's temperature. 0 keeps it out of the
+  average (handy for a valve that sits next to a hot radiator).
+- **Correction**: added to its reading. If a sensor reads 18.6 °C while the
+  room is 18.0 °C, enter −0.6.
+
+The result is `sensor.cozynomics_<room>_temperature`, which the room's
+thermostat shows and the decision loop works with. Its attributes list every
+source with its reading, weight and correction. Unavailable sensors are left
+out until they come back.
+
+### Changing a device by hand
+
+You can still change an AC or a radiator valve directly, from a dashboard,
+the AC's remote or the valve's knob. CozyNomics notices, and:
+
+- the room's thermostat takes that device's mode and target, so it always
+  shows what is happening;
+- that device alone serves the room until the room's thermostat gets a new
+  target from anywhere else (a schedule, the Home app, a dashboard), or the
+  room is switched off. Then CozyNomics is in charge again.
+
+The room's reasoning sensor says when a room is following a device set by
+hand.
 
 To change a room later, open it from the integration page and choose
 **Reconfigure**. Changes apply right away, without a restart.
@@ -269,7 +305,7 @@ gives backfill more to work with for sensors without a state class.
 |---|---|
 | Entry options, `general` | Outside temperature, weather entity, gas and electricity meters and prices, default comfort band and window timeout |
 | Entry options, `boiler` | Whether CozyNomics manages the boiler, its protocol, its climate entity and optional telemetry |
-| Subentry `room` | Name, areas, thermostat, temperature sensor, windows, AC units, smart radiators, manual radiator, source mode, floor area and ceiling height, overrides |
+| Subentry `room` | Name, areas, thermostat, temperature sensors and their calibration, windows, AC units, smart radiators, manual radiator, source mode, floor area and ceiling height, overrides |
 | Subentry `compressor_group` | Indoor units sharing one outdoor unit, its power sensor, whether it can heat and cool |
 
 `config_model.build_config()` flattens all of this into the one dict the
@@ -309,6 +345,8 @@ coordinator.py    the decision loop
 decision.py       what a cycle decides, shared by the loop, drivers and entities
 drivers.py        AC, radiator valve and boiler drivers; boiler demand strategies
 valves.py         external temperature inputs on radiator valves
+roomtemp.py       a room's temperature, blended and calibrated from its sensors
+overrides.py      telling a person's device change from CozyNomics' own
 history.py        reads history: trusted data from the trusted-from date, backfill before it
 backfill/         older data Home Assistant already has, weighted below trusted data
 samples.py        the shapes history is passed around in

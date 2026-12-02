@@ -11,6 +11,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+import voluptuous as vol
 from homeassistant.config_entries import (
     ConfigEntry,
     ConfigFlow,
@@ -20,9 +21,10 @@ from homeassistant.config_entries import (
     SubentryFlowResult,
 )
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.data_entry_flow import section
 from homeassistant.util import slugify
 
-from . import discovery
+from . import discovery, roomtemp
 from .config_model import room_id_for
 from .const import (
     BOILER_DEMAND_STRATEGIES,
@@ -320,7 +322,7 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("thermostat_source", choice(THERMOSTAT_SOURCES, "thermostat_source"), required=True,
           default=THERMOSTAT_SOURCE_VIRTUAL),
     Field("thermostat_entity", entity(["climate", "number", "input_number"])),
-    Field("current_temp_entity", TEMPERATURE_SENSOR),
+    Field("temperature_entities", entity(["sensor", "climate"], multiple=True)),
     Field("window_entities", WINDOW_SENSORS),
     Field("ac_entities", entity("climate", multiple=True)),
     Field("radiator_entities", entity("climate", multiple=True)),
@@ -338,7 +340,7 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
 # Which discovery role pre-fills which room field, and whether it takes
 # every confident match or only the best one.
 _ROOM_SUGGESTION_ROLES: dict[str, tuple[str, bool]] = {
-    "current_temp_entity": (discovery.ROLE_CURRENT_TEMP, False),
+    "temperature_entities": (discovery.ROLE_CURRENT_TEMP, True),
     "window_entities": (discovery.ROLE_WINDOW, True),
     "ac_entities": (discovery.ROLE_AC, True),
     "radiator_entities": (discovery.ROLE_RADIATOR, True),
@@ -377,6 +379,9 @@ class RoomSubentryFlow(_SubentryFlow):
         if not self._data:
             subentry = self._get_reconfigure_subentry()
             self._data = {**subentry.data, "room_id": room_id_for(subentry)}
+            # Rooms from before 0.3.1 had a single temperature sensor.
+            if not self._data.get("temperature_entities") and self._data.get("current_temp_entity"):
+                self._data["temperature_entities"] = [self._data["current_temp_entity"]]
         return await self.async_step_room(user_input)
 
     async def async_step_room(self, user_input: dict[str, Any] | None = None) -> SubentryFlowResult:
@@ -419,9 +424,10 @@ class RoomSubentryFlow(_SubentryFlow):
                 errors["thermostat_entity"] = "thermostat_required"
             else:
                 self._data.update(values)
-                if not self._data.get("room_id"):
-                    self._data["room_id"] = self._new_room_id(self._data["name"])
-                return self._finish(self._data["name"], unique_id=self._data["room_id"])
+                self._data.pop("current_temp_entity", None)
+                if self._data.get("temperature_entities"):
+                    return await self.async_step_calibration()
+                return self._finish_room()
 
         return self.async_show_form(
             step_id="devices",
@@ -429,6 +435,56 @@ class RoomSubentryFlow(_SubentryFlow):
             errors=errors,
             description_placeholders={"room": self._data.get("name", "")},
         )
+
+    async def async_step_calibration(
+        self, user_input: dict[str, Any] | None = None
+    ) -> SubentryFlowResult:
+        """A weight and an offset for each of the room's temperature sources,
+        one section per source (see roomtemp.py)."""
+        entities: list[str] = self._data.get("temperature_entities") or []
+        current: dict[str, dict[str, float]] = self._data.get("temperature_calibration") or {}
+        if user_input is not None:
+            self._data["temperature_calibration"] = {
+                entity_id: {
+                    "weight": float((user_input.get(entity_id) or {}).get("weight", 100)),
+                    "offset": float((user_input.get(entity_id) or {}).get("offset", 0)),
+                }
+                for entity_id in entities
+            }
+            return self._finish_room()
+
+        schema: dict[vol.Marker, Any] = {}
+        readings = []
+        for entity_id in entities:
+            cal = current.get(entity_id) or {}
+            schema[vol.Required(entity_id)] = section(
+                vol.Schema(
+                    {
+                        vol.Required("weight", default=cal.get("weight", 100.0)): number(
+                            0, 100, 5, "%"
+                        ),
+                        vol.Required("offset", default=cal.get("offset", 0.0)): number(
+                            -10, 10, 0.1, "°C"
+                        ),
+                    }
+                ),
+                {"collapsed": False},
+            )
+            value = roomtemp.reading(self.hass, entity_id)
+            readings.append(f"{entity_id}: {value if value is not None else '-'} °C")
+        return self.async_show_form(
+            step_id="calibration",
+            data_schema=vol.Schema(schema),
+            description_placeholders={
+                "room": self._data.get("name", ""),
+                "readings": "\n".join(readings),
+            },
+        )
+
+    def _finish_room(self) -> SubentryFlowResult:
+        if not self._data.get("room_id"):
+            self._data["room_id"] = self._new_room_id(self._data["name"])
+        return self._finish(self._data["name"], unique_id=self._data["room_id"])
 
     def _new_room_id(self, name: str) -> str:
         """A readable, stable id (it becomes part of the room's entity ids)."""

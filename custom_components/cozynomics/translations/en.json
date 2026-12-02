@@ -227,13 +227,21 @@
             "areas": "Devices in these areas are suggested on the next step."
           }
         },
+        "calibration": {
+          "title": "Temperature of {room}",
+          "description": "The room's temperature is the weighted average of these sources, each corrected by its offset. A weight of 0 leaves a source out. To calibrate, compare with a thermometer you trust and set the offset to the difference.\n\nNow:\n{readings}",
+          "data": {
+            "weight": "Weight",
+            "offset": "Offset"
+          }
+        },
         "devices": {
           "title": "Devices in {room}",
           "description": "Suggestions come from the room's areas. Check them, then add or remove what belongs here.",
           "data": {
             "thermostat_source": "Thermostat",
             "thermostat_entity": "Existing thermostat",
-            "current_temp_entity": "Room temperature sensor",
+            "temperature_entities": "Temperature sensors",
             "window_entities": "Window and door sensors",
             "ac_entities": "AC units",
             "radiator_entities": "Smart radiators",
@@ -243,7 +251,7 @@
           "data_description": {
             "thermostat_source": "Let CozyNomics create a thermostat for this room, or use one you already have.",
             "thermostat_entity": "Only used when the thermostat is an existing one.",
-            "current_temp_entity": "Leave empty to use the thermostat's own temperature.",
+            "temperature_entities": "Everything in this room that measures its temperature: sensors, the AC, a radiator valve. The next step sets how much each counts. Leave empty to use the thermostat's own temperature.",
             "window_entities": "Climate pauses while any of these is open.",
             "manual_radiator": "CozyNomics then tells you when to open or close it.",
             "mode": "Auto lets CozyNomics pick the cheapest source."

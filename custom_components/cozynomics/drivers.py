@@ -42,6 +42,7 @@ from .const import (
 )
 from .decision import BoilerStatus, RoomDecision, float_attr, float_state
 from .overrides import OWN_COMMANDS, climate_target
+from .roomtemp import room_current, room_sources
 from .valves import (
     PositionControl,
     find_external_sensor,
@@ -398,7 +399,8 @@ class Drivers:
             room = rooms.get(decision.room_id, {})
             ctx = contexts.get(decision.room_id)
             wants_heat = decision.source == SOURCE_BOILER and decision.target is not None
-            room_temp = float_state(hass, room.get("current_temp_entity"))
+            room_temp = room_current(hass, room)
+            measured_by = [s.entity for s in room_sources(room) if s.weight > 0]
             control = room.get("valve_control") or boiler.get("valve_control")
             opening = (
                 valve_opening(decision.target, room_temp, boiler) if wants_heat else 0
@@ -428,7 +430,7 @@ class Drivers:
                 if (
                     room.get("feed_valve_temperature", True)
                     and room_temp is not None
-                    and not same_device(hass, valve, room.get("current_temp_entity"))
+                    and not any(same_device(hass, valve, e) for e in measured_by)
                 ):
                     await self._feed_valve(valve, room_temp, ctx)
 

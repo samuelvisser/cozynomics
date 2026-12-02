@@ -230,7 +230,7 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "mode": mode,
         "thermostat_source": thermostat_source,
         "thermostat_entity": thermostat_entity,
-        "current_temp_entity": as_entity(raw.get("current_temp_entity")),
+        **temperature_sources(raw),
         "window_entities": as_entity_list(raw.get("window_entities")),
         "radiator_entities": as_entity_list(raw.get("radiator_entities")),
         # A radiator CozyNomics can't control: a person opens it by hand.
@@ -248,6 +248,29 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "window_override_minutes": as_int(raw.get("window_override_minutes")),
         **room_size(raw),
     }
+
+
+def temperature_sources(raw: Mapping[str, Any]) -> dict[str, Any]:
+    """Every reading the room's temperature is blended from (see roomtemp.py).
+
+    Rooms from before 0.3.1 had one `current_temp_entity`; it becomes the
+    only source. `current_temp_entity` stays as the room's main sensor: the
+    first source that counts.
+    """
+    entities = as_entity_list(raw.get("temperature_entities"))
+    if not entities and (single := as_entity(raw.get("current_temp_entity"))):
+        entities = [single]
+    calibration = raw.get("temperature_calibration") or {}
+    sources = [
+        {
+            "entity": entity_id,
+            "weight": as_float((calibration.get(entity_id) or {}).get("weight"), 100.0),
+            "offset": as_float((calibration.get(entity_id) or {}).get("offset"), 0.0),
+        }
+        for entity_id in entities
+    ]
+    main = next((s["entity"] for s in sources if s["weight"] > 0), None)
+    return {"temperature_sources": sources, "current_temp_entity": main}
 
 
 def room_size(raw: Mapping[str, Any]) -> dict[str, float | None]:
