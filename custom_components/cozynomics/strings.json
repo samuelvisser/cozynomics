@@ -19,13 +19,15 @@
               "gas_usage_entity": "Gas meter",
               "gas_price_source": "Gas price",
               "gas_price_entity": "Gas price sensor",
-              "gas_static_price": "Fixed gas price"
+              "gas_static_price": "Fixed gas price",
+              "gas_heating_entity": "Gas used for heating"
             },
             "data_description": {
               "gas_usage_entity": "Leave empty to use the gas meter from the Energy dashboard.",
               "gas_price_source": "Where the current price comes from.",
               "gas_price_entity": "Used when the price comes from a sensor.",
-              "gas_static_price": "Used when the price is fixed, in your currency per m³."
+              "gas_static_price": "Used when the price is fixed, in your currency per m³.",
+              "gas_heating_entity": "Optional: a meter counting only the gas for space heating (for example a Utility Meter tariff switched on the boiler's heat demand). CozyNomics measures what the boiler's heat really costs from it. Empty uses the gas meter, hot water included."
             }
           },
           "electricity": {
@@ -142,13 +144,15 @@
               "gas_usage_entity": "Gas meter",
               "gas_price_source": "Gas price",
               "gas_price_entity": "Gas price sensor",
-              "gas_static_price": "Fixed gas price"
+              "gas_static_price": "Fixed gas price",
+              "gas_heating_entity": "Gas used for heating"
             },
             "data_description": {
               "gas_usage_entity": "Leave empty to use the gas meter from the Energy dashboard.",
               "gas_price_source": "Where the current price comes from.",
               "gas_price_entity": "Used when the price comes from a sensor.",
-              "gas_static_price": "Used when the price is fixed, in your currency per m³."
+              "gas_static_price": "Used when the price is fixed, in your currency per m³.",
+              "gas_heating_entity": "Optional: a meter counting only the gas for space heating (for example a Utility Meter tariff switched on the boiler's heat demand). CozyNomics measures what the boiler's heat really costs from it. Empty uses the gas meter, hot water included."
             }
           },
           "electricity": {

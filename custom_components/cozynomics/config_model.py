@@ -138,6 +138,7 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         general[f"{fuel}_price_entity"] = as_entity(raw.get(f"{fuel}_price_entity"))
         general[f"{fuel}_static_price"] = as_float(raw.get(f"{fuel}_static_price"))
 
+    general["gas_heating_entity"] = as_entity(raw.get("gas_heating_entity"))
     general["outside_temp_entity"] = as_entity(raw.get("outside_temp_entity"))
     general["weather_entity"] = as_entity(raw.get("weather_entity"))
     general["default_comfort_band"] = as_float(

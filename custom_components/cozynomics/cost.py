@@ -7,9 +7,15 @@ heat with some efficiency, and the cheapest heat wins.
     AC:      electricity price / COP
     heater:  electricity price / 1   (resistive heating, a COP of 1)
 
-The AC's COP is a fixed estimate until CozyNomics learns it from history
-(step 6); the boiler's efficiency likewise. A source whose fuel has no
-price returns None: unknown, never "free".
+These efficiencies are fixed estimates, and only a fallback. Once the
+house's own meters have shown what each source really delivers
+(`heat_yield.py`), sources are compared on what their heat actually cost:
+
+    measured: fuel price / degree-hours that one unit of fuel bought
+
+Measured and estimated prices are in different units, so they are never
+mixed: a comparison uses measured prices only when every source in it has
+one. A source whose fuel has no price returns None: unknown, never "free".
 """
 
 from __future__ import annotations
@@ -25,6 +31,7 @@ from .const import (
     SOURCE_BOILER,
     SOURCE_HEATER,
 )
+from .heat_yield import HeatYield
 
 # Natural gas in the Netherlands (Groningen equivalent, 35.17 MJ/m³).
 GAS_KWH_PER_M3 = 9.77
@@ -58,8 +65,34 @@ def heat_prices(hass: HomeAssistant, general: dict[str, Any]) -> dict[str, float
     }
 
 
-def cheapest(prices: dict[str, float | None], sources: list[str]) -> str | None:
-    """The cheapest of `sources`, if every one of them has a price."""
+_FUEL = {SOURCE_BOILER: "gas", SOURCE_AC: "electricity", SOURCE_HEATER: "electricity"}
+
+
+def measured_heat_prices(
+    hass: HomeAssistant, general: dict[str, Any], heat_yield: HeatYield | None
+) -> dict[str, float]:
+    """Price per degree-hour of warmth for each source with a measured yield
+    and a fuel price (see heat_yield.py)."""
+    if heat_yield is None:
+        return {}
+    prices: dict[str, float] = {}
+    for source, per_unit in heat_yield.per_unit.items():
+        fuel = _FUEL.get(source)
+        price = fuel_price(hass, general, fuel) if fuel else None
+        if price is not None and per_unit > 0:
+            prices[source] = price / per_unit
+    return prices
+
+
+def cheapest(
+    prices: dict[str, float | None],
+    sources: list[str],
+    measured: dict[str, float] | None = None,
+) -> str | None:
+    """The cheapest of `sources`, if every one of them has a price: on
+    measured prices when all of them have one, else on the estimates."""
+    if measured and sources and all(s in measured for s in sources):
+        return min((measured[s], s) for s in sources)[1]
     known = [(prices.get(s), s) for s in sources]
     if not known or any(p is None for p, _ in known):
         return None

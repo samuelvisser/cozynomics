@@ -220,6 +220,9 @@ DEFAULT_GENERAL: dict = {
     "gas_price_source": PRICE_SOURCE_NONE,
     "gas_price_entity": None,
     "gas_static_price": None,
+    # The part of the gas used for space heating (a Utility Meter tariff),
+    # for measuring the boiler (heat_yield.py); None uses the gas meter.
+    "gas_heating_entity": None,
     # Electricity
     "electricity_usage_source": SOURCE_ENERGY,
     "electricity_usage_entity": None,

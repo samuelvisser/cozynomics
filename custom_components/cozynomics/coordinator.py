@@ -62,7 +62,9 @@ from .drivers import Drivers, boiler_available, target_data
 from .guard import BoilerGuard
 from .auto_level import DEFAULT_LEVEL
 from .auto_level import level as auto_level
-from .cost import cheapest, heat_prices
+from .cost import cheapest, heat_prices, measured_heat_prices
+from .heat_yield import HeatYield, async_measure, heat_inputs
+from .history import TrustPolicy
 from .full_blast import MANUAL_MARGIN, RULE_BY_DIRECTION, RULES, FullBlast
 from .heaters import heater_available
 from .coast import DEFAULT_COAST_MINUTES, RoomTrend, will_coast_to
@@ -74,6 +76,11 @@ from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
 from .windows import RoomWindow, WindowSettings
 
 _LOGGER = logging.getLogger(__name__)
+
+# How often the heat sources are measured again, and how long after startup
+# the first measurement waits.
+LEARNING_INTERVAL = timedelta(hours=6)
+LEARNING_STARTUP_DELAY = 300.0
 
 # Temporary states that end at the schedule (schedule.py).
 TEMP_AUTO_LEVEL = "auto_level"
@@ -229,6 +236,10 @@ class CozyNomicsCoordinator:
         self._hass = hass
         self._config = config
         self._unsub_timer = None
+        self._unsub_learning = None
+        # What each heat source really delivers per unit of fuel, measured
+        # from the house's meters (heat_yield.py); None until measured.
+        self.heat_yield: HeatYield | None = None
         self._calling: dict[str, str | None] = {}
         # Which source served each room last cycle; an AC keeps its room
         # until the room overshoots (see `_hysteresis_direction`).
@@ -296,12 +307,41 @@ class CozyNomicsCoordinator:
         # Run once shortly after startup so the dashboard isn't empty while
         # waiting for the first interval to elapse.
         self._hass.async_create_task(self.async_run_once(), "cozynomics_initial_tick")
+        # Measure the heat sources a few minutes after startup, then a few
+        # times a day: it reads months of history, and changes slowly.
+        self._unsub_learning = async_track_time_interval(
+            self._hass, self._async_learn, LEARNING_INTERVAL
+        )
+        self._hass.async_create_background_task(
+            self._async_learn(None, delay=LEARNING_STARTUP_DELAY), "cozynomics_initial_learning"
+        )
+
+    async def _async_learn(self, _now: datetime | None, *, delay: float = 0) -> None:
+        """Measure what each heat source delivers per unit of fuel."""
+        if delay:
+            await asyncio.sleep(delay)
+        config = self._config.data
+        inputs = heat_inputs(config)
+        if inputs is None:
+            self.heat_yield = None
+            return
+        try:
+            self.heat_yield = await async_measure(
+                self._hass, TrustPolicy.from_general(config.get("general", {})), inputs
+            )
+        except Exception:  # noqa: BLE001 - learning must never stop heating
+            _LOGGER.exception("Measuring the heat sources failed")
+            return
+        self._notify_listeners()
 
     @callback
     def async_stop(self) -> None:
         if self._unsub_timer is not None:
             self._unsub_timer()
             self._unsub_timer = None
+        if self._unsub_learning is not None:
+            self._unsub_learning()
+            self._unsub_learning = None
         if self._unsub_devices is not None:
             self._unsub_devices()
             self._unsub_devices = None
@@ -818,6 +858,7 @@ class CozyNomicsCoordinator:
         floor = general.get("heat_source_floor")
         # What a kWh of heat costs from each source now (cost.py).
         prices = heat_prices(hass, general)
+        measured = measured_heat_prices(hass, general, self.heat_yield)
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
@@ -1083,7 +1124,7 @@ class CozyNomicsCoordinator:
                     if (
                         has_heater
                         and len(candidates) > 1
-                        and cheapest(prices, candidates) == SOURCE_HEATER
+                        and cheapest(prices, candidates, measured) == SOURCE_HEATER
                     ):
                         # Cheap (or negative) electricity: resistive heat wins.
                         decision.source = SOURCE_HEATER
@@ -1103,6 +1144,9 @@ class CozyNomicsCoordinator:
                             f"{guarded}heat comes from the AC"
                             if radiator_wired and not room_can_use_boiler
                             else "heat comes from the AC, the cheapest source here"
+                            if not has_radiator
+                            or cheapest(prices, [SOURCE_AC, SOURCE_BOILER], measured) != SOURCE_BOILER
+                            else "heat comes from the AC"
                         )
                     elif has_radiator:
                         decision.source = SOURCE_BOILER

@@ -108,6 +108,7 @@ GENERAL_FIELDS: tuple[Field, ...] = (
             Field(f"{fuel}_static_price", number(0, 100, "any"), section=fuel),
         )
     ),
+    Field("gas_heating_entity", _FUEL_USAGE_SELECTORS["gas"], section="gas"),
     Field("default_comfort_band", number(0.1, 3, 0.1, "°C"), section="defaults",
           default=DEFAULT_GENERAL["default_comfort_band"]),
     Field("default_window_override_minutes", number(0, 1440, 1, "min"), section="defaults",
