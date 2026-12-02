@@ -54,6 +54,9 @@ from .valves import (
 
 _LOGGER = logging.getLogger(__name__)
 
+# What devices are set to during a boost; each takes the most it can.
+BOOST_DEVICE_TEMP = 35.0
+
 _STORAGE_KEY = f"{DOMAIN}.drivers"
 _STORAGE_VERSION = 1
 _UNAVAILABLE = (None, "unknown", "unavailable")
@@ -458,9 +461,10 @@ class Drivers:
                     self._driven_ac.discard(entity_id)
                 continue
             if decision := serving.get(unit["id"]):
+                wanted = BOOST_DEVICE_TEMP if decision.boost else decision.target
                 target = (
-                    fit_to_device(hass, entity_id, decision.target, decision.direction)
-                    if decision.target is not None
+                    fit_to_device(hass, entity_id, wanted, decision.direction)
+                    if wanted is not None
                     else None
                 )
                 await set_climate(
@@ -508,6 +512,8 @@ class Drivers:
             control = room.get("valve_control") or boiler.get("valve_control")
             if not wants_heat:
                 opening = 0.0
+            elif decision.boost:
+                opening = 100.0
             elif assist is not None:
                 opening = assist
             else:
@@ -542,7 +548,9 @@ class Drivers:
                     await self._position_valve(valve, position, opening, standby, ctx)
                 else:
                     target = decision.target if wants_heat else standby
-                    if wants_heat and assist is not None and target is not None:
+                    if wants_heat and decision.boost:
+                        target = BOOST_DEVICE_TEMP  # as high as the valve goes
+                    elif wants_heat and assist is not None and target is not None:
                         # No position control: a valve a degree under the
                         # target heats gently and leaves the rest to the AC.
                         target -= ASSIST_VALVE_OFFSET

@@ -139,10 +139,10 @@ async def test_a_second_device_by_hand_helps_the_first(
     await hass.async_block_till_done()
     assert coordinator.overrides == {}
 
-    # The valve knob turned up to 24: the radiator alone serves the room.
-    _valve(hass, action="heating", target=24)
+    # The valve knob turned up to 22.5: the radiator alone serves the room.
+    _valve(hass, action="heating", target=22.5)
     await hass.async_block_till_done()
-    _thermostat(hass, 24)  # the room follows the valve
+    _thermostat(hass, 22.5)  # the room follows the valve
     services.clear()
     await _run(hass, coordinator)
     assert coordinator.overrides["room"].device == VALVE
@@ -159,27 +159,27 @@ async def test_a_second_device_by_hand_helps_the_first(
     await _run(hass, coordinator)
     decision = coordinator.room_decisions["room"]
     assert decision.pinned_device == VALVE and decision.helper_devices == [AC]
-    assert services.to("climate.set_temperature", AC) == [{"entity_id": AC, "temperature": 24.0}]
+    assert services.to("climate.set_temperature", AC) == [{"entity_id": AC, "temperature": 23.0}]
     assert services.to("climate.set_temperature", VALVE) == []  # the valve is left as set
     assert "leads" in decision.reason and "helping now" in decision.reason
-    _ac(hass, "heat", 24)  # CozyNomics' own setting confirmed
+    _ac(hass, "heat", 23)  # CozyNomics' own setting confirmed
     await hass.async_block_till_done()
 
     # The room reaches its target: the AC stops, the radiator carries on.
-    _room_temp(hass, 24.0)
+    _room_temp(hass, 22.5)
     services.clear()
     await _run(hass, coordinator)
     assert coordinator.room_decisions["room"].helper_devices == []
     assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
-    _ac(hass, "off", 24)
+    _ac(hass, "off", 23)
     await hass.async_block_till_done()
     assert coordinator.overrides["room"].helpers  # still a helper, just not needed
 
     # A little short is the radiator's job; more than the band, the AC helps.
-    _room_temp(hass, 23.8)
+    _room_temp(hass, 22.3)
     await _run(hass, coordinator)
     assert coordinator.room_decisions["room"].helper_devices == []
-    _room_temp(hass, 23.4)
+    _room_temp(hass, 21.9)
     await _run(hass, coordinator)
     assert coordinator.room_decisions["room"].helper_devices == [AC]
 
@@ -193,7 +193,7 @@ async def test_switching_the_leading_device_off_hands_the_lead_on(
     await _run(hass, coordinator)
     _ac(hass, "heat", 21)
     await hass.async_block_till_done()
-    _valve(hass, action="heating", target=24)
+    _valve(hass, action="heating", target=22.5)
     await hass.async_block_till_done()
     await _run(hass, coordinator)
     _ac(hass, "off", 21)
@@ -211,7 +211,7 @@ async def test_switching_the_leading_device_off_hands_the_lead_on(
     # Helper back, then the valve off by hand: the AC leads.
     _ac(hass, "heat", 22)
     await hass.async_block_till_done()
-    hass.states.async_set(VALVE, "off", {"temperature": 24, "min_temp": 4, "max_temp": 35})
+    hass.states.async_set(VALVE, "off", {"temperature": 22.5, "min_temp": 4, "max_temp": 35})
     await hass.async_block_till_done()
     override = coordinator.overrides["room"]
     assert override.device == AC and override.helpers == []

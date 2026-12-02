@@ -133,6 +133,7 @@ class CozyNomicsPanel extends HTMLElement {
       return { label: helping.length ? `${label}, ${helping.join(", ")} helping` : label, tone: "manual" };
     }
     if (d.window_open) return { label: "Window open", tone: "warn" };
+    if (d.boost) return { label: "Boost: everything at full", tone: "heat" };
     const cool = d.direction === "cool";
     if (d.source === "ac" && d.radiator_assist !== null && d.radiator_assist !== undefined)
       return { label: `AC + radiator ${Math.round(d.radiator_assist)}%`, tone: "heat" };

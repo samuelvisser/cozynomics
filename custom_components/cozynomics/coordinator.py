@@ -243,6 +243,8 @@ class CozyNomicsCoordinator:
         # Why the boiler is held off this cycle (see guard.py), or None.
         self.boiler_guard: str | None = None
         self._can_use_boiler = False
+        # Rooms on boost (a setpoint above `boost_above`), since when.
+        self.boosts: dict[str, datetime] = {}
         self._heating_checks: dict[str, HeatingCheck] = {}
         # One set-and-leave setting per manual radiator (manual_radiator.py).
         self.radiator_advice = RadiatorAdvisor(hass)
@@ -481,6 +483,7 @@ class CozyNomicsCoordinator:
         Home app or a person set a new target, so CozyNomics takes over."""
         if not OWN_COMMANDS.is_own(context):
             self.overrides.pop(room_id, None)
+            self.boosts.pop(room_id, None)
             self.schedule.manual_change(room_id, dt_util.utcnow())
 
     async def async_scheduled_preset(self, room_id: str, preset: str) -> None:
@@ -755,6 +758,8 @@ class CozyNomicsCoordinator:
                 decision.note = "everyone is away" if self.away else "room is off"
                 continue
 
+            self._check_boost(room, general)
+
             if override := self.overrides.get(room_id):
                 self._calling[room_id] = None
                 decision.target = _room_target(hass, room)
@@ -805,6 +810,7 @@ class CozyNomicsCoordinator:
                 cooling=self._calling.get(room_id) == DIRECTION_COOL,
             )
             if cause is not None:
+                self.boosts.pop(room_id, None)
                 decision.window_open = True
                 self._calling[room_id] = None
                 decision.note = (
@@ -813,6 +819,16 @@ class CozyNomicsCoordinator:
                     else "the temperature dropped suddenly, so a window is probably open"
                 )
                 continue
+
+            if room_id in self.boosts:
+                until = general.get("boost_until")
+                if until is None or current >= until:
+                    self.boosts.pop(room_id, None)  # reached: on as normal
+                else:
+                    self._fill_boost(
+                        room, decision, until, can_use_boiler, ac_units_by_id, groups_by_id
+                    )
+                    continue
 
             band = room.get("comfort_band") or default_band
             direction_limit = _room_direction_limit(hass, room)
@@ -944,6 +960,69 @@ class CozyNomicsCoordinator:
                 decision.note = f"{label} is set aside because {fallback}; {decision.note}"
 
         return decisions
+
+    def _check_boost(self, room: dict, general: dict) -> None:
+        """A setpoint above `boost_above`, on the room's thermostat or a
+        device set by hand, asks for as much heat as possible: the room
+        boosts until `boost_until`, its thermostat goes back to
+        `boost_above`, and the device is CozyNomics' again."""
+        above = general.get("boost_above")
+        if above is None:
+            self.boosts.pop(room["id"], None)
+            return
+        low, _ = _room_targets(self._hass, room)
+        asked = [low]
+        override = self.overrides.get(room["id"])
+        if override is not None and override.mode in ("heat", "auto", "heat_cool"):
+            asked.append(override.target)
+        asked = [v for v in asked if v is not None]
+        if not asked or max(asked) <= above + 0.05:
+            return
+        self.overrides.pop(room["id"], None)
+        until = general.get("boost_until")
+        current = _room_current(self._hass, room)
+        if until is not None and current is not None and current < until:
+            self.boosts[room["id"]] = dt_util.utcnow()
+            _LOGGER.info("%s: boost until %s°C", room["id"], until)
+        self._hass.async_create_task(
+            self._async_apply_targets(room, {EDGE_LOW: float(above)}),
+            f"cozynomics_boost_{room['id']}",
+        )
+
+    def _fill_boost(
+        self,
+        room: dict,
+        decision: RoomDecision,
+        until: float,
+        can_use_boiler: bool,
+        ac_units_by_id: dict,
+        groups_by_id: dict,
+    ) -> None:
+        """Every heat source in the room at full: the AC at its highest
+        setting, the radiator valves wide open. Beats the house heat source;
+        the boiler guard and Away still hold."""
+        hass = self._hass
+        self._calling[decision.room_id] = DIRECTION_HEAT
+        decision.boost = True
+        decision.direction = DIRECTION_HEAT
+        ac_ok = any(
+            _available(hass, ac_units_by_id.get(unit_id, {}).get("climate_entity"))
+            for unit_id in decision.ac_unit_ids
+        ) and self._group_supports(
+            decision.ac_unit_ids, ac_units_by_id, groups_by_id, DIRECTION_HEAT
+        )
+        radiators = bool(decision.radiator_entities or decision.manual_radiator) and can_use_boiler
+        if ac_ok:
+            decision.source = SOURCE_AC
+            if decision.radiator_entities and can_use_boiler:
+                decision.radiator_assist = 100.0
+        elif radiators:
+            decision.source = SOURCE_BOILER
+        decision.note = (
+            f"boost: every heat source at full until {until:g}°C"
+            if decision.source
+            else "boost asked, but nothing here can heat right now"
+        )
 
     def _run_helpers(
         self,

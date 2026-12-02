@@ -44,6 +44,7 @@ The architecture behind this, and the steps still to come, are in
 | Room temperature blended from all the room's sensors, calibrated per sensor | ✅ 0.3.1 |
 | A device changed by hand serves its room alone until the room's next target | ✅ 0.3.1 |
 | A second device changed by hand helps the first, only where needed | ✅ 0.3.3 |
+| Boost: a setpoint above the highest runs everything at full up to 21 °C | ✅ 0.3.3 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
 | Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
@@ -362,6 +363,19 @@ its target, and after that only when the room falls more than its comfort
 band short. Switch a helper off to drop it; switch the leading device off and
 the first helper leads. Away holds every schedule back; when it ends, each room takes what its
 schedule asks for at that moment.
+
+### Boost
+
+Set a room's thermostat, or one of its devices (an AC, a radiator valve's
+knob), higher than **Boost above** (house Defaults, 23 °C) and CozyNomics
+takes it as "as much heat as possible, now". Every heat source in the room
+goes to full: the AC at its highest setting, the radiator valves wide open,
+the boiler firing. That lasts until the room reaches **Boost until** (21 °C).
+The setpoint goes straight back to Boost above, so from there the room heats
+on to it as normal. A room already at Boost until doesn't boost; its
+setpoint just goes back. A new setpoint by hand, an open window, switching
+the room off or Away ends a boost. Boost beats the house heat source; the
+boiler guard still holds. Set Boost above to 35 to never boost.
 
 ### Heat source for the whole house
 
