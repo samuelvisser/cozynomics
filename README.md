@@ -347,7 +347,9 @@ to their idle state (frost standby, unless the room switches them off). The
 boiler's own thermostat goes down to **Thermostat while away** (boiler
 settings, empty leaves it alone), so a wall thermostat like a Plugwise Emma
 doesn't keep heating its own room. Switching Away off gives that thermostat
-back its setpoint and the rooms carry on. Away survives a restart. Share it
+back its setpoint and the rooms carry on. While away, every room thermostat
+shows Off (in HA and the Home app); each gets its own mode back when Away
+ends. Away survives a restart. Share it
 with HomeKit to have it in the Home app.
 
 Away beats every schedule and automation. Room targets set while away wait

@@ -188,3 +188,20 @@ async def test_a_device_set_by_hand_holds_like_the_thermostat(hass: HomeAssistan
     await _number(hass, SCHEDULED, 18)
     assert "bedroom" not in coordinator.overrides
     assert _range(hass)[0] == 18
+
+
+async def test_rooms_show_off_while_away_and_come_back(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data.coordinator
+    await hass.services.async_call(
+        "climate", "set_hvac_mode", {"entity_id": THERMOSTAT, "hvac_mode": "heat"}, blocking=True
+    )
+    await coordinator.async_set_away(True)
+    await hass.async_block_till_done()
+    state = hass.states.get(THERMOSTAT)
+    assert state.state == "off"
+    assert state.attributes["mode_after_away"] == "heat"
+
+    await coordinator.async_set_away(False)
+    await hass.async_block_till_done()
+    assert hass.states.get(THERMOSTAT).state == "heat"
