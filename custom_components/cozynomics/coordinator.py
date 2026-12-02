@@ -52,11 +52,17 @@ from .const import (
 )
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available
+from .guard import BoilerGuard
 from .overrides import KIND_AC, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
 from .roomtemp import room_current
 from .windows import RoomWindow, WindowSettings
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _available(hass: HomeAssistant, entity_id: str | None) -> bool:
+    state = hass.states.get(entity_id) if entity_id else None
+    return state is not None and state.state not in ("unknown", "unavailable")
 
 
 def _room_target(hass: HomeAssistant, room: dict) -> float | None:
@@ -177,6 +183,10 @@ class CozyNomicsCoordinator:
         self._device_rooms: dict[str, str] = {}
         self._unsub_devices = None
         self._windows: dict[str, RoomWindow] = {}
+        self._guard = BoilerGuard()
+        # Why the boiler is held off this cycle (see guard.py), or None.
+        self.boiler_guard: str | None = None
+        self._can_use_boiler = False
         self._heating_checks: dict[str, HeatingCheck] = {}
 
     async def async_setup(self) -> None:
@@ -311,6 +321,7 @@ class CozyNomicsCoordinator:
         self.room_decisions = {d.room_id: d for d in decisions}
         contexts = self._fire_decision_events(previous, decisions)
         self.boiler_status = await self._drivers.async_drive(config, decisions, contexts)
+        self.boiler_status.guard = self.boiler_guard
         self._notify_listeners()
 
     def _check_heating(self, config: dict, decisions: list[RoomDecision]) -> None:
@@ -427,6 +438,10 @@ class CozyNomicsCoordinator:
         default_band = general.get("default_comfort_band") or 0.4
         boiler = config.get("boiler", {})
         can_use_boiler = boiler_available(hass, boiler)
+        self.boiler_guard = self._guard.check(hass, boiler) if can_use_boiler else None
+        can_use_boiler = can_use_boiler and self.boiler_guard is None
+        self._can_use_boiler = can_use_boiler
+        guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
         groups_by_id = {g["id"]: g for g in config.get("compressor_groups", [])}
@@ -522,7 +537,12 @@ class CozyNomicsCoordinator:
             has_radiator = (
                 bool(decision.radiator_entities) or decision.manual_radiator
             ) and can_use_boiler
-            has_ac = bool(decision.ac_unit_ids)
+            # An AC that is offline can't heat: the room falls back to its
+            # radiator rather than going cold.
+            has_ac = any(
+                _available(hass, ac_units_by_id.get(unit_id, {}).get("climate_entity"))
+                for unit_id in decision.ac_unit_ids
+            )
 
             # The thermostat's own preset (physical or virtual) speaks
             # first — it's the live, per-cycle choice; the room's
@@ -546,19 +566,43 @@ class CozyNomicsCoordinator:
                     decision.source = SOURCE_BOILER
                     decision.note = f"{forced_by} the boiler only"
                 else:
-                    decision.note = f"{forced_by} the boiler only, but it can't serve this request"
-            else:  # auto — heat prefers the boiler, cool can only ever be AC
+                    decision.note = (
+                        f"{forced_by} the boiler only, but {guarded}it can't serve this request"
+                    )
+            else:  # auto — heat: the AC first, with a radiator base; cool: the AC
                 if direction == DIRECTION_HEAT:
-                    if has_radiator:
-                        decision.source = SOURCE_BOILER
-                        decision.note = "prefers the boiler for heat when a radiator is available"
-                    elif has_ac and self._group_supports(
+                    ac_ok = has_ac and self._group_supports(
                         decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
-                    ):
+                    )
+                    base = room.get("radiator_base_opening")
+                    if base is None:
+                        base = boiler.get("radiator_base_opening") or 0
+                    radiator_wired = bool(decision.radiator_entities) or decision.manual_radiator
+                    if ac_ok and decision.radiator_entities and can_use_boiler and base > 0:
+                        # Radiator heat lingers and feels better; the AC is
+                        # cheaper and fast. The valve gives a base, the AC
+                        # heats to the target.
                         decision.source = SOURCE_AC
-                        decision.note = "no radiator wired up for this room, so heat comes from the AC instead"
+                        decision.radiator_assist = float(base)
+                        decision.note = (
+                            f"the AC heats to the target, the radiator adds a {base:.0f}% base"
+                        )
+                    elif ac_ok:
+                        decision.source = SOURCE_AC
+                        decision.note = (
+                            f"{guarded}heat comes from the AC"
+                            if radiator_wired and not can_use_boiler
+                            else "heat comes from the AC, the cheapest source here"
+                        )
+                    elif has_radiator:
+                        decision.source = SOURCE_BOILER
+                        decision.note = (
+                            "the AC can't heat right now, so heat comes from the radiator"
+                            if has_ac
+                            else "heat comes from the radiator"
+                        )
                     else:
-                        decision.note = "nothing capable is wired up for this request"
+                        decision.note = f"{guarded}nothing capable is wired up for this request"
                 else:
                     if has_ac and self._group_supports(
                         decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
@@ -643,7 +687,7 @@ class CozyNomicsCoordinator:
         fewer rooms behind it loses, and each losing room is pushed to the
         boiler instead — or, if it has no radiator to fall back on, idled."""
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
-        can_use_boiler = boiler_available(self._hass, config.get("boiler", {}))
+        can_use_boiler = self._can_use_boiler
 
         by_group: dict[str, dict[str, list[RoomDecision]]] = {}
         for decision in decisions:
@@ -669,6 +713,7 @@ class CozyNomicsCoordinator:
 
             for decision in losers:
                 decision.source = None
+                decision.radiator_assist = None
                 if (
                     decision.direction == DIRECTION_HEAT
                     and (decision.radiator_entities or decision.manual_radiator)

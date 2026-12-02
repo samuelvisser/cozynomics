@@ -46,10 +46,12 @@ The architecture behind this, and the steps still to come, are in
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
 | Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
 | Boiler flow temperature (Plugwise External Control), with minimum on/off times | ✅ 0.3.1 |
+| Radiator base under the AC: both heat a room together, the AC first | ✅ 0.3.1 |
+| Boiler guard: no boiler heat while a chosen room is warm enough | ✅ 0.3.1 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
-| Cost model and combined boiler base + AC top-up plan | ⏳ step 5 |
+| Cost model, tuning the radiator base and the AC top-up by price | ⏳ step 5 |
 | Learning boiler efficiency and AC COP from history | ⏳ step 6 |
 | Blueprints (room schedule, presence, radiator notifications) and an ESPHome thermostat example | ⏳ step 7 |
 
@@ -251,6 +253,34 @@ stops. Valves that can't take a position stay thermostatic.
 Adding another valve family is one entry in
 `valves.EXTERNAL_SENSOR_PROFILES` or `valves.POSITION_PROFILES`.
 
+### Radiator and AC together
+
+In Auto, a room with both an AC and controlled radiator valves is heated by
+both. The AC heats to the target, because it's the cheaper source (a heat
+pump gives 3 to 4 kWh of heat per kWh of electricity). The valves are held
+at **Radiator base under the AC** (30 % by default, boiler settings, or per
+room under Advanced) while the room calls, so the radiator adds a base of
+warmth that lingers after the AC stops, which feels better than the AC alone.
+Valves that can't take a position are set 1 °C under the target instead.
+Set the base to 0 for AC only.
+
+When the AC can't heat (offline, or its outdoor unit is cooling for another
+room), the radiator heats the room on its own, as before. A room without an
+AC uses its radiator; a room without radiators uses its AC.
+
+### Boiler guard
+
+A boiler heats every radiator whose valve is open, not only the ones
+CozyNomics controls, so firing it for one room also heats rooms with manual
+valves. **Keep the boiler off when this is warm** (a temperature sensor,
+usually such a room) and **Keep the boiler off above** (a temperature) stop
+that: while the sensor reads above the limit, CozyNomics doesn't ask the
+boiler for heat, and rooms that still need heat use their AC. The boiler's
+own thermostat still wins: when it calls for heat for its own room, the
+boiler fires anyway. The guard lifts once the sensor is 0.3 °C under the
+limit. The boiler status sensor's `guard` attribute says why the boiler is
+held off.
+
 ### Learning from history
 
 CozyNomics is useful straight after install and gets more accurate on its own.
@@ -405,6 +435,7 @@ valves.py         external temperature inputs on radiator valves
 roomtemp.py       a room's temperature, blended and calibrated from its sensors
 overrides.py      telling a person's device change from CozyNomics' own
 windows.py        open windows from sensors and from a sudden temperature drop
+guard.py          keeping the boiler off while a chosen room is warm enough
 history.py        reads history: trusted data from the trusted-from date, backfill before it
 backfill/         older data Home Assistant already has, weighted below trusted data
 samples.py        the shapes history is passed around in
@@ -427,8 +458,10 @@ change. Each cycle, per room:
    the room (see "Open windows").
 3. **Source routing.** Boiler or AC. The thermostat's preset (`ac`, `boiler`,
    `auto`) wins; otherwise the room's configured mode decides. In `auto`, heat
-   prefers the boiler when the room has a radiator and cooling is always AC.
-   The cost model (step 5) replaces this rule without changing anything after it.
+   goes to the AC, with a radiator base where the room has controlled valves
+   (`radiator_assist`), and to the radiator when the AC can't; cooling is
+   always AC. The boiler guard (`guard.py`) can hold the boiler off. The cost
+   model (step 5) replaces this rule without changing anything after it.
 4. **Arbitration.** Rooms sharing a compressor group can't heat and cool at
    once; the side with fewer rooms loses and falls back to the boiler if it can.
 5. **Drivers.** Command the AC units, radiator valves and the boiler

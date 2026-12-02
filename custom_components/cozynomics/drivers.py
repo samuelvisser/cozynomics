@@ -337,6 +337,9 @@ BOILER_DEMAND_DRIVERS: dict[str, Callable[[], BoilerDemandDriver]] = {
 # A valve under position control that should stay open gets this setpoint
 # (clamped to what it accepts), so it never stops calling on its own.
 VALVE_FORCE_OPEN_SETPOINT = 35.0
+# A thermostatic valve giving a radiator base under an AC is set this much
+# below the room's target.
+ASSIST_VALVE_OFFSET = 1.0
 
 
 def valve_opening(target: float | None, current: float | None, boiler: dict[str, Any]) -> float:
@@ -471,13 +474,19 @@ class Drivers:
         for decision in decisions:
             room = rooms.get(decision.room_id, {})
             ctx = contexts.get(decision.room_id)
-            wants_heat = decision.source == SOURCE_BOILER and decision.target is not None
+            assist = decision.radiator_assist
+            wants_heat = decision.target is not None and (
+                decision.source == SOURCE_BOILER or assist is not None
+            )
             room_temp = room_current(hass, room)
             measured_by = [s.entity for s in room_sources(room) if s.weight > 0]
             control = room.get("valve_control") or boiler.get("valve_control")
-            opening = (
-                valve_opening(decision.target, room_temp, boiler) if wants_heat else 0
-            )
+            if not wants_heat:
+                opening = 0.0
+            elif assist is not None:
+                opening = assist
+            else:
+                opening = valve_opening(decision.target, room_temp, boiler)
             for valve in decision.radiator_entities:
                 if valve == decision.pinned_device:
                     # Set by hand: it regulates itself on the setpoint it was
@@ -496,6 +505,10 @@ class Drivers:
                     await self._position_valve(valve, position, opening, standby, ctx)
                 else:
                     target = decision.target if wants_heat else standby
+                    if wants_heat and assist is not None and target is not None:
+                        # No position control: a valve a degree under the
+                        # target heats gently and leaves the rest to the AC.
+                        target -= ASSIST_VALVE_OFFSET
                     if target is not None:
                         await set_climate(
                             hass, valve, DIRECTION_HEAT, fit_to_device(hass, valve, target), ctx
@@ -617,7 +630,11 @@ class Drivers:
         hass = self._hass
         boiler = config.get("boiler", {})
         status = BoilerStatus(enabled=bool(boiler.get("enabled")))
-        status.room_ids = [d.room_id for d in decisions if d.source == SOURCE_BOILER]
+        status.room_ids = [
+            d.room_id
+            for d in decisions
+            if d.source == SOURCE_BOILER or d.radiator_assist is not None
+        ]
         status.valve_entities = [
             valve
             for d in decisions

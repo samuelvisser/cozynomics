@@ -36,6 +36,9 @@ class RoomDecision:
     # A device someone changed by hand (see overrides.py): it alone serves
     # the room, and the drivers leave it exactly as it was set.
     pinned_device: str | None = None
+    # Served by the AC, with the room's radiator valves held at this opening
+    # (%) as a base: radiator heat that lingers after the AC stops.
+    radiator_assist: float | None = None
     # Something a person should look at, e.g. heating that doesn't warm the
     # room (see coordinator.HeatingCheck). Turns the attention sensor on.
     problem: str | None = None
@@ -57,6 +60,8 @@ class BoilerStatus:
     valve_entities: list[str] = field(default_factory=list)
     # The setpoint a thermostat_setpoint strategy gave the boiler's thermostat.
     setpoint: float | None = None
+    # Why the boiler is held off (see guard.py), or None.
+    guard: str | None = None
 
 
 def float_state(hass: HomeAssistant, entity_id: str | None) -> float | None:

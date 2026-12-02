@@ -238,7 +238,10 @@
               "flow_setpoint": "Flow temperature",
               "min_on_minutes": "Burner on for at least",
               "min_off_minutes": "Burner off for at least",
-              "flow_refresh_seconds": "Rewrite the flow temperature every"
+              "flow_refresh_seconds": "Rewrite the flow temperature every",
+              "radiator_base_opening": "Radiator base under the AC",
+              "guard_entity": "Keep the boiler off when this is warm",
+              "guard_max": "Keep the boiler off above"
             },
             "data_description": {
               "standby_setpoint": "Thermostat setpoint only: what it is set to while no room needs boiler heat. Leave empty to return to the setpoint it had before CozyNomics raised it, so your own setting and schedule stay in charge.",
@@ -252,7 +255,10 @@
               "flow_setpoint": "Flow temperature only: the water temperature asked for while rooms need heat.",
               "min_on_minutes": "Flow temperature only: once the burner is asked to fire, it keeps firing at least this long, so it doesn't cycle on and off.",
               "min_off_minutes": "Flow temperature only: once it stops, it stays off at least this long.",
-              "flow_refresh_seconds": "Flow temperature only: keep this well below the device's own timeout (900 s on a Plugwise Emma), after which it takes back control."
+              "flow_refresh_seconds": "Flow temperature only: keep this well below the device's own timeout (900 s on a Plugwise Emma), after which it takes back control.",
+              "radiator_base_opening": "In Auto, a room with both an AC and controlled radiator valves is heated by the AC, with its valves held this far open as a base. Radiator heat lingers after the AC stops. 0 turns this off. Rooms can set their own.",
+              "guard_entity": "A temperature sensor, usually a room whose radiators can't be shut. While it reads above the limit below, CozyNomics doesn't ask the boiler for heat, and rooms that still need heat use their AC. The boiler's own thermostat calling for its own room still fires it.",
+              "guard_max": "Empty turns the guard off. The boiler is allowed again once the sensor is 0.3 °C under it."
             }
           }
         }
@@ -335,7 +341,8 @@
                 "feed_valve_temperature": "Give radiator valves the room temperature",
                 "valve_control": "How this room's valves are driven",
                 "window_open_delay": "Pause after a window is open for",
-                "window_close_delay": "Resume after windows are closed for"
+                "window_close_delay": "Resume after windows are closed for",
+                "radiator_base_opening": "Radiator base under the AC"
               },
               "data_description": {
                 "comfort_band": "Leave empty to use the house default.",
@@ -343,7 +350,8 @@
                 "feed_valve_temperature": "For valves that accept an external reading (SONOFF TRVZB), so they regulate on this room's sensor instead of the warm radiator.",
                 "valve_control": "Follow the boiler settings, or choose for this room.",
                 "window_open_delay": "Seconds. Leave empty to use the house default.",
-                "window_close_delay": "Seconds. Leave empty to use the house default."
+                "window_close_delay": "Seconds. Leave empty to use the house default.",
+                "radiator_base_opening": "In Auto, how far this room's radiator valves open while its AC heats. Empty follows the boiler setting; 0 means AC only."
               }
             }
           }

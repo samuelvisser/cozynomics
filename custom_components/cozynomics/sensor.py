@@ -228,6 +228,7 @@ class CozyNomicsBoilerStatusSensor(SensorEntity):
             "room_ids": status.room_ids,
             "valve_entities": status.valve_entities,
             "setpoint": status.setpoint,
+            "guard": status.guard,
         }
         if self.hass is not None:
             self.async_write_ha_state()
