@@ -874,6 +874,42 @@ async def test_away_lowers_a_range_only_emma(hass: HomeAssistant, services: Serv
     assert coordinator.room_decisions["room"].source is None
 
 
+async def test_away_beats_schedules_and_automations(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """While away, a schedule that raises the Emma, turns an AC on or sets
+    a room's target changes nothing; the Emma's new setpoint is the one
+    given back when Away ends."""
+    coordinator = await _hybrid_room(
+        hass, boiler=_emma_boiler(valve_control="position", away_setpoint=12)
+    )
+    _emma(hass, own=20.0, target=19)
+    await _run(hass, coordinator)
+    await coordinator.async_set_away(True)
+    _emma(hass, own=20.0, target=12)
+    await hass.async_block_till_done()
+    services.clear()
+
+    # A schedule: the Emma up to 20, the AC on, the room's target to 23.
+    _emma(hass, own=20.0, target=20)
+    _ac(hass, mode="heat", target=23)
+    _thermostat(hass, 23)
+    await hass.async_block_till_done()
+    await _run(hass, coordinator)
+
+    assert coordinator.overrides == {}
+    assert coordinator.room_decisions["room"].source is None
+    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 12.0}]
+    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
+    assert coordinator.away_restore == 20
+
+    services.clear()
+    _emma(hass, own=20.0, target=12)
+    await coordinator.async_set_away(False)
+    await hass.async_block_till_done()
+    assert services.to("climate.set_temperature", EMMA)[0] == {"entity_id": EMMA, "temperature": 20.0}
+
+
 async def test_emma_off_keeps_the_boiler_off(hass: HomeAssistant, services: Services) -> None:
     flow = "number.living_room_thermostat_external_heat_demand"
     hass.states.async_set(flow, "0", {"min": 0, "max": 90})

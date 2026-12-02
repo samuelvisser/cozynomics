@@ -213,6 +213,8 @@ class CozyNomicsCoordinator:
         self._guard = BoilerGuard()
         # Away (see away.py): every room off, the boiler's thermostat lowered.
         self.away = False
+        # The boiler thermostat's setpoint to give back when Away ends.
+        self.away_restore: float | None = None
         # Why the boiler is held off this cycle (see guard.py), or None.
         self.boiler_guard: str | None = None
         self._can_use_boiler = False
@@ -291,6 +293,11 @@ class CozyNomicsCoordinator:
         )
         if room is None or room.get("mode") == MODE_OFF:
             return
+        if self.away:
+            # Away beats schedules and automations: the device isn't
+            # followed, and the next cycle puts it back to off or standby.
+            _LOGGER.debug("%s changed while away: ignored", entity_id)
+            return
         kind = KIND_AC if entity_id in room.get("ac_entities", []) else KIND_VALVE
         target = climate_target(new)
         self.overrides[room["id"]] = ManualOverride(
@@ -341,28 +348,53 @@ class CozyNomicsCoordinator:
     async def async_set_away(self, away: bool, restore: float | None = None) -> float | None:
         """Switch away on or off. On: every room stops, and the boiler's own
         thermostat goes down to the boiler's `away_setpoint`; returns the
-        setpoint it had, to give back later. Off: `restore` goes back on the
-        thermostat and the rooms carry on."""
-        self.away = away
+        setpoint it had, to give back later. Off: `restore` (by default the
+        one remembered) goes back on the thermostat and the rooms carry on."""
         boiler = self._config.data.get("boiler", {})
-        entity_id, setpoint = boiler.get("climate_entity"), boiler.get("away_setpoint")
-        state = self._hass.states.get(entity_id) if entity_id else None
-        previous = climate_target(state)
-        value = setpoint if away else restore
-        if state is not None and setpoint is not None and value is not None:
-            # A range-only thermostat (the Emma) takes its heating edge.
-            data = target_data(self._hass, entity_id, float(value), DIRECTION_HEAT)
-            if data is not None:
-                try:
-                    await self._hass.services.async_call(
-                        "climate", "set_temperature", {"entity_id": entity_id, **data},
-                        blocking=True, context=OWN_COMMANDS.context(),
-                    )
-                except HomeAssistantError as err:
-                    # Rooms still stop; the thermostat keeps its own setpoint.
-                    _LOGGER.warning("Away could not set %s to %s: %s", entity_id, value, err)
+        entity_id = boiler.get("climate_entity")
+        if away:
+            self.away = True
+            self.away_restore = climate_target(self._hass.states.get(entity_id) if entity_id else None)
+            # The cycle below lowers the thermostat (`_async_hold_away`).
+        else:
+            value = restore if restore is not None else self.away_restore
+            self.away, self.away_restore = False, None
+            if value is not None:
+                await self._async_set_boiler_thermostat(boiler, value)
         await self.async_run_once()
-        return previous if away else None
+        return self.away_restore
+
+    async def _async_hold_away(self, boiler: dict) -> None:
+        """While away, keep the boiler's thermostat at the away setpoint.
+        A schedule or automation that raises it meanwhile is undone; its
+        setpoint becomes the one given back when Away ends."""
+        entity_id, setpoint = boiler.get("climate_entity"), boiler.get("away_setpoint")
+        if not entity_id or setpoint is None:
+            return
+        current = climate_target(self._hass.states.get(entity_id))
+        if current is None or current <= float(setpoint) + 0.05:
+            return
+        if self.away_restore is not None:
+            # Raised by someone else while away: that's the new setpoint to give back.
+            self.away_restore = current
+        await self._async_set_boiler_thermostat(boiler, float(setpoint))
+
+    async def _async_set_boiler_thermostat(self, boiler: dict, value: float) -> None:
+        entity_id = boiler.get("climate_entity")
+        if not entity_id or self._hass.states.get(entity_id) is None:
+            return
+        # A range-only thermostat (the Emma) takes its heating edge.
+        data = target_data(self._hass, entity_id, float(value), DIRECTION_HEAT)
+        if data is None:
+            return
+        try:
+            await self._hass.services.async_call(
+                "climate", "set_temperature", {"entity_id": entity_id, **data},
+                blocking=True, context=OWN_COMMANDS.context(),
+            )
+        except HomeAssistantError as err:
+            # Rooms still stop; the thermostat keeps its own setpoint.
+            _LOGGER.warning("Could not set %s to %s: %s", entity_id, value, err)
 
     @callback
     def room_thermostat_changed(self, room_id: str, context: Context | None) -> None:
@@ -383,6 +415,8 @@ class CozyNomicsCoordinator:
         config = self._config.data
         self._watch_devices(config)
         previous = self.room_decisions
+        if self.away:
+            await self._async_hold_away(config.get("boiler", {}))
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
         self._check_heating(config, decisions)
@@ -390,7 +424,9 @@ class CozyNomicsCoordinator:
         self._compute_reasoning(decisions)
         self.room_decisions = {d.room_id: d for d in decisions}
         contexts = self._fire_decision_events(previous, decisions)
-        self.boiler_status = await self._drivers.async_drive(config, decisions, contexts)
+        self.boiler_status = await self._drivers.async_drive(
+            config, decisions, contexts, hold_off=self.away
+        )
         self.boiler_status.guard = self.boiler_guard
         self._notify_listeners()
 

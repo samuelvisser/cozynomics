@@ -308,6 +308,12 @@ doesn't keep heating its own room. Switching Away off gives that thermostat
 back its setpoint and the rooms carry on. Away survives a restart. Share it
 with HomeKit to have it in the Home app.
 
+Away beats every schedule and automation. Room targets set while away wait
+until it ends. An AC that something switches on goes back off at the next
+cycle, and CozyNomics doesn't follow it the way it follows a change by hand.
+If a schedule raises the boiler's thermostat, it goes back down, and that new
+setpoint is the one given back when Away ends.
+
 With **Set the boiler's flow temperature**, switching the boiler's own
 thermostat off also keeps CozyNomics from using the boiler: rooms that need
 heat use their AC.

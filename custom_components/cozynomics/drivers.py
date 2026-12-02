@@ -174,6 +174,11 @@ def fit_to_device(
     return value
 
 
+def _is_on(hass: HomeAssistant, entity_id: str) -> bool:
+    state = hass.states.get(entity_id)
+    return state is not None and state.state not in ("off", "unavailable", "unknown")
+
+
 def boiler_available(hass: HomeAssistant, boiler: dict[str, Any]) -> bool:
     """Whether rooms can be routed to the boiler right now."""
     flow = boiler.get("demand_strategy") == BOILER_DEMAND_FLOW_SETPOINT
@@ -404,8 +409,12 @@ class Drivers:
         config: dict[str, Any],
         decisions: list[RoomDecision],
         contexts: dict[str, Context],
+        *,
+        hold_off: bool = False,
     ) -> BoilerStatus:
-        await self._drive_ac(config, decisions, contexts)
+        """Drive every device. `hold_off` (Away) switches off any AC that is
+        on, also ones CozyNomics didn't turn on (a schedule or automation)."""
+        await self._drive_ac(config, decisions, contexts, hold_off)
         await self._drive_valves(config, decisions, contexts)
         return await self._drive_boiler(config, decisions)
 
@@ -416,6 +425,7 @@ class Drivers:
         config: dict[str, Any],
         decisions: list[RoomDecision],
         contexts: dict[str, Context],
+        hold_off: bool = False,
     ) -> None:
         hass = self._hass
         serving: dict[str, RoomDecision] = {}
@@ -451,7 +461,7 @@ class Drivers:
                     hass, entity_id, decision.direction, target, contexts.get(decision.room_id)
                 )
                 self._driven_ac.add(entity_id)
-            elif entity_id in self._driven_ac:
+            elif entity_id in self._driven_ac or (hold_off and _is_on(hass, entity_id)):
                 room = owner.get(unit["id"])
                 await set_climate(
                     hass, entity_id, None, None, contexts.get(room.room_id) if room else None
