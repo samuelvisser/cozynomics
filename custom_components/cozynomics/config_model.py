@@ -27,10 +27,10 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from .const import (
-    DEFAULT_CEILING_HEIGHT,
     BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
     DEFAULT_BOILER,
+    DEFAULT_CEILING_HEIGHT,
     DEFAULT_GENERAL,
     MODE_AUTO,
     OPT_BOILER,
@@ -43,6 +43,7 @@ from .const import (
     SUBENTRY_ROOM,
     THERMOSTAT_SOURCE_VIRTUAL,
     THERMOSTAT_SOURCES,
+    VALVE_CONTROLS,
     virtual_thermostat_entity_id,
 )
 
@@ -172,8 +173,17 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     boiler["demand_strategy"] = (
         strategy if strategy in BOILER_DEMAND_STRATEGIES else DEFAULT_BOILER["demand_strategy"]
     )
-    for key in ("standby_setpoint", "demand_offset", "max_setpoint", "valve_standby_temp"):
+    for key in (
+        "standby_setpoint",
+        "demand_offset",
+        "max_setpoint",
+        "valve_standby_temp",
+        "valve_full_open_below",
+        "valve_min_opening",
+    ):
         boiler[key] = as_float(raw.get(key), DEFAULT_BOILER[key])
+    control = raw.get("valve_control")
+    boiler["valve_control"] = control if control in VALVE_CONTROLS else DEFAULT_BOILER["valve_control"]
     for key in (
         "climate_entity",
         "flame_entity",
@@ -228,6 +238,10 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         # Feed the room's temperature sensor to radiator valves that accept an
         # external reading, so they regulate on the room, not the radiator.
         "feed_valve_temperature": bool(raw.get("feed_valve_temperature", True)),
+        # None follows the house-wide `valve_control` of the boiler settings.
+        "valve_control": (
+            raw.get("valve_control") if raw.get("valve_control") in VALVE_CONTROLS else None
+        ),
         "ac_entities": as_entity_list(raw.get("ac_entities")),
         # None means "inherit the house-wide default".
         "comfort_band": as_float(raw.get("comfort_band")),

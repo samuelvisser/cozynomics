@@ -44,6 +44,8 @@ from .const import (
     THERMOSTAT_SOURCE_EXISTING,
     THERMOSTAT_SOURCE_VIRTUAL,
     THERMOSTAT_SOURCES,
+    VALVE_CONTROL_INHERIT,
+    VALVE_CONTROLS,
 )
 from .flow_fields import (
     AREAS,
@@ -127,6 +129,12 @@ BOILER_FIELDS: tuple[Field, ...] = (
             ("valve_standby_temp", (4, 25, 0.5)),
         )
     ),
+    Field("valve_control", choice(VALVE_CONTROLS, "valve_control"), section="demand",
+          required=True, default=DEFAULT_BOILER["valve_control"]),
+    Field("valve_full_open_below", number(0.2, 5, 0.1, "°C"), section="demand",
+          required=True, default=DEFAULT_BOILER["valve_full_open_below"]),
+    Field("valve_min_opening", number(0, 100, 5, "%"), section="demand",
+          required=True, default=DEFAULT_BOILER["valve_min_opening"]),
     Field("flame_entity", entity("binary_sensor"), section="telemetry"),
     Field("water_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
     Field("return_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
@@ -323,6 +331,8 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("comfort_band", number(0.1, 3, 0.1, "°C"), section="advanced"),
     Field("window_override_minutes", number(0, 1440, 1, "min"), section="advanced"),
     Field("feed_valve_temperature", TOGGLE, section="advanced", required=True, default=True),
+    Field("valve_control", choice([VALVE_CONTROL_INHERIT, *VALVE_CONTROLS], "room_valve_control"),
+          section="advanced", required=True, default=VALVE_CONTROL_INHERIT),
 )
 
 # Which discovery role pre-fills which room field, and whether it takes

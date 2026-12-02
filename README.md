@@ -36,6 +36,7 @@ The architecture behind this, and the steps still to come, are in
 | HomeKit-safe room thermostats: mode and target only, no fan, live `hvac_action` | ✅ 0.3 |
 | AC held at target while it serves a room; released once, then left alone | ✅ 0.3 |
 | Smart radiator valves, fed the room's temperature (SONOFF TRVZB and others) | ✅ 0.3 |
+| Radiator valves opened by percentage, room by room (position control) | ✅ 0.3.1 |
 | Boiler demand through a wall thermostat's setpoint (Plugwise Emma) | ✅ 0.3 |
 | Decision-loop tests | ✅ 0.3 |
 | Learns from history Home Assistant already has, then from its own data | ✅ 0.3.1 |
@@ -138,8 +139,22 @@ stops. A valve heating on its own also makes the boiler fire.
 A valve's own sensor sits next to the radiator and reads warm. Valves that
 accept an external reading get the room's temperature sensor instead (turn
 this off per room under Advanced). Supported today: SONOFF TRVZB in
-Zigbee2MQTT. Adding another valve family is one entry in
-`valves.EXTERNAL_SENSOR_PROFILES`.
+Zigbee2MQTT.
+
+**Position control.** Set **How radiator valves are driven** (boiler
+settings, or per room under Advanced) to *Position*, and CozyNomics decides how
+far each valve opens instead of letting it regulate itself. A room that needs
+heat opens its valves in proportion to how far it is below its target: fully
+open 1 °C below (**Fully open at**), never less than 20 % while it calls
+(**Smallest opening**), in steps of 5 %. A room that doesn't need heat closes
+its valves, so the boiler can heat a single room while the rest stay shut.
+An open valve's setpoint is pushed to its maximum so it keeps calling; a
+closed one goes back to the standby temperature at full opening, so it is
+shut above 12 °C and still protects the room below it, also if CozyNomics
+stops. Valves that can't take a position stay thermostatic.
+
+Adding another valve family is one entry in
+`valves.EXTERNAL_SENSOR_PROFILES` or `valves.POSITION_PROFILES`.
 
 ### Learning from history
 

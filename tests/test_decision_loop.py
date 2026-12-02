@@ -35,6 +35,8 @@ AC = "climate.room_ac"
 VALVE = "climate.room_valve"
 VALVE_INPUT = "number.room_valve_external_temperature_input"
 VALVE_SELECT = "select.room_valve_temperature_sensor_select"
+VALVE_OPENING = "number.room_valve_valve_opening_degree"
+VALVE_CLOSING = "number.room_valve_valve_closing_degree"
 EMMA = "climate.living_room_thermostat"
 
 
@@ -141,7 +143,7 @@ def _valve(hass: HomeAssistant, action: str = "idle", target: float = 12.0) -> N
     )
 
 
-def _register_trvzb(hass: HomeAssistant) -> None:
+def _register_trvzb(hass: HomeAssistant, *, position: bool = False) -> None:
     """A valve shaped like a SONOFF TRVZB in Zigbee2MQTT: a climate entity
     with an external temperature input and a sensor selector on its device."""
     entry = MockConfigEntry(domain="mqtt")
@@ -154,6 +156,11 @@ def _register_trvzb(hass: HomeAssistant) -> None:
         ("climate", "room_valve"),
         ("number", "room_valve_external_temperature_input"),
         ("select", "room_valve_temperature_sensor_select"),
+        *(
+            (("number", "room_valve_valve_opening_degree"), ("number", "room_valve_valve_closing_degree"))
+            if position
+            else ()
+        ),
     ):
         registry.async_get_or_create(
             domain,
@@ -167,6 +174,9 @@ def _register_trvzb(hass: HomeAssistant) -> None:
     hass.states.async_set(
         VALVE_SELECT, "internal", {"options": ["internal", "external", "external_2"]}
     )
+    if position:
+        hass.states.async_set(VALVE_OPENING, "100", {"min": 0, "max": 100})
+        hass.states.async_set(VALVE_CLOSING, "100", {"min": 0, "max": 100})
 
 
 @pytest.fixture
@@ -425,3 +435,97 @@ async def test_external_reading_is_not_resent_while_unchanged(
     _room_temp(hass, 19.3)
     await _run(hass, coordinator)
     assert services.to("number.set_value", VALVE_INPUT)[-1]["value"] == 19.3
+
+
+# -- Radiator valves under position control --------------------------------------
+
+
+async def _position_room(hass: HomeAssistant, **room: Any) -> CozyNomicsCoordinator:
+    _register_trvzb(hass, position=True)
+    coordinator = await _coordinator(
+        hass,
+        _room(radiator_entities=[VALVE], **room),
+        boiler=_emma_boiler(valve_control="position"),
+    )
+    _thermostat(hass, 21)
+    _valve(hass)
+    _emma(hass, own=20.0)
+    return coordinator
+
+
+async def test_cold_room_opens_its_valve_fully(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _position_room(hass)
+    _room_temp(hass, 19.0)
+
+    await _run(hass, coordinator)
+
+    assert services.to("number.set_value", VALVE_OPENING) == []  # already at 100
+    assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 35}]
+    assert coordinator.boiler_status.firing is True
+
+
+async def test_valve_opens_less_close_to_the_target(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _position_room(hass)
+    _room_temp(hass, 20.6)  # 0.4 below: 20 % + 80 % x 0.4 = 52 %, rounded to 50 %
+
+    await _run(hass, coordinator)
+
+    assert services.to("number.set_value", VALVE_OPENING) == [
+        {"entity_id": VALVE_OPENING, "value": 50.0}
+    ]
+    assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 35}]
+
+
+async def test_warm_room_closes_to_frost_protection(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _position_room(hass)
+    hass.states.async_set(VALVE_OPENING, "40", {"min": 0, "max": 100})
+    _room_temp(hass, 21.5)
+
+    await _run(hass, coordinator)
+
+    # Back to fully open at the standby temperature: shut above it, open below it.
+    assert services.to("number.set_value", VALVE_OPENING) == [
+        {"entity_id": VALVE_OPENING, "value": 100.0}
+    ]
+    assert services.to("climate.set_temperature", VALVE) == []  # already at standby
+    assert services.to("climate.set_hvac_mode", VALVE) == []  # never off
+    assert coordinator.boiler_status.firing is False
+
+
+async def test_room_can_keep_its_valves_thermostatic(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _position_room(hass, valve_control="thermostatic")
+    _room_temp(hass, 19.0)
+
+    await _run(hass, coordinator)
+
+    assert services.to("number.set_value", VALVE_OPENING) == []
+    assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 21}]
+
+
+async def test_valve_without_position_control_stays_thermostatic(
+    hass: HomeAssistant, services: Services
+) -> None:
+    _register_trvzb(hass)
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler(valve_control="position")
+    )
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _valve(hass)
+    _emma(hass)
+
+    await _run(hass, coordinator)
+
+    assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 21}]
+
+
+def test_valve_opening_curve() -> None:
+    from custom_components.cozynomics.drivers import valve_opening
+
+    boiler = {"valve_full_open_below": 1.0, "valve_min_opening": 20}
+    assert valve_opening(None, 19, boiler) == 0
+    assert valve_opening(21, None, boiler) == 100
+    assert valve_opening(21, 19, boiler) == 100
+    assert valve_opening(21, 20.5, boiler) == 60
+    assert valve_opening(21, 21, boiler) == 20
+    assert valve_opening(21, 21.3, boiler) == 20  # still held on heat in the band

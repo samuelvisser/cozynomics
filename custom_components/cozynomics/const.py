@@ -89,6 +89,17 @@ BOILER_DEMAND_HVAC_MODE = "hvac_mode"
 BOILER_DEMAND_THERMOSTAT_SETPOINT = "thermostat_setpoint"
 BOILER_DEMAND_STRATEGIES = [BOILER_DEMAND_HVAC_MODE, BOILER_DEMAND_THERMOSTAT_SETPOINT]
 
+# How CozyNomics drives smart radiator valves.
+#   thermostatic: the valve gets the room's target and regulates itself.
+#   position: CozyNomics sets how far each valve opens (0-100 %), so it
+#     decides which radiators get hot water. Valves that can't take a
+#     position (see valves.POSITION_PROFILES) fall back to thermostatic.
+VALVE_CONTROL_THERMOSTATIC = "thermostatic"
+VALVE_CONTROL_POSITION = "position"
+VALVE_CONTROLS = [VALVE_CONTROL_THERMOSTATIC, VALVE_CONTROL_POSITION]
+# A room's setting may also defer to the house-wide one.
+VALVE_CONTROL_INHERIT = "inherit"
+
 DEFAULT_BOILER: dict = {
     "enabled": False,
     "protocol": BOILER_PROTOCOL_OPENTHERM,
@@ -104,6 +115,11 @@ DEFAULT_BOILER: dict = {
     # boiler heat. Not "off": a valve left at a standby setpoint still
     # protects its room if CozyNomics stops.
     "valve_standby_temp": 12.0,
+    "valve_control": VALVE_CONTROL_THERMOSTATIC,
+    # Position control: a valve opens fully this far below the room's target,
+    # and never opens less than `valve_min_opening` while the room calls.
+    "valve_full_open_below": 1.0,
+    "valve_min_opening": 20,
     # The one entity every protocol needs: what CozyNomics will eventually
     # turn heat on/off through and send a setpoint to (an OpenTherm Gateway
     # or Plugwise Emma/Anna climate entity in external-control mode, a plain

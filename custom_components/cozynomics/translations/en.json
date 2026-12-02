@@ -184,13 +184,19 @@
               "standby_setpoint": "Thermostat standby setpoint",
               "demand_offset": "Raise by",
               "max_setpoint": "Highest thermostat setpoint",
-              "valve_standby_temp": "Valve standby temperature"
+              "valve_standby_temp": "Valve standby temperature",
+              "valve_control": "How radiator valves are driven",
+              "valve_full_open_below": "Fully open at",
+              "valve_min_opening": "Smallest opening"
             },
             "data_description": {
               "standby_setpoint": "Thermostat setpoint only: what it is set to while no room needs boiler heat. It keeps this if CozyNomics stops.",
               "demand_offset": "Thermostat setpoint only: how far above its own temperature it is set while a room needs heat.",
               "max_setpoint": "Thermostat setpoint only: never set it higher than this, which caps how warm its own room gets.",
-              "valve_standby_temp": "What smart radiator valves are set to while their room doesn't need boiler heat."
+              "valve_standby_temp": "What smart radiator valves are set to while their room doesn't need boiler heat. Also their frost protection: a closed valve still opens below this.",
+              "valve_control": "Thermostatic: each valve gets the room's target and regulates itself. Position: CozyNomics sets how far each valve opens, so only the rooms that need heat get hot water. Valves that can't take a position stay thermostatic.",
+              "valve_full_open_below": "Position control: how far below its target a room must be for its valves to open fully. Closer to the target they open proportionally less.",
+              "valve_min_opening": "Position control: the least a valve opens while its room calls for heat, so water still flows."
             }
           }
         }
@@ -259,12 +265,14 @@
               "data": {
                 "comfort_band": "Comfort band",
                 "window_override_minutes": "Window override timeout",
-                "feed_valve_temperature": "Give radiator valves the room temperature"
+                "feed_valve_temperature": "Give radiator valves the room temperature",
+                "valve_control": "How this room's valves are driven"
               },
               "data_description": {
                 "comfort_band": "Leave empty to use the house default.",
                 "window_override_minutes": "Leave empty to use the house default.",
-                "feed_valve_temperature": "For valves that accept an external reading (SONOFF TRVZB), so they regulate on this room's sensor instead of the warm radiator."
+                "feed_valve_temperature": "For valves that accept an external reading (SONOFF TRVZB), so they regulate on this room's sensor instead of the warm radiator.",
+                "valve_control": "Follow the boiler settings, or choose for this room."
               }
             }
           }
@@ -340,6 +348,19 @@
       "options": {
         "hvac_mode": "Keep it in heat (a gateway decides)",
         "thermostat_setpoint": "Raise the thermostat's setpoint"
+      }
+    },
+    "valve_control": {
+      "options": {
+        "thermostatic": "Thermostatic (the valve regulates itself)",
+        "position": "Position (CozyNomics sets how far it opens)"
+      }
+    },
+    "room_valve_control": {
+      "options": {
+        "inherit": "Follow the boiler settings",
+        "thermostatic": "Thermostatic (the valve regulates itself)",
+        "position": "Position (CozyNomics sets how far it opens)"
       }
     }
   }

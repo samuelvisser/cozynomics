@@ -38,9 +38,10 @@ from .const import (
     DOMAIN,
     SOURCE_AC,
     SOURCE_BOILER,
+    VALVE_CONTROL_POSITION,
 )
 from .decision import BoilerStatus, RoomDecision, float_attr, float_state
-from .valves import find_external_sensor
+from .valves import PositionControl, find_external_sensor, find_position_control
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -235,6 +236,34 @@ BOILER_DEMAND_DRIVERS: dict[str, Callable[[], BoilerDemandDriver]] = {
 }
 
 
+# -- Radiator valve opening -----------------------------------------------------
+
+# A valve under position control that should stay open gets this setpoint
+# (clamped to what it accepts), so it never stops calling on its own.
+VALVE_FORCE_OPEN_SETPOINT = 35.0
+
+
+def valve_opening(target: float | None, current: float | None, boiler: dict[str, Any]) -> float:
+    """How far a room's valves open (0-100 %) while it calls for boiler heat.
+
+    Proportional to how far the room is below its target: fully open at
+    `valve_full_open_below` degrees under it, never less than
+    `valve_min_opening` while the room calls (including the last bit of the
+    comfort band above the target, where the decision loop still holds the
+    room on heat). Rounded to 5 % so small temperature wobbles don't make
+    the motor hunt. Without a reading, the valve opens fully.
+    """
+    if target is None:
+        return 0.0
+    minimum = float(boiler.get("valve_min_opening", 20))
+    if current is None:
+        return 100.0
+    full_below = float(boiler.get("valve_full_open_below", 1.0)) or 1.0
+    share = min(1.0, max(0.0, (target - current) / full_below))
+    opening = minimum + (100.0 - minimum) * share
+    return float(min(100, max(minimum, 5 * round(opening / 5))))
+
+
 # -- The drivers ----------------------------------------------------------------
 
 
@@ -323,21 +352,76 @@ class Drivers:
         contexts: dict[str, Context],
     ) -> None:
         hass = self._hass
-        standby = config.get("boiler", {}).get("valve_standby_temp")
+        boiler = config.get("boiler", {})
+        standby = boiler.get("valve_standby_temp")
         rooms = {room["id"]: room for room in config.get("rooms", [])}
         for decision in decisions:
             room = rooms.get(decision.room_id, {})
             ctx = contexts.get(decision.room_id)
             wants_heat = decision.source == SOURCE_BOILER and decision.target is not None
             room_temp = float_state(hass, room.get("current_temp_entity"))
+            control = room.get("valve_control") or boiler.get("valve_control")
+            opening = (
+                valve_opening(decision.target, room_temp, boiler) if wants_heat else 0
+            )
             for valve in decision.radiator_entities:
-                target = decision.target if wants_heat else standby
-                if target is not None:
-                    await set_climate(
-                        hass, valve, DIRECTION_HEAT, fit_to_device(hass, valve, target), ctx
-                    )
+                position = (
+                    find_position_control(hass, valve)
+                    if control == VALVE_CONTROL_POSITION
+                    else None
+                )
+                if position is not None:
+                    await self._position_valve(valve, position, opening, standby, ctx)
+                else:
+                    target = decision.target if wants_heat else standby
+                    if target is not None:
+                        await set_climate(
+                            hass, valve, DIRECTION_HEAT, fit_to_device(hass, valve, target), ctx
+                        )
                 if room.get("feed_valve_temperature", True) and room_temp is not None:
                     await self._feed_valve(valve, room_temp, ctx)
+
+    async def _position_valve(
+        self,
+        valve: str,
+        position: PositionControl,
+        opening: float,
+        standby: float | None,
+        context: Context | None,
+    ) -> None:
+        """Open a valve `opening` percent, or close it to frost protection.
+
+        While open, its setpoint is pushed to the top so it keeps calling and
+        holds the opening CozyNomics chose. Closed, it goes back to the
+        standby temperature at full opening: it stays shut above it and
+        still protects the room below it. Either way, if CozyNomics stops,
+        the valve keeps a safe state on its own.
+        """
+        hass = self._hass
+        if opening > 0:
+            setpoint: float | None = fit_to_device(hass, valve, VALVE_FORCE_OPEN_SETPOINT)
+            degree = opening
+        else:
+            setpoint = fit_to_device(hass, valve, standby) if standby is not None else None
+            degree = 100.0
+        await self._set_number(position.opening_entity, degree, context)
+        if position.closing_entity:
+            # Fully closed whenever the valve itself isn't calling.
+            await self._set_number(position.closing_entity, 100.0, context)
+        if setpoint is not None:
+            await set_climate(hass, valve, DIRECTION_HEAT, setpoint, context)
+
+    async def _set_number(self, entity_id: str, value: float, context: Context | None) -> None:
+        current = float_state(self._hass, entity_id)
+        if current is not None and abs(current - value) < 0.5:
+            return
+        await self._hass.services.async_call(
+            "number",
+            "set_value",
+            {"entity_id": entity_id, "value": value},
+            blocking=False,
+            context=context,
+        )
 
     async def _feed_valve(self, valve: str, temperature: float, context: Context | None) -> None:
         hass = self._hass
