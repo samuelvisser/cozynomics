@@ -42,6 +42,8 @@ PLATFORMS: list[Platform] = [
     Platform.CLIMATE,
     Platform.SENSOR,
     Platform.BINARY_SENSOR,
+    Platform.NUMBER,
+    Platform.SELECT,
     Platform.SWITCH,
 ]
 
@@ -222,6 +224,11 @@ DEFAULT_GENERAL: dict = {
     # Heating that doesn't warm the room (see coordinator.HeatingCheck).
     "heating_check_minutes": 60,
     "heating_check_rise": 0.3,
+    # A target set by hand this close before a schedule change also holds
+    # through the next block (see schedule.py).
+    "override_window_hours": 2.0,
+    # Named targets a schedule can pick per room (see presets in number.py).
+    "schedule_presets": ["Comfort", "Eco", "Sleep"],
     # History: from when recorded data counts fully (an ISO date; empty means
     # the first midnight after CozyNomics was added), and how long older data
     # keeps helping. See history.TrustPolicy.

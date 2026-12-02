@@ -42,6 +42,8 @@ class RoomDecision:
     # Something a person should look at, e.g. heating that doesn't warm the
     # room (see coordinator.HeatingCheck). Turns the attention sensor on.
     problem: str | None = None
+    # Why the room's target isn't what its schedule asks (see schedule.py).
+    schedule_hold: str | None = None
     # The two fields below are derived from everything above, filled in by
     # `_compute_reasoning` once arbitration has had its say — see reasoning.py.
     reason: str = ""  # the human sentence explaining `source`/`note` above

@@ -174,6 +174,7 @@ class CozyNomicsPanel extends HTMLElement {
           <span class="status ${status.tone}">${esc(status.label)}</span>
         </div>
         ${d.reason ? `<div class="reason">${esc(d.reason)}</div>` : ""}
+        ${d.schedule_hold ? `<div class="reason">Target ${esc(d.schedule_hold)}</div>` : ""}
         ${d.problem ? `<div class="problem">${esc(d.problem)}</div>` : ""}
         <details>
           <summary>Setup</summary>

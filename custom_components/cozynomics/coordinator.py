@@ -58,6 +58,7 @@ from .drivers import Drivers, boiler_available, target_data
 from .guard import BoilerGuard
 from .overrides import KIND_AC, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
 from .roomtemp import room_current
+from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
 from .windows import RoomWindow, WindowSettings
 
 _LOGGER = logging.getLogger(__name__)
@@ -215,6 +216,9 @@ class CozyNomicsCoordinator:
         self.away = False
         # The boiler thermostat's setpoint to give back when Away ends.
         self.away_restore: float | None = None
+        # Schedules versus changes by hand (schedule.py).
+        self.schedule = ScheduleHolds()
+        self.presets = Presets()
         # Why the boiler is held off this cycle (see guard.py), or None.
         self.boiler_guard: str | None = None
         self._can_use_boiler = False
@@ -300,6 +304,7 @@ class CozyNomicsCoordinator:
             return
         kind = KIND_AC if entity_id in room.get("ac_entities", []) else KIND_VALVE
         target = climate_target(new)
+        self.schedule.manual_change(room["id"], dt_util.utcnow())
         self.overrides[room["id"]] = ManualOverride(
             room_id=room["id"],
             device=entity_id,
@@ -318,7 +323,10 @@ class CozyNomicsCoordinator:
         thermostat = room.get("thermostat_entity") or ""
         state = self._hass.states.get(thermostat)
         if thermostat.startswith("climate.") and state is not None and mode != "off":
-            if mode in state.attributes.get("hvac_modes", []) and state.state != mode:
+            modes = state.attributes.get("hvac_modes", [])
+            # An AC on auto: the room heats or cools as needed too.
+            mode = {"auto": "heat_cool", "heat_cool": "auto"}.get(mode, mode) if mode not in modes else mode
+            if mode in modes and state.state != mode:
                 await self._hass.services.async_call(
                     "climate", "set_hvac_mode", {"entity_id": thermostat, "hvac_mode": mode},
                     blocking=True, context=OWN_COMMANDS.context(),
@@ -361,6 +369,11 @@ class CozyNomicsCoordinator:
             self.away, self.away_restore = False, None
             if value is not None:
                 await self._async_set_boiler_thermostat(boiler, value)
+            # Back home: every room takes what its schedule asks for now.
+            self.overrides.clear()
+            for room_id, targets in self.schedule.release_all().items():
+                if (room := self._room(room_id)) is not None:
+                    await self._async_apply_targets(room, targets)
         await self.async_run_once()
         return self.away_restore
 
@@ -403,6 +416,96 @@ class CozyNomicsCoordinator:
         Home app or a person set a new target, so CozyNomics takes over."""
         if not OWN_COMMANDS.is_own(context):
             self.overrides.pop(room_id, None)
+            self.schedule.manual_change(room_id, dt_util.utcnow())
+
+    async def async_scheduled_preset(self, room_id: str, preset: str) -> None:
+        """A schedule picked one of the room's presets (select.py)."""
+        await self.async_scheduled_targets(
+            room_id, self.presets.targets(room_id, preset), preset=preset
+        )
+
+    async def async_preset_changed(self, room_id: str, preset: str) -> None:
+        """A preset's temperature was changed: a room on that preset follows,
+        unless a change by hand holds it (it gets it at the next change)."""
+        state = self.schedule.room(room_id)
+        if state.preset != preset:
+            return
+        targets = self.presets.targets(room_id, preset)
+        state.targets.update(targets)
+        room = self._room(room_id)
+        if room is not None and not self.away and state.hold is None:
+            await self._async_apply_targets(room, targets)
+            await self.async_run_once()
+
+    async def async_scheduled_targets(
+        self, room_id: str, targets: dict[str, float], *, preset: str | None = None
+    ) -> None:
+        """A schedule set the room's scheduled temperature(s) (number.py, or
+        a preset via select.py). They become the room's target unless a
+        change by hand holds them back, or everyone is away (then they wait
+        until Away ends)."""
+        room = self._room(room_id)
+        if room is None or not targets:
+            return
+        self.schedule.room(room_id).preset = preset
+        if self.away:
+            self.schedule.room(room_id).targets.update(targets)
+            return
+        if not self.schedule.scheduled(
+            room_id, targets, dt_util.utcnow(), self._override_window(room)
+        ):
+            _LOGGER.debug("%s: schedule held back by a change by hand", room_id)
+            return
+        self.overrides.pop(room_id, None)
+        await self._async_apply_targets(room, targets)
+        await self.async_run_once()
+
+    def _room(self, room_id: str) -> dict | None:
+        return next((r for r in self._config.data.get("rooms", []) if r["id"] == room_id), None)
+
+    def _override_window(self, room: dict) -> timedelta:
+        hours = room.get("override_window_hours")
+        if hours is None:
+            hours = self._config.data.get("general", {}).get("override_window_hours", 2.0)
+        return timedelta(hours=float(hours or 0))
+
+    async def _async_apply_targets(self, room: dict, targets: dict[str, float]) -> None:
+        """Put scheduled setpoints on the room's thermostat, as CozyNomics."""
+        thermostat = room.get("thermostat_entity") or ""
+        state = self._hass.states.get(thermostat)
+        if state is None or not targets:
+            return
+        context = OWN_COMMANDS.context()
+        domain = thermostat.split(".", 1)[0]
+        if domain in ("number", "input_number"):
+            if (low := targets.get(EDGE_LOW)) is not None:
+                await self._hass.services.async_call(
+                    domain, "set_value", {"entity_id": thermostat, "value": low},
+                    blocking=True, context=context,
+                )
+            return
+        if domain != "climate":
+            return
+        features = int(state.attributes.get("supported_features") or 0)
+        if features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE and not (
+            features & ClimateEntityFeature.TARGET_TEMPERATURE
+        ):
+            low = targets.get(EDGE_LOW, _as_float(state.attributes.get("target_temp_low")))
+            high = targets.get(EDGE_HIGH, _as_float(state.attributes.get("target_temp_high")))
+            if low is None or high is None:
+                return
+            if low > high:
+                # The edge just scheduled wins.
+                low, high = (low, low) if EDGE_LOW in targets else (high, high)
+            data: dict[str, Any] = {"target_temp_low": low, "target_temp_high": high}
+        elif (low := targets.get(EDGE_LOW)) is not None:
+            data = {"temperature": low}
+        else:
+            return
+        await self._hass.services.async_call(
+            "climate", "set_temperature", {"entity_id": thermostat, **data},
+            blocking=True, context=context,
+        )
 
     async def _async_tick(self, _now: datetime) -> None:
         await self.async_run_once()
@@ -566,6 +669,7 @@ class CozyNomicsCoordinator:
                 manual_radiator=bool(room.get("manual_radiator", False)),
             )
             decisions.append(decision)
+            decision.schedule_hold = self.schedule.describe(room_id)
 
             if mode == MODE_OFF or self.away:
                 self._calling[room_id] = None

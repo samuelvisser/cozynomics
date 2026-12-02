@@ -58,6 +58,7 @@ from .flow_fields import (
     POWER_SENSOR,
     TEMPERATURE_SENSOR,
     TEXT,
+    TEXT_LIST,
     TOGGLE,
     WINDOW_SENSORS,
     Field,
@@ -117,6 +118,10 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["heating_check_minutes"]),
     Field("heating_check_rise", number(0.1, 3, 0.1, "°C"), section="defaults",
           default=DEFAULT_GENERAL["heating_check_rise"]),
+    Field("override_window_hours", number(0, 24, 0.25, "h"), section="defaults",
+          default=DEFAULT_GENERAL["override_window_hours"]),
+    Field("schedule_presets", TEXT_LIST, section="defaults",
+          default=DEFAULT_GENERAL["schedule_presets"]),
     Field("default_window_open_delay", number(0, 3600, 5, "s"), section="windows",
           default=DEFAULT_GENERAL["default_window_open_delay"]),
     Field("default_window_close_delay", number(0, 3600, 5, "s"), section="windows",
@@ -380,6 +385,7 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("valve_idle", choice(VALVE_IDLE_MODES, "valve_idle"), section="advanced",
           required=True, default=VALVE_IDLE_STANDBY),
     Field("boiler_off_above", number(10, 30, 0.5, "°C"), section="advanced"),
+    Field("override_window_hours", number(0, 24, 0.25, "h"), section="advanced"),
 )
 
 # Which discovery role pre-fills which room field, and whether it takes

@@ -50,6 +50,8 @@
               "default_window_override_minutes": "Heat again after a window is open for",
               "sensor_max_age_minutes": "Ignore temperature sensors silent for",
               "heating_check_minutes": "Check heating after",
+              "override_window_hours": "Hand changes before a schedule change",
+              "schedule_presets": "Presets",
               "heating_check_rise": "Heating should warm a room by at least"
             },
             "data_description": {
@@ -57,6 +59,8 @@
               "default_window_override_minutes": "After a window has been open this long, the room is heated or cooled again anyway. 0 keeps it paused while the window is open.",
               "sensor_max_age_minutes": "A sensor that hasn't reported for this long is left out of its room's temperature, so a dead battery can't keep a room heating. 0 never ignores one.",
               "heating_check_minutes": "How long a room may be heated without getting warmer before CozyNomics flags it. 0 turns the check off.",
+              "override_window_hours": "A target set by hand holds until the next schedule change. Set this close before a schedule change, it also holds through the block after it. Rooms can set their own.",
+              "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
@@ -157,6 +161,8 @@
               "default_window_override_minutes": "Heat again after a window is open for",
               "sensor_max_age_minutes": "Ignore temperature sensors silent for",
               "heating_check_minutes": "Check heating after",
+              "override_window_hours": "Hand changes before a schedule change",
+              "schedule_presets": "Presets",
               "heating_check_rise": "Heating should warm a room by at least"
             },
             "data_description": {
@@ -164,6 +170,8 @@
               "default_window_override_minutes": "After a window has been open this long, the room is heated or cooled again anyway. 0 keeps it paused while the window is open.",
               "sensor_max_age_minutes": "A sensor that hasn't reported for this long is left out of its room's temperature, so a dead battery can't keep a room heating. 0 never ignores one.",
               "heating_check_minutes": "How long a room may be heated without getting warmer before CozyNomics flags it. 0 turns the check off.",
+              "override_window_hours": "A target set by hand holds until the next schedule change. Set this close before a schedule change, it also holds through the block after it. Rooms can set their own.",
+              "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
@@ -257,6 +265,7 @@
               "min_off_minutes": "Flow temperature only: once it stops, it stays off at least this long.",
               "flow_refresh_seconds": "Flow temperature only: keep this well below the device's own timeout (900 s on a Plugwise Emma), after which it takes back control.",
               "radiator_base_opening": "In Auto, a room with both an AC and controlled radiator valves is heated by the AC, with its valves held this far open as a base. Radiator heat lingers after the AC stops. 0 turns this off. Rooms can set their own.",
+              "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "boiler_off_above": "For rooms with a manual radiator, which the boiler heats whether they need it or not. While such a room is warmer than this, CozyNomics doesn't ask the boiler for heat and rooms that still need heat use their AC. The boiler's own thermostat calling for its own room still fires it. Empty means no limit; rooms can set their own.",
               "away_setpoint": "While the Away switch is on, the boiler's own thermostat is set to this, and back to its own setpoint when Away ends. Empty leaves it alone."
             }
@@ -344,7 +353,8 @@
                 "window_close_delay": "Resume after windows are closed for",
                 "radiator_base_opening": "Radiator base under the AC",
                 "boiler_off_above": "Keep the boiler off above",
-                "valve_idle": "Radiator valves while no heat is needed"
+                "valve_idle": "Radiator valves while no heat is needed",
+                "override_window_hours": "Hand changes before a schedule change"
               },
               "data_description": {
                 "comfort_band": "Leave empty to use the house default.",
@@ -355,7 +365,8 @@
                 "window_close_delay": "Seconds. Leave empty to use the house default.",
                 "radiator_base_opening": "In Auto, how far this room's radiator valves open while its AC heats. Empty follows the boiler setting; 0 means AC only.",
                 "boiler_off_above": "Only for a room with a manual radiator. While this room is warmer than this, the boiler isn't used for other rooms. Empty follows the boiler setting.",
-                "valve_idle": "Frost standby keeps the valves at the boiler's valve standby temperature, so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection."
+                "valve_idle": "Frost standby keeps the valves at the boiler's valve standby temperature, so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection.",
+                "override_window_hours": "A target set by hand this close before a schedule change also holds through the block after it. Empty follows the house setting."
               }
             }
           }

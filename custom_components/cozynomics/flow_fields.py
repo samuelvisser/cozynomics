@@ -130,5 +130,6 @@ WINDOW_SENSORS = entity(
 )
 TOGGLE = selector.BooleanSelector()
 TEXT = selector.TextSelector()
+TEXT_LIST = selector.TextSelector(selector.TextSelectorConfig(multiple=True))
 DATE = selector.DateSelector()
 AREAS = selector.AreaSelector(selector.AreaSelectorConfig(multiple=True))

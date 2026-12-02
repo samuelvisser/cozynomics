@@ -155,8 +155,13 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "sensor_max_age_minutes",
         "heating_check_minutes",
         "heating_check_rise",
+        "override_window_hours",
     ):
         general[key] = as_float(raw.get(key), DEFAULT_GENERAL[key])
+    names = [str(n).strip() for n in raw.get("schedule_presets") or [] if str(n).strip()]
+    general["schedule_presets"] = list(dict.fromkeys(names)) if "schedule_presets" in raw else list(
+        DEFAULT_GENERAL["schedule_presets"]
+    )
     general["data_trusted_from"] = as_date(raw.get("data_trusted_from"))
     general["learning_days"] = as_int(raw.get("learning_days"), DEFAULT_GENERAL["learning_days"])
     return general
@@ -280,6 +285,8 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         ),
         # Manual radiators only; None follows the boiler's `boiler_off_above`.
         "boiler_off_above": as_float(raw.get("boiler_off_above")),
+        # None follows the house-wide `override_window_hours`.
+        "override_window_hours": as_float(raw.get("override_window_hours")),
         **room_size(raw),
     }
 

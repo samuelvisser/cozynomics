@@ -1,0 +1,165 @@
+"""Schedules versus changes by hand, and presets."""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+
+from homeassistant.config_entries import ConfigSubentryData
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.cozynomics.const import (
+    DEFAULT_BOILER,
+    DOMAIN,
+    OPT_BOILER,
+    OPT_GENERAL,
+    SUBENTRY_ROOM,
+)
+from custom_components.cozynomics.migration import CONFIG_ENTRY_VERSION
+from custom_components.cozynomics.schedule import EDGE_LOW, ScheduleHolds
+
+WINDOW = timedelta(hours=2)
+T0 = datetime(2026, 12, 2, 8, 0)
+
+THERMOSTAT = "climate.cozynomics_bedroom"
+SCHEDULED = "number.cozynomics_bedroom_scheduled_temperature"
+SCHEDULED_COOL = "number.cozynomics_bedroom_scheduled_cooling_temperature"
+PRESET = "select.cozynomics_bedroom_scheduled_preset"
+AC = "climate.bedroom_ac"
+
+
+def _at(hours: float) -> datetime:
+    return T0 + timedelta(hours=hours)
+
+
+# -- The rule itself -------------------------------------------------------------------
+
+
+def test_a_hand_change_holds_until_the_next_schedule_change() -> None:
+    holds = ScheduleHolds()
+    assert holds.scheduled("room", {EDGE_LOW: 19}, _at(0), WINDOW)
+    holds.manual_change("room", _at(1))  # 21 by hand at 09:00
+    assert holds.scheduled("room", {EDGE_LOW: 17}, _at(9), WINDOW)  # 17:00: schedule wins
+    assert holds.hold("room") is None
+
+
+def test_a_hand_change_just_before_a_schedule_change_holds_one_block_longer() -> None:
+    holds = ScheduleHolds()
+    holds.manual_change("room", _at(8))  # 16:00, an hour before the 17:00 change
+    assert not holds.scheduled("room", {EDGE_LOW: 17}, _at(9), WINDOW)
+    assert holds.hold("room").carried
+    assert holds.scheduled("room", {EDGE_LOW: 15}, _at(15), WINDOW)  # 23:00 ends it
+    assert holds.hold("room") is None
+
+
+def test_heating_and_cooling_written_together_are_one_change() -> None:
+    holds = ScheduleHolds()
+    holds.manual_change("room", _at(8))
+    assert not holds.scheduled("room", {EDGE_LOW: 17}, _at(9), WINDOW)
+    # The cooling setpoint of the same slot, a moment later: held back too.
+    assert not holds.scheduled("room", {"high": 26}, _at(9) + timedelta(seconds=2), WINDOW)
+    assert holds.hold("room") is not None
+
+
+def test_no_window_means_the_next_change_always_wins() -> None:
+    holds = ScheduleHolds()
+    holds.manual_change("room", _at(8.9))
+    assert holds.scheduled("room", {EDGE_LOW: 17}, _at(9), timedelta(0))
+
+
+# -- In Home Assistant -----------------------------------------------------------------
+
+
+async def _setup(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=CONFIG_ENTRY_VERSION,
+        unique_id=DOMAIN,
+        options={OPT_GENERAL: {}, OPT_BOILER: dict(DEFAULT_BOILER)},
+        subentries_data=[
+            ConfigSubentryData(
+                data={
+                    "room_id": "bedroom",
+                    "name": "Bedroom",
+                    "current_temp_entity": "sensor.bedroom_temperature",
+                    "ac_entities": [AC],
+                },
+                subentry_type=SUBENTRY_ROOM,
+                title="Bedroom",
+                unique_id="bedroom",
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    hass.states.async_set("sensor.bedroom_temperature", "18.0")
+    hass.states.async_set(AC, "off", {"temperature": 20, "target_temp_step": 1})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def _number(hass: HomeAssistant, entity_id: str, value: float) -> None:
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": entity_id, "value": value}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+
+def _range(hass: HomeAssistant) -> tuple[float, float]:
+    attrs = hass.states.get(THERMOSTAT).attributes
+    return attrs["target_temp_low"], attrs["target_temp_high"]
+
+
+async def test_the_schedule_sets_the_room_unless_held_by_hand(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data.coordinator
+    assert hass.states.get(SCHEDULED) and hass.states.get(SCHEDULED_COOL)
+
+    await _number(hass, SCHEDULED, 20.5)
+    assert _range(hass)[0] == 20.5
+
+    # Set by hand (the Home app), then the schedule changes within the window.
+    await hass.services.async_call(
+        "climate", "set_temperature",
+        {"entity_id": THERMOSTAT, "target_temp_low": 22, "target_temp_high": 25},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    coordinator.schedule.room("bedroom").last_change = None  # a new slot, not the same one
+    await _number(hass, SCHEDULED, 17)
+    assert _range(hass)[0] == 22  # held through this block
+    assert coordinator.room_decisions["bedroom"].schedule_hold
+
+    coordinator.schedule.room("bedroom").last_change = None
+    await _number(hass, SCHEDULED, 18)
+    assert _range(hass)[0] == 18  # the change after ends it
+
+
+async def test_a_preset_sets_its_temperatures(hass: HomeAssistant) -> None:
+    await _setup(hass)
+    assert hass.states.get(PRESET).attributes["options"] == ["Comfort", "Eco", "Sleep"]
+    assert hass.states.get("number.cozynomics_bedroom_eco_temperature").state == "17.0"
+
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": PRESET, "option": "Eco"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert _range(hass) == (17, 27)
+    assert hass.states.get(SCHEDULED).state == "17.0"
+
+    # Changing Eco while the room is on it moves the room along.
+    await _number(hass, "number.cozynomics_bedroom_eco_temperature", 16.5)
+    assert _range(hass)[0] == 16.5
+
+
+async def test_away_holds_the_schedule_until_it_ends(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data.coordinator
+    await _number(hass, SCHEDULED, 20)
+    await coordinator.async_set_away(True)
+    await _number(hass, SCHEDULED, 21)
+    assert _range(hass)[0] == 20
+    await coordinator.async_set_away(False)
+    await hass.async_block_till_done()
+    assert _range(hass)[0] == 21
+

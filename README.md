@@ -297,6 +297,28 @@ it calls for heat for its own room, the boiler fires anyway. The guard lifts
 once the room is 0.3 °C under the limit. The boiler status sensor's `guard`
 attribute says why the boiler is held off.
 
+### Schedules, presets and changes by hand
+
+A schedule (the Scheduler integration, an automation) doesn't write a room's
+thermostat. It writes the room's **Scheduled temperature**
+(`number.cozynomics_<room>_scheduled_temperature`, plus
+`..._scheduled_cooling_temperature` for rooms with an AC), or picks a preset
+with **Scheduled preset** (`select.cozynomics_<room>_scheduled_preset`). That
+way CozyNomics can tell a schedule from a person.
+
+**Presets** are named in the house settings (Defaults → Presets; Comfort, Eco
+and Sleep to start with). Each room has its own temperatures for them, on the
+room's device page (`number.cozynomics_<room>_comfort_temperature`, ...).
+Changing the temperature of the preset a room is on moves the room along.
+
+**Changes by hand** (on the room's thermostat, or on one of its devices) hold
+until the next schedule change. A change made shortly before a schedule change
+(**Hand changes before a schedule change**, 2 hours by default, per room in
+its advanced settings) also holds through that next block, and ends at the
+change after it. A device changed by hand stays the room's only device for as
+long. Away holds every schedule back; when it ends, each room takes what its
+schedule asks for at that moment.
+
 ### Away
 
 `switch.cozynomics_away` stops all heating and cooling in one go, for
