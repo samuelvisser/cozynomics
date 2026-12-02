@@ -985,3 +985,30 @@ async def test_away_beats_the_house_heat_source(hass: HomeAssistant, services: S
     await coordinator.async_set_away(True)
     await hass.async_block_till_done()
     assert coordinator.room_decisions["room"].source is None
+
+
+async def test_manual_radiator_rooms_work_with_every_house_heat_source(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A room without valves (a manual radiator and an AC) follows the
+    house heat source like any other room."""
+    coordinator = await _coordinator(
+        hass, _room(ac_entities=[AC], manual_radiator=True), boiler=_emma_boiler()
+    )
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _ac(hass)
+    _emma(hass, own=20.0)
+
+    await coordinator.async_set_heat_source("boiler_only")
+    await hass.async_block_till_done()
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "boiler" and decision.manual_radiator_needed
+
+    await coordinator.async_set_heat_source("ac_only")
+    await hass.async_block_till_done()
+    assert coordinator.room_decisions["room"].source == "ac"
+
+    await coordinator.async_set_away(True)
+    await hass.async_block_till_done()
+    assert coordinator.room_decisions["room"].source is None
