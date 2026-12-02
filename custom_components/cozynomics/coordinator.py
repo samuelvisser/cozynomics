@@ -20,8 +20,18 @@ import asyncio
 import logging
 from datetime import datetime, timedelta
 
-from homeassistant.core import Context, HomeAssistant, callback
-from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.core import (
+    Context,
+    Event,
+    EventStateChangedData,
+    HomeAssistant,
+    callback,
+)
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
+from homeassistant.util import dt as dt_util
 
 from . import reasoning
 from .config_model import RuntimeConfig
@@ -41,6 +51,7 @@ from .const import (
 )
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available
+from .overrides import KIND_AC, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -116,6 +127,11 @@ def _room_source_preference(hass: HomeAssistant, room: dict) -> str | None:
     return preset if preset in (SOURCE_AC, SOURCE_BOILER, MODE_AUTO) else None
 
 
+def _friendly_name(hass: HomeAssistant, entity_id: str) -> str:
+    state = hass.states.get(entity_id)
+    return (state.attributes.get("friendly_name") if state else None) or entity_id
+
+
 def _window_open(hass: HomeAssistant, room: dict) -> bool:
     for entity_id in room.get("window_entities", []):
         state = hass.states.get(entity_id)
@@ -141,6 +157,10 @@ class CozyNomicsCoordinator:
         self._run_lock = asyncio.Lock()
         self.room_decisions: dict[str, RoomDecision] = {}
         self.boiler_status = BoilerStatus()
+        # Rooms following a device someone changed by hand (overrides.py).
+        self.overrides: dict[str, ManualOverride] = {}
+        self._device_rooms: dict[str, str] = {}
+        self._unsub_devices = None
 
     async def async_setup(self) -> None:
         """Load what the drivers remember across restarts."""
@@ -176,6 +196,84 @@ class CozyNomicsCoordinator:
         if self._unsub_timer is not None:
             self._unsub_timer()
             self._unsub_timer = None
+        if self._unsub_devices is not None:
+            self._unsub_devices()
+            self._unsub_devices = None
+
+    # -- Manual device changes ------------------------------------------------
+
+    @callback
+    def _watch_devices(self, config: dict) -> None:
+        """Follow every device a room can use, to notice changes made by hand."""
+        rooms: dict[str, str] = {}
+        for room in config.get("rooms", []):
+            for entity_id in (*room.get("ac_entities", []), *room.get("radiator_entities", [])):
+                rooms.setdefault(entity_id, room["id"])
+        if rooms == self._device_rooms and self._unsub_devices is not None:
+            return
+        if self._unsub_devices is not None:
+            self._unsub_devices()
+            self._unsub_devices = None
+        self._device_rooms = rooms
+        if rooms:
+            self._unsub_devices = async_track_state_change_event(
+                self._hass, list(rooms), self._handle_device_change
+            )
+        for room_id, override in list(self.overrides.items()):
+            if rooms.get(override.device) != room_id:
+                del self.overrides[room_id]
+
+    @callback
+    def _handle_device_change(self, event: Event[EventStateChangedData]) -> None:
+        old, new = event.data["old_state"], event.data["new_state"]
+        if not OWN_COMMANDS.is_manual_change(old, new):
+            return
+        entity_id = event.data["entity_id"]
+        room_id = self._device_rooms.get(entity_id)
+        room = next(
+            (r for r in self._config.data.get("rooms", []) if r["id"] == room_id), None
+        )
+        if room is None or room.get("mode") == MODE_OFF:
+            return
+        kind = KIND_AC if entity_id in room.get("ac_entities", []) else KIND_VALVE
+        target = climate_target(new)
+        self.overrides[room["id"]] = ManualOverride(
+            room_id=room["id"],
+            device=entity_id,
+            kind=kind,
+            mode=new.state,
+            target=target,
+            since=dt_util.utcnow(),
+        )
+        _LOGGER.debug("%s changed by hand: %s follows it", entity_id, room["id"])
+        self._hass.async_create_task(
+            self._async_follow_device(room, new.state, target), "cozynomics_follow_device"
+        )
+
+    async def _async_follow_device(self, room: dict, mode: str, target: float | None) -> None:
+        """Show the device's setting on the room's own thermostat."""
+        thermostat = room.get("thermostat_entity") or ""
+        state = self._hass.states.get(thermostat)
+        if thermostat.startswith("climate.") and state is not None and mode != "off":
+            if mode in state.attributes.get("hvac_modes", []) and state.state != mode:
+                await self._hass.services.async_call(
+                    "climate", "set_hvac_mode", {"entity_id": thermostat, "hvac_mode": mode},
+                    blocking=True, context=OWN_COMMANDS.context(),
+                )
+            if target is not None:
+                await self._hass.services.async_call(
+                    "climate", "set_temperature", {"entity_id": thermostat, "temperature": target},
+                    blocking=True, context=OWN_COMMANDS.context(),
+                )
+        await self.async_run_once()
+
+    @callback
+    def room_thermostat_changed(self, room_id: str, context: Context | None) -> None:
+        """A room's own thermostat was changed. Unless CozyNomics did it
+        (following a device), that ends a manual override: a schedule, the
+        Home app or a person set a new target, so CozyNomics takes over."""
+        if not OWN_COMMANDS.is_own(context):
+            self.overrides.pop(room_id, None)
 
     async def _async_tick(self, _now: datetime) -> None:
         await self.async_run_once()
@@ -186,6 +284,7 @@ class CozyNomicsCoordinator:
 
     async def _async_run_cycle(self) -> None:
         config = self._config.data
+        self._watch_devices(config)
         previous = self.room_decisions
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
@@ -217,6 +316,7 @@ class CozyNomicsCoordinator:
                 note=decision.note,
                 manual_radiator_needed=decision.manual_radiator_needed,
                 manual_radiator_priority=decision.manual_radiator_priority,
+                pinned_device=decision.pinned_device,
             )
 
     # -- Logbook reasoning --------------------------------------------------
@@ -303,7 +403,21 @@ class CozyNomicsCoordinator:
 
             if mode == MODE_OFF:
                 self._calling[room_id] = None
+                self.overrides.pop(room_id, None)
                 decision.note = "room is off"
+                continue
+
+            if override := self.overrides.get(room_id):
+                self._calling[room_id] = None
+                decision.target = _room_target(hass, room)
+                decision.current = _room_current(hass, room)
+                decision.pinned_device = override.device
+                name = _friendly_name(hass, override.device)
+                decision.note = (
+                    f"{name} was switched off by hand, so nothing heats or cools this room"
+                    if override.mode == "off"
+                    else f"{name} was set by hand, so it alone serves this room"
+                ) + " until its next target change"
                 continue
 
             target = _room_target(hass, room)

@@ -105,10 +105,11 @@ DEFAULT_BOILER: dict = {
     "protocol": BOILER_PROTOCOL_OPENTHERM,
     "name": "Boiler",
     "demand_strategy": BOILER_DEMAND_HVAC_MODE,
-    # thermostat_setpoint only: the setpoint while no room needs boiler heat,
-    # how far above the thermostat's own temperature to set it while one
-    # does, and a ceiling so the thermostat's own room can't run away.
-    "standby_setpoint": 15.0,
+    # thermostat_setpoint only: the setpoint while no room needs boiler heat
+    # (None: back to whatever the household had set), how far above the
+    # thermostat's own temperature to set it while one does, and a ceiling
+    # so the thermostat's own room can't run away.
+    "standby_setpoint": None,
     "demand_offset": 1.5,
     "max_setpoint": 23.0,
     # What a smart radiator valve is set to while its room doesn't need

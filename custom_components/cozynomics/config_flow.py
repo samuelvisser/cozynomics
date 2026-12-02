@@ -119,11 +119,11 @@ BOILER_FIELDS: tuple[Field, ...] = (
     Field("climate_entity", entity("climate")),
     Field("demand_strategy", choice(BOILER_DEMAND_STRATEGIES, "boiler_demand_strategy"),
           required=True, default=DEFAULT_BOILER["demand_strategy"]),
+    Field("standby_setpoint", number(5, 30, 0.5, "°C"), section="demand"),
     *(
         Field(key, number(*limits, "°C"), section="demand", required=True,
               default=DEFAULT_BOILER[key])
         for key, limits in (
-            ("standby_setpoint", (5, 30, 0.5)),
             ("demand_offset", (0.5, 5, 0.5)),
             ("max_setpoint", (10, 30, 0.5)),
             ("valve_standby_temp", (4, 25, 0.5)),

@@ -33,6 +33,9 @@ class RoomDecision:
     # priority. None when manual_radiator_needed is False.
     manual_radiator_priority: str | None = None
     note: str = ""
+    # A device someone changed by hand (see overrides.py): it alone serves
+    # the room, and the drivers leave it exactly as it was set.
+    pinned_device: str | None = None
     # The two fields below are derived from everything above, filled in by
     # `_compute_reasoning` once arbitration has had its say — see reasoning.py.
     reason: str = ""  # the human sentence explaining `source`/`note` above

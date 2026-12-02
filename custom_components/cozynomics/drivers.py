@@ -41,6 +41,7 @@ from .const import (
     VALVE_CONTROL_POSITION,
 )
 from .decision import BoilerStatus, RoomDecision, float_attr, float_state
+from .overrides import OWN_COMMANDS, climate_target
 from .valves import (
     PositionControl,
     find_external_sensor,
@@ -66,6 +67,7 @@ _THERMOSTAT_HEATING_MODES = ("heat", "auto", "heat_cool")
 async def set_hvac_mode(
     hass: HomeAssistant, entity_id: str, mode: str, context: Context | None = None
 ) -> None:
+    OWN_COMMANDS.expect(entity_id, mode=mode)
     state = hass.states.get(entity_id)
     if state is not None and state.state == mode:
         return
@@ -74,7 +76,7 @@ async def set_hvac_mode(
         "set_hvac_mode",
         {"entity_id": entity_id, "hvac_mode": mode},
         blocking=False,
-        context=context,
+        context=OWN_COMMANDS.context(context),
     )
 
 
@@ -91,6 +93,7 @@ async def set_target(
     when heating, and keep the other edge, widened if needed."""
     state = hass.states.get(entity_id)
     features = int(state.attributes.get("supported_features", 0)) if state else 0
+    OWN_COMMANDS.expect(entity_id, target=target)
     single = not (features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE) or (
         features & ClimateEntityFeature.TARGET_TEMPERATURE
     )
@@ -119,7 +122,7 @@ async def set_target(
         "set_temperature",
         {"entity_id": entity_id, **data},
         blocking=False,
-        context=context,
+        context=OWN_COMMANDS.context(context),
     )
 
 
@@ -201,8 +204,9 @@ class ThermostatSetpointDemand:
     `demand_offset` above the thermostat's own temperature, so it fires. The
     setpoint only goes up while demand lasts (no Zigbee chatter as the
     temperature wobbles) and never past `max_setpoint`, which bounds how warm
-    the thermostat's own room can get. Without demand it drops to
-    `standby_setpoint`.
+    the thermostat's own room can get. Without demand it goes back to the
+    setpoint it had before demand raised it (what the household set), or to
+    `standby_setpoint` when one is configured.
 
     CozyNomics never changes the thermostat's mode. If CozyNomics stops, the
     thermostat keeps the last setpoint and keeps heating on its own.
@@ -210,6 +214,9 @@ class ThermostatSetpointDemand:
 
     def __init__(self) -> None:
         self._held: float | None = None
+        # The thermostat's own setpoint from before demand raised it; kept
+        # across restarts by `Drivers`.
+        self.restore: float | None = None
 
     async def async_apply(
         self, hass: HomeAssistant, boiler: dict[str, Any], status: BoilerStatus
@@ -219,17 +226,27 @@ class ThermostatSetpointDemand:
             self._held = None
             return
 
-        standby = boiler["standby_setpoint"]
+        standby = boiler.get("standby_setpoint")
         if status.firing:
+            if self._held is None and self.restore is None:
+                # Demand starts: remember where the thermostat was, so it
+                # goes back there once demand ends.
+                self.restore = climate_target(hass.states.get(entity_id))
             own = float_attr(hass, entity_id, "current_temperature")
             wanted = (own + boiler["demand_offset"]) if own is not None else boiler["max_setpoint"]
-            wanted = max(wanted, self._held or wanted, standby)
+            wanted = max(wanted, self._held or wanted, standby or wanted)
             wanted = min(wanted, boiler["max_setpoint"])
             wanted = fit_to_device(hass, entity_id, wanted, DIRECTION_HEAT)
             self._held = wanted
         else:
-            wanted = fit_to_device(hass, entity_id, standby)
             self._held = None
+            back_to = standby if standby is not None else self.restore
+            self.restore = None
+            if back_to is None:
+                # Nothing to go back to: leave the thermostat as it is.
+                status.setpoint = climate_target(hass.states.get(entity_id))
+                return
+            wanted = fit_to_device(hass, entity_id, back_to)
 
         status.setpoint = wanted
         await set_target(hass, entity_id, wanted, direction=DIRECTION_HEAT)
@@ -283,14 +300,20 @@ class Drivers:
         self._driven_ac: set[str] = set()
         self._boiler_demand: dict[str, BoilerDemandDriver] = {}
         self._fed: dict[str, tuple[float, datetime]] = {}
+        # The boiler thermostat's own setpoint while demand has raised it.
+        self._boiler_restore: float | None = None
         self._switched_off: set[str] = set()
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self._driven_ac = set(data.get("driven_ac", []))
+        self._boiler_restore = data.get("boiler_restore")
 
     def _save(self) -> None:
-        self._store.async_delay_save(lambda: {"driven_ac": sorted(self._driven_ac)}, 5)
+        self._store.async_delay_save(
+            lambda: {"driven_ac": sorted(self._driven_ac), "boiler_restore": self._boiler_restore},
+            5,
+        )
 
     async def async_drive(
         self,
@@ -319,10 +342,20 @@ class Drivers:
                 if decision.source == SOURCE_AC and decision.direction is not None:
                     serving.setdefault(unit_id, decision)
 
+        pinned = {d.pinned_device for d in decisions if d.pinned_device}
         before = set(self._driven_ac)
         for unit in config.get("ac_units", []):
             entity_id = unit.get("climate_entity")
             if not entity_id:
+                continue
+            if entity_id in pinned:
+                # Someone set it by hand: leave it, but take it back (and
+                # release it if nothing needs it) once the override ends.
+                state = hass.states.get(entity_id)
+                if state is not None and state.state not in ("off", "unavailable", "unknown"):
+                    self._driven_ac.add(entity_id)
+                else:
+                    self._driven_ac.discard(entity_id)
                 continue
             if decision := serving.get(unit["id"]):
                 target = (
@@ -371,6 +404,14 @@ class Drivers:
                 valve_opening(decision.target, room_temp, boiler) if wants_heat else 0
             )
             for valve in decision.radiator_entities:
+                if valve == decision.pinned_device:
+                    # Set by hand: it regulates itself on the setpoint it was
+                    # given, so any opening CozyNomics held is let go.
+                    if held := find_position_control(hass, valve):
+                        await self._set_number(held.opening_entity, 100.0, ctx)
+                        if held.closing_entity:
+                            await self._set_number(held.closing_entity, 100.0, ctx)
+                    continue
                 position = (
                     find_position_control(hass, valve)
                     if control == VALVE_CONTROL_POSITION
@@ -516,5 +557,12 @@ class Drivers:
         strategy = boiler.get("demand_strategy", BOILER_DEMAND_HVAC_MODE)
         if strategy not in self._boiler_demand:
             self._boiler_demand[strategy] = BOILER_DEMAND_DRIVERS[strategy]()
-        await self._boiler_demand[strategy].async_apply(hass, boiler, status)
+            if hasattr(self._boiler_demand[strategy], "restore"):
+                self._boiler_demand[strategy].restore = self._boiler_restore
+        demand = self._boiler_demand[strategy]
+        await demand.async_apply(hass, boiler, status)
+        restore = getattr(demand, "restore", None)
+        if restore != self._boiler_restore:
+            self._boiler_restore = restore
+            self._save()
         return status

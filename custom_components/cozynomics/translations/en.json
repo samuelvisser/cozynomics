@@ -190,7 +190,7 @@
               "valve_min_opening": "Smallest opening"
             },
             "data_description": {
-              "standby_setpoint": "Thermostat setpoint only: what it is set to while no room needs boiler heat. It keeps this if CozyNomics stops.",
+              "standby_setpoint": "Thermostat setpoint only: what it is set to while no room needs boiler heat. Leave empty to return to the setpoint it had before CozyNomics raised it, so your own setting and schedule stay in charge.",
               "demand_offset": "Thermostat setpoint only: how far above its own temperature it is set while a room needs heat.",
               "max_setpoint": "Thermostat setpoint only: never set it higher than this, which caps how warm its own room gets.",
               "valve_standby_temp": "What smart radiator valves are set to while their room doesn't need boiler heat. Also their frost protection: a closed valve still opens below this.",

@@ -341,7 +341,9 @@ async def test_satisfied_room_puts_valve_and_emma_on_standby(
     hass: HomeAssistant, services: Services
 ) -> None:
     _register_trvzb(hass)
-    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler(standby_setpoint=15)
+    )
     _thermostat(hass, 21)
     _room_temp(hass, 21.0)
     _valve(hass, target=21)
@@ -573,3 +575,29 @@ async def test_valve_is_not_fed_its_own_reading(hass: HomeAssistant, services: S
     assert services.to("number.set_value", VALVE_INPUT) == []
     assert services.to("select.select_option", VALVE_SELECT) == []
     assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 21}]
+
+
+async def test_emma_returns_to_the_households_setpoint(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """Without a standby setpoint, Emma goes back to what it was set to before
+    demand raised it, and is then left alone."""
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _valve(hass)
+    _emma(hass, own=19.0, target=19.0)
+
+    await _run(hass, coordinator)
+    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 20.5}]
+
+    services.clear()
+    _emma(hass, own=19.5, target=20.5)
+    _room_temp(hass, 21.0)
+    await _run(hass, coordinator)
+    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 19.0}]
+
+    services.clear()
+    _emma(hass, own=19.5, target=18.0)  # the household lowers it later
+    await _run(hass, coordinator)
+    assert services.to("climate.set_temperature", EMMA) == []

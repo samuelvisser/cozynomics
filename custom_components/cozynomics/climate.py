@@ -197,6 +197,11 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         decision = (
             self._coordinator.room_decisions.get(self._room_id) if self._coordinator else None
         )
+        if decision is not None and decision.pinned_device and self.hass is not None:
+            # Whatever the device someone set by hand is doing.
+            device = self.hass.states.get(decision.pinned_device)
+            action = device.attributes.get("hvac_action") if device else None
+            return HVACAction(action) if action in HVACAction._value2member_map_ else HVACAction.IDLE
         if decision is None or decision.source is None:
             return HVACAction.IDLE
         if decision.direction == DIRECTION_HEAT:
@@ -204,6 +209,13 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         if decision.direction == DIRECTION_COOL:
             return HVACAction.COOLING
         return HVACAction.IDLE
+
+    @callback
+    def _thermostat_changed(self) -> None:
+        """A new target or mode from anywhere but CozyNomics itself ends a
+        manual device override (see overrides.py)."""
+        if self._coordinator is not None:
+            self._coordinator.room_thermostat_changed(self._room_id, self._context)
 
     @callback
     def _request_decision(self) -> None:
@@ -256,6 +268,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._attr_target_temperature = max(
             self.min_temp, min(self.max_temp, float(temperature))
         )
+        self._thermostat_changed()
         self.async_write_ha_state()
         self._request_decision()
 
@@ -266,6 +279,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
                 " is wired up in CozyNomics room settings."
             )
         self._attr_hvac_mode = hvac_mode
+        self._thermostat_changed()
         self.async_write_ha_state()
         self._request_decision()
 
@@ -280,6 +294,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
                 " is wired up in CozyNomics room settings."
             )
         self._attr_preset_mode = preset_mode
+        self._thermostat_changed()
         self.async_write_ha_state()
         self._request_decision()
 
