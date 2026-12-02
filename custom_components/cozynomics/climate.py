@@ -63,6 +63,7 @@ from .const import (
     virtual_thermostat_entity_id,
 )
 from .coordinator import CozyNomicsCoordinator
+from .device_control import DeviceControlManager
 from .roomtemp import TemperatureSource, room_sources, room_temperature
 
 _LOGGER = logging.getLogger(__name__)
@@ -357,10 +358,14 @@ async def async_setup_entry(
     entry: CozyNomicsConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Set up virtual thermostats for rooms that ask for one."""
+    """Set up virtual thermostats for rooms that ask for one, and a device
+    control for every device a room uses (see device_control.py)."""
     config = entry.runtime_data.config
     manager = _VirtualThermostatManager(hass, async_add_entities, entry.runtime_data.coordinator)
 
-    manager.sync(config.data)
-    config.add_listener(manager.sync)
-    entry.async_on_unload(lambda: config.remove_listener(manager.sync))
+    devices = DeviceControlManager(hass, async_add_entities)
+
+    for sync in (manager.sync, devices.sync):
+        sync(config.data)
+        config.add_listener(sync)
+        entry.async_on_unload(lambda sync=sync: config.remove_listener(sync))

@@ -42,6 +42,7 @@ The architecture behind this, and the steps still to come, are in
 | Learns from history Home Assistant already has, then from its own data | ✅ 0.3.1 |
 | Room temperature blended from all the room's sensors, calibrated per sensor | ✅ 0.3.1 |
 | A device changed by hand serves its room alone until the room's next target | ✅ 0.3.1 |
+| HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
@@ -114,6 +115,16 @@ the AC's remote or the valve's knob. CozyNomics notices, and:
 
 The room's reasoning sensor says when a room is following a device set by
 hand.
+
+### Device controls
+
+Every AC and radiator valve a room uses also gets a plain thermostat of its
+own, `climate.cozynomics_<device>` (for `climate.office_ac`:
+`climate.cozynomics_office_ac`). It shows the device's mode, target, current
+temperature and action, and offers only off, heat, cool, heat/cool and auto
+and a target temperature: no fan, no swing, no dry. That makes it safe to
+share with HomeKit in place of the device's own entity. A change made through
+it is a change by hand, as described above.
 
 To change a room later, open it from the integration page and choose
 **Reconfigure**. Changes apply right away, without a restart.
@@ -351,6 +362,7 @@ history.py        reads history: trusted data from the trusted-from date, backfi
 backfill/         older data Home Assistant already has, weighted below trusted data
 samples.py        the shapes history is passed around in
 climate.py        virtual thermostats
+device_control.py mode-and-target controls for each AC and valve
 sensor.py         room status and reasoning, boiler status, house reasoning
 binary_sensor.py  attention needed, per room and for the house
 reasoning.py      the sentences that explain a decision

@@ -81,6 +81,40 @@ async def set_hvac_mode(
     )
 
 
+def target_data(
+    hass: HomeAssistant, entity_id: str, target: float, direction: str | None = None
+) -> dict[str, Any] | None:
+    """The `climate.set_temperature` data that gives a climate entity
+    `target`, or None when it already has it. Entities with a single target
+    get `temperature`. Entities that only take a range (a Plugwise Emma in
+    Zigbee2MQTT) get the edge that matters for `direction`, the low edge
+    when heating, and keep the other edge, widened if needed."""
+    state = hass.states.get(entity_id)
+    features = int(state.attributes.get("supported_features", 0)) if state else 0
+    single = not (features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE) or (
+        features & ClimateEntityFeature.TARGET_TEMPERATURE
+    )
+    if single:
+        current = float_attr(hass, entity_id, "temperature")
+        if current is not None and abs(current - target) < 0.05:
+            return None
+        return {"temperature": target}
+    low = float_attr(hass, entity_id, "target_temp_low")
+    high = float_attr(hass, entity_id, "target_temp_high")
+    step = float_attr(hass, entity_id, "target_temp_step") or 0.5
+    if direction == DIRECTION_COOL:
+        if high is not None and abs(high - target) < 0.05:
+            return None
+        high = target
+        low = min(low if low is not None else target - step, target - step)
+    else:
+        if low is not None and abs(low - target) < 0.05:
+            return None
+        low = target
+        high = max(high if high is not None else target + step, target + step)
+    return {"target_temp_low": low, "target_temp_high": high}
+
+
 async def set_target(
     hass: HomeAssistant,
     entity_id: str,
@@ -88,36 +122,10 @@ async def set_target(
     context: Context | None = None,
     direction: str | None = None,
 ) -> None:
-    """Set a climate entity's target. Entities with a single target get
-    `temperature`. Entities that only take a range (a Plugwise Emma in
-    Zigbee2MQTT) get the edge that matters for `direction`, the low edge
-    when heating, and keep the other edge, widened if needed."""
-    state = hass.states.get(entity_id)
-    features = int(state.attributes.get("supported_features", 0)) if state else 0
+    """Set a climate entity's target as CozyNomics (see `target_data`)."""
     OWN_COMMANDS.expect(entity_id, target=target)
-    single = not (features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE) or (
-        features & ClimateEntityFeature.TARGET_TEMPERATURE
-    )
-    if single:
-        current = float_attr(hass, entity_id, "temperature")
-        if current is not None and abs(current - target) < 0.05:
-            return
-        data: dict[str, Any] = {"temperature": target}
-    else:
-        low = float_attr(hass, entity_id, "target_temp_low")
-        high = float_attr(hass, entity_id, "target_temp_high")
-        step = float_attr(hass, entity_id, "target_temp_step") or 0.5
-        if direction == DIRECTION_COOL:
-            if high is not None and abs(high - target) < 0.05:
-                return
-            high = target
-            low = min(low if low is not None else target - step, target - step)
-        else:
-            if low is not None and abs(low - target) < 0.05:
-                return
-            low = target
-            high = max(high if high is not None else target + step, target + step)
-        data = {"target_temp_low": low, "target_temp_high": high}
+    if (data := target_data(hass, entity_id, target, direction)) is None:
+        return
     await hass.services.async_call(
         "climate",
         "set_temperature",
