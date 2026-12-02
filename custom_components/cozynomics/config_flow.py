@@ -48,6 +48,8 @@ from .const import (
     THERMOSTAT_SOURCE_VIRTUAL,
     THERMOSTAT_SOURCES,
     VALVE_CONTROL_INHERIT,
+    VALVE_IDLE_MODES,
+    VALVE_IDLE_STANDBY,
     VALVE_CONTROLS,
 )
 from .flow_fields import (
@@ -374,6 +376,8 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("valve_control", choice([VALVE_CONTROL_INHERIT, *VALVE_CONTROLS], "room_valve_control"),
           section="advanced", required=True, default=VALVE_CONTROL_INHERIT),
     Field("radiator_base_opening", number(0, 100, 5, "%"), section="advanced"),
+    Field("valve_idle", choice(VALVE_IDLE_MODES, "valve_idle"), section="advanced",
+          required=True, default=VALVE_IDLE_STANDBY),
     Field("boiler_off_above", number(10, 30, 0.5, "°C"), section="advanced"),
 )
 

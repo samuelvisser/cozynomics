@@ -251,6 +251,12 @@ closed one goes back to the standby temperature at full opening, so it is
 shut above 12 °C and still protects the room below it, also if CozyNomics
 stops. Valves that can't take a position stay thermostatic.
 
+**Valves off instead of standby.** A room that is aired all the time (a
+bathroom with its window open, say) wastes heat at standby. Set **Radiator
+valves while no heat is needed** (room, Advanced) to *Off*, and its valves
+switch off whenever the room needs no heat, and back on when it does. Off
+has no frost protection.
+
 Adding another valve family is one entry in
 `valves.EXTERNAL_SENSOR_PROFILES` or `valves.POSITION_PROFILES`.
 

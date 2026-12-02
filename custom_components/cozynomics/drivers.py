@@ -39,6 +39,7 @@ from .const import (
     DOMAIN,
     SOURCE_AC,
     SOURCE_BOILER,
+    VALVE_IDLE_OFF,
     VALVE_CONTROL_POSITION,
 )
 from .decision import BoilerStatus, RoomDecision, float_attr, float_state
@@ -495,6 +496,11 @@ class Drivers:
                         await self._set_number(held.opening_entity, 100.0, ctx)
                         if held.closing_entity:
                             await self._set_number(held.closing_entity, 100.0, ctx)
+                    continue
+                if not wants_heat and room.get("valve_idle") == VALVE_IDLE_OFF:
+                    # The room asked for its valves off while it needs no
+                    # heat (a room aired all day, say): no frost standby.
+                    await set_climate(hass, valve, None, None, ctx)
                     continue
                 position = (
                     find_position_control(hass, valve)

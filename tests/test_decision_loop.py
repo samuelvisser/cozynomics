@@ -760,3 +760,23 @@ async def test_guard_gives_way_to_the_emmas_own_call(
 
     assert coordinator.boiler_guard is None
     assert coordinator.room_decisions["room"].radiator_assist == 30
+
+
+# -- Valves while no heat is needed -------------------------------------------------
+
+
+async def test_room_can_switch_its_valves_off(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _position_room(hass, valve_idle="off")
+    _room_temp(hass, 21.5)
+
+    await _run(hass, coordinator)
+
+    assert services.to("climate.set_hvac_mode", VALVE) == [{"entity_id": VALVE, "hvac_mode": "off"}]
+    assert services.to("number.set_value", VALVE_OPENING) == []
+
+    # Needs heat again: back on and open.
+    services.clear()
+    hass.states.async_set(VALVE, "off", {"temperature": 12, "min_temp": 4, "max_temp": 35})
+    _room_temp(hass, 19.0)
+    await _run(hass, coordinator)
+    assert services.to("climate.set_hvac_mode", VALVE) == [{"entity_id": VALVE, "hvac_mode": "heat"}]

@@ -24,6 +24,13 @@ OPT_BOILER = "boiler"
 SUBENTRY_ROOM = "room"
 SUBENTRY_COMPRESSOR_GROUP = "compressor_group"
 
+# What a room's radiator valves do while the room needs no heat (off, or
+# simply warm enough): hold the boiler's frost standby temperature, or
+# switch off entirely.
+VALVE_IDLE_STANDBY = "standby"
+VALVE_IDLE_OFF = "off"
+VALVE_IDLE_MODES = [VALVE_IDLE_STANDBY, VALVE_IDLE_OFF]
+
 # Before configuration moved into the config entry, the old sidebar panel kept
 # it in this `.storage` file. It is imported once (see migration.py) and then
 # removed.

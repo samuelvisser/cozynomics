@@ -341,7 +341,8 @@
                 "window_open_delay": "Pause after a window is open for",
                 "window_close_delay": "Resume after windows are closed for",
                 "radiator_base_opening": "Radiator base under the AC",
-                "boiler_off_above": "Keep the boiler off above"
+                "boiler_off_above": "Keep the boiler off above",
+                "valve_idle": "Radiator valves while no heat is needed"
               },
               "data_description": {
                 "comfort_band": "Leave empty to use the house default.",
@@ -351,7 +352,8 @@
                 "window_open_delay": "Seconds. Leave empty to use the house default.",
                 "window_close_delay": "Seconds. Leave empty to use the house default.",
                 "radiator_base_opening": "In Auto, how far this room's radiator valves open while its AC heats. Empty follows the boiler setting; 0 means AC only.",
-                "boiler_off_above": "Only for a room with a manual radiator. While this room is warmer than this, the boiler isn't used for other rooms. Empty follows the boiler setting."
+                "boiler_off_above": "Only for a room with a manual radiator. While this room is warmer than this, the boiler isn't used for other rooms. Empty follows the boiler setting.",
+                "valve_idle": "Frost standby keeps the valves at the boiler's standby temperature (12 °C), so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection."
               }
             }
           }
@@ -441,6 +443,12 @@
         "inherit": "Follow the boiler settings",
         "thermostatic": "Thermostatic (the valve regulates itself)",
         "position": "Position (CozyNomics sets how far it opens)"
+      }
+    },
+    "valve_idle": {
+      "options": {
+        "standby": "Frost standby",
+        "off": "Off"
       }
     }
   }

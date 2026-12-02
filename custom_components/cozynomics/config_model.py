@@ -27,6 +27,8 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from .const import (
+    VALVE_IDLE_MODES,
+    VALVE_IDLE_STANDBY,
     BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
     DEFAULT_BOILER,
@@ -270,6 +272,11 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "window_drop_detection": bool(raw.get("window_drop_detection", False)),
         # None follows the boiler's `radiator_base_opening`.
         "radiator_base_opening": as_float(raw.get("radiator_base_opening")),
+        "valve_idle": (
+            raw.get("valve_idle")
+            if raw.get("valve_idle") in VALVE_IDLE_MODES
+            else VALVE_IDLE_STANDBY
+        ),
         # Manual radiators only; None follows the boiler's `boiler_off_above`.
         "boiler_off_above": as_float(raw.get("boiler_off_above")),
         **room_size(raw),
