@@ -567,11 +567,11 @@ class Drivers:
             await set_climate(hass, valve, DIRECTION_HEAT, setpoint, context)
 
     async def _switch_off(self, entity_id: str, context: Context | None) -> None:
-        """Turn a switch off when it is on, or once when its state is unknown."""
+        """Turn a switch off, at most once per run: some valve firmware
+        refuses the write (a TRVZB answers UNSUPPORTED_ATTRIBUTE), and
+        repeating it only floods the radio, even mid-update."""
         state = self._hass.states.get(entity_id)
-        if state is None or state.state == "off":
-            return
-        if state.state != "on" and entity_id in self._switched_off:
+        if state is None or state.state == "off" or entity_id in self._switched_off:
             return
         self._switched_off.add(entity_id)
         await self._hass.services.async_call(
