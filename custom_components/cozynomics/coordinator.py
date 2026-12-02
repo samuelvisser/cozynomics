@@ -725,7 +725,11 @@ class CozyNomicsCoordinator:
                     f"{name} was switched off by hand, so nothing heats or cools this room"
                     if override.mode == "off"
                     else f"{name} was set by hand, so it alone serves this room"
-                ) + " until its next target change"
+                ) + (
+                    " until the schedule after next"
+                    if (hold := self.schedule.hold(room_id)) and hold.carried
+                    else " until the next schedule change"
+                )
                 continue
 
             low, high = _room_targets(hass, room)

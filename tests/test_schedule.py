@@ -163,3 +163,28 @@ async def test_away_holds_the_schedule_until_it_ends(hass: HomeAssistant) -> Non
     await hass.async_block_till_done()
     assert _range(hass)[0] == 21
 
+
+
+async def test_a_device_set_by_hand_holds_like_the_thermostat(hass: HomeAssistant) -> None:
+    """The AC's remote (or a valve's knob) counts as a change by hand: the
+    room follows the device, which alone serves it until the schedule
+    takes over again."""
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data.coordinator
+    await _number(hass, SCHEDULED, 19)
+
+    # The IR remote: the AC reports heat at 23 under a context of its own.
+    hass.states.async_set(AC, "heat", {"temperature": 23, "target_temp_step": 1})
+    await hass.async_block_till_done()
+    assert coordinator.overrides["bedroom"].device == AC
+    assert _range(hass)[0] == 23
+
+    coordinator.schedule.room("bedroom").last_change = None
+    await _number(hass, SCHEDULED, 17)  # within the window: still the AC
+    assert coordinator.overrides["bedroom"].device == AC
+    assert _range(hass)[0] == 23
+
+    coordinator.schedule.room("bedroom").last_change = None
+    await _number(hass, SCHEDULED, 18)
+    assert "bedroom" not in coordinator.overrides
+    assert _range(hass)[0] == 18

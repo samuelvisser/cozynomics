@@ -8,10 +8,15 @@ remote, the knob on a radiator valve). When they do:
     one control per room always shows what is happening;
   * that device alone serves the room: CozyNomics leaves it exactly as set
     and keeps the room's other devices idle;
-  * the override lasts until the room's thermostat gets a new target from
-    anywhere else (the next scheduled temperature, the Home app, a
-    dashboard), or the room is switched off. Then CozyNomics is in charge
-    again, including of the device that was overridden.
+  * the override lasts like any change by hand (schedule.py): until the
+    next schedule change, or the one after if it was made shortly before
+    it; or until the room's thermostat is set by hand, or the room is
+    switched off. Then CozyNomics is in charge again, including of the
+    device that was overridden.
+
+A change made on the device itself (an AC's IR remote, read back by its
+CN105 board; a radiator valve's knob, reported over Zigbee) arrives as a
+state change like any other, so it counts the same as one from a dashboard.
 
 Telling a person's change from CozyNomics' own takes two checks, because a
 device's confirmation can arrive under a fresh context (a sleepy Zigbee

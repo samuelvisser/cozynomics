@@ -1,4 +1,4 @@
-"""A device changed by hand: the room follows it until its next target change."""
+"""A device changed by hand (a dashboard, its remote, a valve knob): the room follows it."""
 
 from __future__ import annotations
 
