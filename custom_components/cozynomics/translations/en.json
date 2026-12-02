@@ -353,7 +353,7 @@
                 "window_close_delay": "Seconds. Leave empty to use the house default.",
                 "radiator_base_opening": "In Auto, how far this room's radiator valves open while its AC heats. Empty follows the boiler setting; 0 means AC only.",
                 "boiler_off_above": "Only for a room with a manual radiator. While this room is warmer than this, the boiler isn't used for other rooms. Empty follows the boiler setting.",
-                "valve_idle": "Frost standby keeps the valves at the boiler's standby temperature (12 °C), so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection."
+                "valve_idle": "Frost standby keeps the valves at the boiler's valve standby temperature, so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection."
               }
             }
           }
