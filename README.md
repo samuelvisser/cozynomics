@@ -59,6 +59,7 @@ The architecture behind this, and the steps still to come, are in
 | Radiator base under the AC: both heat a room together, the AC first | ✅ 0.3.1 |
 | Boiler guard: no boiler heat while a room with a manual radiator is warm enough | ✅ 0.3.1 |
 | Sidebar overview page: every room's setup and decision on one screen | ✅ 0.3.1 |
+| Sidebar page leads with cost: price gap, the coming day, the last 14 days | ✅ 0.3.3 |
 | Away switch: everything off, boiler thermostat lowered, restored afterwards | ✅ 0.3.1 |
 | Manual radiators: one set-and-leave setting, revised at most weekly | ✅ 0.3.3 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
@@ -568,8 +569,14 @@ heat use their AC.
 
 ### The CozyNomics page
 
-CozyNomics adds a page to the sidebar (admins only) with every room on one
-screen: its temperature and target, what heats or cools it and why, and how
+CozyNomics adds a page to the sidebar (admins only). It opens on cost, since
+that is what CozyNomics is for: what the AC's heat costs next to gas heat
+over the coming day (measured or estimated, and the radiator base that
+follows), what the coming day will cost from the weather forecast if gas or
+the AC supplied all the heat, what heating cost each of the last 14 days at
+today's prices (with a table view), and how far the measurement is
+(`projection.py`). Below that, every room on one screen: its temperature and
+target, what heats or cools it and why, and how
 it is set up (thermostat, ACs and their outdoor unit, radiators, windows,
 temperature sensors). Below that the boiler and the outdoor units. Tap a
 device to open it; settings stay in Home Assistant's own dialogs, which
@@ -734,6 +741,7 @@ coast.py          radiator rooms stop early when stored heat will finish the job
 heaters.py        electric space heaters: smart ones and smart plugs
 cost.py           what heat costs from each source, and the radiator base
 heat_yield.py     measuring what gas and AC electricity really buy
+projection.py     what heating cost lately and will cost the coming day
 full_blast.py     setpoints past the limits: heat or cool at full for a while
 guard.py          keeping the boiler off while a room with a manual radiator is warm
 manual_radiator.py the set-and-leave setting for each manual radiator

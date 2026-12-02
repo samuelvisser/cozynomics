@@ -65,6 +65,7 @@ from .auto_level import level as auto_level
 from .cost import ac_cost_ratio, cheapest, heat_prices, measured_heat_prices, radiator_base
 from .heat_yield import HeatYield, async_measure, heat_inputs
 from .history import TrustPolicy
+from .projection import Forecast, async_forecast
 from .full_blast import MANUAL_MARGIN, RULE_BY_DIRECTION, RULES, FullBlast
 from .heaters import heater_available
 from .coast import DEFAULT_COAST_MINUTES, RoomTrend, will_coast_to
@@ -245,6 +246,8 @@ class CozyNomicsCoordinator:
         self.ac_cost_ratio: float | None = None
         self.ac_cost_basis = "unknown"
         self.radiator_base = 0.0
+        # The outside temperature expected over the coming day (projection.py).
+        self.forecast: Forecast | None = None
         self._calling: dict[str, str | None] = {}
         # Which source served each room last cycle; an AC keeps its room
         # until the room overshoots (see `_hysteresis_direction`).
@@ -332,6 +335,12 @@ class CozyNomicsCoordinator:
         if delay:
             await asyncio.sleep(delay)
         config = self._config.data
+        try:
+            self.forecast = await async_forecast(
+                self._hass, config.get("general", {}).get("weather_entity")
+            )
+        except Exception:  # a forecast is a nice-to-have
+            _LOGGER.exception("Reading the weather forecast failed")
         inputs = heat_inputs(config)
         if inputs is None:
             self.heat_yield = None

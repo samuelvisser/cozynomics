@@ -1,6 +1,11 @@
 /**
  * CozyNomics: the overview page in the sidebar.
  *
+ * Cost comes first, since saving money on heat is what CozyNomics is for:
+ * what AC heat costs next to gas heat, what the coming day will cost, what
+ * the last days cost, and how much of that is measured. Then the rooms and
+ * the house.
+ *
  * An overview, not a settings editor: settings live in Home Assistant's own
  * dialogs (Settings > Devices & services > CozyNomics), and every "Edit"
  * here links there. The data comes from one websocket subscription
@@ -17,6 +22,19 @@ const esc = (value) =>
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
   );
+
+const SOURCE_LABELS = { boiler: "Gas", ac: "AC" };
+// Categorical slots 1 and 2, light and dark (validated pair).
+const SOURCE_CLASS = { boiler: "s1", ac: "s2" };
+
+const money = (value, currency) => {
+  if (value === null || value === undefined) return "–";
+  try {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency: currency || "EUR" }).format(value);
+  } catch (_err) {
+    return Number(value).toFixed(2);
+  }
+};
 
 const temp = (value) => (value === null || value === undefined ? "–" : `${Number(value).toFixed(1)} °C`);
 
@@ -241,6 +259,120 @@ class CozyNomicsPanel extends HTMLElement {
       </div>`;
   }
 
+  // -- Costs ----------------------------------------------------------------
+
+  _priceCard(c) {
+    const pct = c.ratio === null || c.ratio === undefined ? null : Math.round(c.ratio * 100);
+    const m = c.measured;
+    const basis =
+      c.basis === "measured"
+        ? `Measured from ${Math.round(m.days)} heating days of your own meters`
+        : c.basis === "estimated"
+          ? "Estimated (90 % boiler, AC COP 3) until enough is measured"
+          : "Set gas and electricity prices to compare";
+    const verdict =
+      pct === null ? "" : pct < 100 ? `AC heat is ${100 - pct}% cheaper` : pct > 100 ? `Gas heat is cheaper` : "Both cost the same";
+    const base = c.radiator_base;
+    return `
+      <div class="card" data-key="price">
+        <div class="card-head"><div class="room-name">AC heat vs gas heat</div><span class="dim">coming day</span></div>
+        <div class="hero">${pct === null ? "–" : `${pct}%`}</div>
+        <div class="reason">${esc(pct === null ? "No prices to compare yet." : `What a unit of warmth from the AC costs, as a share of gas. ${verdict}.`)}</div>
+        <div class="dim">${esc(basis)}</div>
+        ${this._row("Radiator base", `<span>${esc(base ? `${Math.round(base)}% under a heating AC` : "Shut while the AC heats")}</span>`)}
+        ${this._row("Gas", `<span>${esc(money(c.prices.boiler, c.currency))} per m³</span>`)}
+        ${this._row("Electricity", `<span>${esc(money(c.prices.ac, c.currency))} per kWh</span>`)}
+      </div>`;
+  }
+
+  _comingCard(c) {
+    const next = c.coming_day;
+    const only = next?.cost_if_only || {};
+    const sources = Object.keys(only);
+    let body;
+    if (!next) {
+      body = `<div class="reason">Needs the weather forecast and a few days of measurements.</div>`;
+    } else {
+      const cheapest = sources.length ? sources.reduce((a, b) => (only[a] <= only[b] ? a : b)) : null;
+      body = `
+        <div class="temps">
+          <div><div class="big">${temp(next.outside)}</div><div class="dim">outside, forecast</div></div>
+          <div class="arrow">→</div>
+          <div><div class="big">${temp(next.inside)}</div><div class="dim">inside, as lately</div></div>
+        </div>
+        ${sources.length
+          ? sources
+              .map((s) => this._row(`${SOURCE_LABELS[s] || s} only`, `<span class="${s === cheapest ? "strong" : ""}">${esc(money(only[s], c.currency))}</span>`))
+              .join("")
+          : `<div class="reason">Costs appear once each source is measured (${esc(c.measured.reason || "not yet")}).</div>`}
+        <div class="dim">${esc(`${next.degree_hours} degree-hours, ${next.free_degree_hours} of them free (sun, people, appliances). CozyNomics' mix lands between these.`)}</div>`;
+    }
+    return `
+      <div class="card" data-key="coming">
+        <div class="card-head"><div class="room-name">The coming day</div></div>
+        ${body}
+      </div>`;
+  }
+
+  _daysCard(c) {
+    const days = c.days || [];
+    if (!days.length) {
+      return `
+        <div class="card wide" data-key="days">
+          <div class="card-head"><div class="room-name">What heating cost</div></div>
+          <div class="reason">Appears once the gas meter, the AC power sensors and the temperatures have a full day of history (${esc(c.measured.reason || "")}).</div>
+        </div>`;
+    }
+    const sources = ["boiler", "ac"].filter((s) => days.some((d) => d.cost[s] !== undefined));
+    const total = (d) => sources.reduce((sum, s) => sum + (d.cost[s] || 0), 0);
+    const max = Math.max(...days.map(total), 0.01);
+    const label = (d) => new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
+    const bars = days
+      .map((d) => {
+        const tip = `${label(d)}: ${sources.map((s) => `${SOURCE_LABELS[s]} ${money(d.cost[s], c.currency)}`).join(", ")}, total ${money(total(d), c.currency)}; outside ${temp(d.outside)}`;
+        const segments = sources
+          .map((s) => {
+            const h = ((d.cost[s] || 0) / max) * 100;
+            return h > 0 ? `<div class="seg ${SOURCE_CLASS[s]}" style="height:${h}%"></div>` : "";
+          })
+          .join("");
+        return `<div class="bar" title="${esc(tip)}"><div class="stack">${segments}</div><div class="tick">${esc(String(new Date(`${d.day}T12:00:00`).getDate()))}</div></div>`;
+      })
+      .join("");
+    const rows = days
+      .map((d) => `<tr><td>${esc(label(d))}</td><td>${esc(temp(d.outside))}</td>${sources.map((s) => `<td>${esc(money(d.cost[s], c.currency))}</td>`).join("")}<td>${esc(money(total(d), c.currency))}</td></tr>`)
+      .join("");
+    const sum = days.reduce((acc, d) => acc + total(d), 0);
+    return `
+      <div class="card wide" data-key="days">
+        <div class="card-head"><div class="room-name">What heating cost</div><span class="dim">${esc(`${money(sum, c.currency)} over ${days.length} days, at today's prices`)}</span></div>
+        <div class="legend">${sources.map((s) => `<span><i class="key ${SOURCE_CLASS[s]}"></i>${esc(SOURCE_LABELS[s])}</span>`).join("")}</div>
+        <div class="bars" style="--top:'${esc(money(max, c.currency))}'">${bars}</div>
+        <details>
+          <summary>Table</summary>
+          <table><thead><tr><th>Day</th><th>Outside</th>${sources.map((s) => `<th>${esc(SOURCE_LABELS[s])}</th>`).join("")}<th>Total</th></tr></thead><tbody>${rows}</tbody></table>
+        </details>
+      </div>`;
+  }
+
+  _measureCard(c) {
+    const m = c.measured;
+    const units = { boiler: "per m³ of gas", ac: "per kWh of electricity" };
+    const yields = Object.entries(m.per_unit)
+      .map(([s, v]) => this._row(SOURCE_LABELS[s] || s, `<span>${esc(`${v} degree-hours ${units[s] || ""}`)}</span>`))
+      .join("");
+    const used = Object.entries(m.days_used)
+      .map(([s, v]) => `${SOURCE_LABELS[s] || s} on ${Math.round(v)}`)
+      .join(", ");
+    return `
+      <div class="card" data-key="measure">
+        <div class="card-head"><div class="room-name">Measurement</div></div>
+        <div class="reason">${esc(m.reason ? `Not measured yet: ${m.reason}.` : "Each source is measured from your own meters.")}</div>
+        ${yields}
+        ${this._row("Heating days", `<span>${esc(`${Math.round(m.days)} (${m.trusted_days} fully trusted)${used ? `; ${used}` : ""}`)}</span>`)}
+      </div>`;
+  }
+
   _render() {
     this._lastRender = Date.now();
     const content = this.shadowRoot.querySelector(".content");
@@ -257,7 +389,16 @@ class CozyNomicsPanel extends HTMLElement {
       [...content.querySelectorAll("details[open]")].map((el) => el.closest(".card")?.dataset.key),
     );
     const rooms = this._data.rooms;
+    const costs = this._data.costs;
     content.innerHTML = `
+      ${costs ? `
+      <h2>Costs</h2>
+      <div class="grid">
+        ${this._priceCard(costs)}
+        ${this._comingCard(costs)}
+        ${this._measureCard(costs)}
+        ${this._daysCard(costs)}
+      </div>` : ""}
       <h2>Rooms</h2>
       <div class="grid">
         ${rooms.map((r) => this._roomCard(r).replace('<div class="card">', `<div class="card" data-key="room-${esc(r.id)}">`)).join("")}
@@ -352,6 +493,28 @@ CozyNomicsPanel.styles = `
   .chip.plain { cursor: default; }
   .chip.missing { color: var(--error-color, #db4437); }
   .actions { margin-top: 10px; }
+  .wide { grid-column: 1 / -1; }
+  .hero { font-size: 40px; font-weight: 400; margin: 8px 0 2px; }
+  .strong { font-weight: 600; }
+  .s1 { background: #257de0; }
+  .s2 { background: #f47230; }
+  @media (prefers-color-scheme: dark) {
+    .s1 { background: #338ced; }
+    .s2 { background: #e76624; }
+  }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--secondary-text-color); margin: 8px 0; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; }
+  .bars { display: flex; align-items: flex-end; gap: 4px; height: 160px; padding-top: 8px; border-bottom: 1px solid var(--divider-color, #ddd); }
+  .bar { flex: 1; min-width: 0; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; cursor: default; }
+  .bar:hover .seg { filter: brightness(1.1); }
+  .stack { flex: 1; display: flex; flex-direction: column-reverse; gap: 2px; justify-content: flex-start; }
+  .seg { width: 100%; max-width: 40px; margin: 0 auto; }
+  .stack .seg:last-child { border-radius: 4px 4px 0 0; }
+  .tick { font-size: 10px; color: var(--secondary-text-color); text-align: center; white-space: nowrap; overflow: hidden; margin-top: 4px; height: 14px; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+  th, td { text-align: right; padding: 4px 6px; border-top: 1px solid var(--divider-color, #eee); }
+  th:first-child, td:first-child { text-align: left; }
   .action {
     font: inherit; font-size: 14px; padding: 8px 14px; border-radius: 18px; border: none; cursor: pointer;
     background: var(--primary-color); color: var(--text-primary-color, #fff);

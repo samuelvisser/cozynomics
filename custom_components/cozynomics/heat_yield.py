@@ -90,6 +90,22 @@ class HeatInputs:
         return sorted({fuel.source for fuel in self.fuels})
 
 
+@dataclass(frozen=True, slots=True)
+class DaySummary:
+    """One day of the house: what it used and how cold it was, for the
+    overview page (degree-hours, mean temperatures, fuel per source)."""
+
+    day: date
+    outside: float
+    inside: float
+    degree_hours: float
+    fuel: dict[str, float]
+
+
+# How many recent days the overview page shows.
+RECENT_DAYS = 14
+
+
 @dataclass(slots=True)
 class HeatYield:
     """The measured warmth per unit of fuel, per source.
@@ -106,6 +122,8 @@ class HeatYield:
     trusted_days: int = 0
     updated: datetime | None = None
     reason: str | None = None
+    # The last `RECENT_DAYS` complete days, warm ones too, oldest first.
+    recent: list[DaySummary] = field(default_factory=list)
 
     def get(self, source: str) -> float | None:
         return self.per_unit.get(source)
@@ -149,6 +167,7 @@ class _Day:
     hours: int = 0
     degree_hours: float = 0.0
     outside: float = 0.0
+    inside: float = 0.0
     weight: float = 1.0
     trusted: bool = True
     fuel: dict[str, float] = field(default_factory=lambda: defaultdict(float))
@@ -171,7 +190,8 @@ def daily_totals(
     """One row per local day: degree-hours, fuel per source, and its weight.
 
     A day counts only with `MIN_HOURS` hours where the inside, the outside
-    and every meter all have a value; its degree-hours scale up to 24.
+    and every meter all have a value; its degree-hours and fuel scale up to
+    24 hours. `heating_days` picks the ones the fit uses.
     """
     outside = _by_hour(outdoor)
     rooms = {entity: (_by_hour(indoor.get(entity, ())), weight) for entity, weight in inputs.indoor}
@@ -189,6 +209,7 @@ def daily_totals(
         day.hours += 1
         day.degree_hours += inside - out.value
         day.outside += out.value
+        day.inside += inside
         used = [out, *(s for s, _ in readings)]
         for fuel, by_hour in meters.items():
             sample = by_hour[hour]
@@ -203,11 +224,28 @@ def daily_totals(
         scale = 24 / day.hours
         day.degree_hours *= scale
         day.outside /= day.hours
+        day.inside /= day.hours
         for source in day.fuel:
             day.fuel[source] *= scale
-        if day.outside < MAX_OUTSIDE and day.degree_hours / 24 >= MIN_DIFFERENCE and day.weight > 0:
-            complete[when] = day
+        complete[when] = day
     return complete
+
+
+def heating_days(days: Mapping[date, _Day]) -> dict[date, _Day]:
+    """The days the fit uses: cold enough that the house was heated and no
+    AC can have cooled, and with some weight."""
+    return {
+        when: day
+        for when, day in days.items()
+        if day.outside < MAX_OUTSIDE and day.degree_hours / 24 >= MIN_DIFFERENCE and day.weight > 0
+    }
+
+
+def recent_days(days: Mapping[date, _Day], count: int = RECENT_DAYS) -> list[DaySummary]:
+    return [
+        DaySummary(when, day.outside, day.inside, day.degree_hours, dict(day.fuel))
+        for when, day in sorted(days.items())[-count:]
+    ]
 
 
 # -- The fit ---------------------------------------------------------------------
@@ -292,4 +330,6 @@ async def async_measure(
     }
     # Several meters for one source (two outdoor units) add up per day.
     days = daily_totals(inputs, indoor, outdoor, fuels)
-    return fit_yield(days, inputs.sources)
+    result = fit_yield(heating_days(days), inputs.sources)
+    result.recent = recent_days(days)
+    return result

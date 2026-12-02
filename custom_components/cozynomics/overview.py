@@ -20,6 +20,7 @@ from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN, NAME
 from .guard import guard_limit
+from .projection import cost_overview
 
 PANEL_URL_PATH = DOMAIN
 PANEL_ICON = "mdi:home-thermometer"
@@ -73,6 +74,16 @@ def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
     return {
         "name": NAME,
         "entry_id": entry.entry_id,
+        # Cost first: it is what CozyNomics is for (projection.py).
+        "costs": cost_overview(
+            hass,
+            config.get("general", {}),
+            coordinator.heat_yield,
+            coordinator.forecast,
+            ratio=coordinator.ac_cost_ratio,
+            basis=coordinator.ac_cost_basis,
+            radiator_base=coordinator.radiator_base,
+        ),
         "rooms": rooms,
         "compressor_groups": [
             {
