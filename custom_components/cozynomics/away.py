@@ -18,7 +18,6 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
-from homeassistant.helpers.start import async_at_started
 
 from . import CozyNomicsConfigEntry
 from .const import DOMAIN, NAME
@@ -51,19 +50,15 @@ class CozyNomicsAwaySwitch(SwitchEntity, RestoreEntity):
         self._coordinator.add_listener(self._handle_cycle)
         self.async_on_remove(lambda: self._coordinator.remove_listener(self._handle_cycle))
         last = await self.async_get_last_state()
-        if last is not None and last.state == "on":
-            # Still away after a restart. The next cycles keep the thermostat
+        if last is None:
+            return
+        # The thermostat's own setpoint, while Away or AC only holds it low.
+        self._coordinator.away_restore = last.attributes.get(ATTR_RESTORE_SETPOINT)
+        if last.state == "on":
+            # Still away after a restart: the cycles keep the thermostat
             # down, and lower it if it never was.
             self._attr_is_on = True
             self._coordinator.away = True
-            self._coordinator.away_restore = last.attributes.get(ATTR_RESTORE_SETPOINT)
-            if self._coordinator.away_restore is None:
-                self.async_on_remove(async_at_started(self.hass, self._async_reapply))
-
-    async def _async_reapply(self, _hass: HomeAssistant) -> None:
-        if self._attr_is_on and self._coordinator.away_restore is None:
-            await self._coordinator.async_set_away(True)
-            self.async_write_ha_state()
 
     @callback
     def _handle_cycle(self) -> None:

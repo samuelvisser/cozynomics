@@ -47,6 +47,14 @@ PLATFORMS: list[Platform] = [
     Platform.SWITCH,
 ]
 
+# House-wide heat source (select.cozynomics_heat_source): which source may
+# heat the rooms. Auto lets each room choose; the others are for comparing
+# costs (test days) or a broken boiler or AC.
+HEAT_SOURCE_AUTO = "auto"
+HEAT_SOURCE_AC_ONLY = "ac_only"
+HEAT_SOURCE_BOILER_ONLY = "boiler_only"
+HEAT_SOURCES = [HEAT_SOURCE_AUTO, HEAT_SOURCE_AC_ONLY, HEAT_SOURCE_BOILER_ONLY]
+
 # Room modes
 MODE_OFF = "off"
 MODE_AC = "ac"
@@ -227,6 +235,9 @@ DEFAULT_GENERAL: dict = {
     # A target set by hand this close before a schedule change also holds
     # through the next block (see schedule.py).
     "override_window_hours": 2.0,
+    # With a house heat source other than auto, a room colder than this goes
+    # back to auto (see coordinator.async_set_heat_source).
+    "heat_source_floor": 16.0,
     # Named targets a schedule can pick per room (see presets in number.py).
     "schedule_presets": ["Comfort", "Eco", "Sleep"],
     # History: from when recorded data counts fully (an ISO date; empty means

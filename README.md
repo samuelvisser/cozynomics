@@ -319,6 +319,26 @@ change after it. A device changed by hand stays the room's only device for as
 long. Away holds every schedule back; when it ends, each room takes what its
 schedule asks for at that moment.
 
+### Heat source for the whole house
+
+`select.cozynomics_heat_source` picks which source may heat the house:
+**Auto** (each room chooses, as usual), **AC only** or **Boiler only**. Use
+it to compare real costs on test days, or while a boiler or an AC is broken.
+It beats each room's own mode and preset; Away still beats it, and changes
+by hand keep working.
+
+* **AC only**: rooms heat with their AC, the boiler gets no demand, valves
+  go to their idle state, and the boiler's own thermostat is lowered to
+  **Thermostat while away**, as with Away, and given back afterwards. Rooms
+  without an AC get no heat.
+* **Boiler only**: rooms heat with their radiators, without the AC base, and
+  every AC is held off. The boiler guard for manual radiators is set aside.
+
+A room colder than **Lowest temperature with one heat source** (16 °C by
+default), or whose chosen source is unavailable, goes back to choosing for
+itself until that changes; its status says why. The select's history is the
+record of which days ran on what.
+
 ### Away
 
 `switch.cozynomics_away` stops all heating and cooling in one go, for

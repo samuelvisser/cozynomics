@@ -44,6 +44,9 @@ from .const import (
     DIRECTION_COOL,
     DIRECTION_HEAT,
     EVENT_DECISION,
+    HEAT_SOURCE_AC_ONLY,
+    HEAT_SOURCE_AUTO,
+    HEAT_SOURCE_BOILER_ONLY,
     MANUAL_RADIATOR_PRIMARY,
     MANUAL_RADIATOR_SUPPLEMENTAL,
     MODE_AC,
@@ -216,6 +219,8 @@ class CozyNomicsCoordinator:
         self.away = False
         # The boiler thermostat's setpoint to give back when Away ends.
         self.away_restore: float | None = None
+        # The house heat source (select.py): auto, AC only or boiler only.
+        self.heat_source = HEAT_SOURCE_AUTO
         # Schedules versus changes by hand (schedule.py).
         self.schedule = ScheduleHolds()
         self.presets = Presets()
@@ -359,16 +364,14 @@ class CozyNomicsCoordinator:
         setpoint it had, to give back later. Off: `restore` (by default the
         one remembered) goes back on the thermostat and the rooms carry on."""
         boiler = self._config.data.get("boiler", {})
-        entity_id = boiler.get("climate_entity")
         if away:
-            self.away = True
-            self.away_restore = climate_target(self._hass.states.get(entity_id) if entity_id else None)
             # The cycle below lowers the thermostat (`_async_hold_away`).
+            self.away = True
         else:
-            value = restore if restore is not None else self.away_restore
-            self.away, self.away_restore = False, None
-            if value is not None:
-                await self._async_set_boiler_thermostat(boiler, value)
+            self.away = False
+            if restore is not None:
+                self.away_restore = restore
+            await self._async_release_thermostat(boiler)
             # Back home: every room takes what its schedule asks for now.
             self.overrides.clear()
             for room_id, targets in self.schedule.release_all().items():
@@ -377,19 +380,41 @@ class CozyNomicsCoordinator:
         await self.async_run_once()
         return self.away_restore
 
+    @property
+    def thermostat_lowered(self) -> bool:
+        """Whether the boiler's own thermostat is held at `away_setpoint`:
+        while away, and while only the ACs may heat (its own room calling
+        would fire the boiler)."""
+        return self.away or self.heat_source == HEAT_SOURCE_AC_ONLY
+
+    async def async_set_heat_source(self, source: str) -> None:
+        """Which source may heat the house (select.py). AC only lowers the
+        boiler's thermostat like Away, and gives it back afterwards."""
+        self.heat_source = source
+        if not self.thermostat_lowered:
+            await self._async_release_thermostat(self._config.data.get("boiler", {}))
+        await self.async_run_once()
+
+    async def _async_release_thermostat(self, boiler: dict) -> None:
+        """Give the boiler's thermostat back its own setpoint, once nothing
+        needs it lowered any more."""
+        if self.thermostat_lowered or self.away_restore is None:
+            return
+        value, self.away_restore = self.away_restore, None
+        await self._async_set_boiler_thermostat(boiler, value)
+
     async def _async_hold_away(self, boiler: dict) -> None:
-        """While away, keep the boiler's thermostat at the away setpoint.
-        A schedule or automation that raises it meanwhile is undone; its
-        setpoint becomes the one given back when Away ends."""
+        """While lowered, keep the boiler's thermostat at the away setpoint.
+        Whatever raises it meanwhile (a schedule, an automation, the setpoint
+        it had when lowering started) is undone, and becomes the setpoint
+        given back afterwards."""
         entity_id, setpoint = boiler.get("climate_entity"), boiler.get("away_setpoint")
         if not entity_id or setpoint is None:
             return
         current = climate_target(self._hass.states.get(entity_id))
         if current is None or current <= float(setpoint) + 0.05:
             return
-        if self.away_restore is not None:
-            # Raised by someone else while away: that's the new setpoint to give back.
-            self.away_restore = current
+        self.away_restore = current
         await self._async_set_boiler_thermostat(boiler, float(setpoint))
 
     async def _async_set_boiler_thermostat(self, boiler: dict, value: float) -> None:
@@ -518,7 +543,7 @@ class CozyNomicsCoordinator:
         config = self._config.data
         self._watch_devices(config)
         previous = self.room_decisions
-        if self.away:
+        if self.thermostat_lowered:
             await self._async_hold_away(config.get("boiler", {}))
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
@@ -528,7 +553,10 @@ class CozyNomicsCoordinator:
         self.room_decisions = {d.room_id: d for d in decisions}
         contexts = self._fire_decision_events(previous, decisions)
         self.boiler_status = await self._drivers.async_drive(
-            config, decisions, contexts, hold_off=self.away
+            config,
+            decisions,
+            contexts,
+            hold_off=self.away or self.heat_source == HEAT_SOURCE_BOILER_ONLY,
         )
         self.boiler_status.guard = self.boiler_guard
         self._notify_listeners()
@@ -646,10 +674,20 @@ class CozyNomicsCoordinator:
         general = config.get("general", {})
         default_band = general.get("default_comfort_band") or 0.4
         boiler = config.get("boiler", {})
-        can_use_boiler = boiler_available(hass, boiler)
-        self.boiler_guard = self._guard.check(hass, config.get("rooms", []), boiler) if can_use_boiler else None
+        house = self.heat_source
+        boiler_up = boiler_available(hass, boiler)
+        can_use_boiler = boiler_up
+        # Boiler only: the radiators are all there is, so the guard for
+        # manual radiators doesn't hand rooms to their ACs.
+        self.boiler_guard = (
+            self._guard.check(hass, config.get("rooms", []), boiler)
+            if can_use_boiler and house != HEAT_SOURCE_BOILER_ONLY
+            else None
+        )
         can_use_boiler = can_use_boiler and self.boiler_guard is None
-        self._can_use_boiler = can_use_boiler
+        # AC only: no room uses the boiler, unless it's too cold (below).
+        self._can_use_boiler = can_use_boiler and house != HEAT_SOURCE_AC_ONLY
+        floor = general.get("heat_source_floor")
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
@@ -671,7 +709,7 @@ class CozyNomicsCoordinator:
             decisions.append(decision)
             decision.schedule_hold = self.schedule.describe(room_id)
 
-            if mode == MODE_OFF or self.away:
+            if (mode == MODE_OFF and house == HEAT_SOURCE_AUTO) or self.away:
                 self._calling[room_id] = None
                 self.overrides.pop(room_id, None)
                 decision.note = "everyone is away" if self.away else "room is off"
@@ -746,9 +784,7 @@ class CozyNomicsCoordinator:
             # for every routing decision below; only the driver step (which
             # only ever touches radiator_entities) and manual_radiator_needed
             # below know the difference.
-            has_radiator = (
-                bool(decision.radiator_entities) or decision.manual_radiator
-            ) and can_use_boiler
+            radiator_wired = bool(decision.radiator_entities) or decision.manual_radiator
             # An AC that is offline can't heat: the room falls back to its
             # radiator rather than going cold.
             has_ac = any(
@@ -762,8 +798,32 @@ class CozyNomicsCoordinator:
             # can't express a preference (a plain number entity has none).
             thermostat_pref = _room_source_preference(hass, room)
             source_pref = thermostat_pref or mode
-            decision.mode = source_pref  # the effective mode, for the Arbitrator and sensors
             forced_by = "the thermostat is set to" if thermostat_pref else "this room's mode is set to"
+            if source_pref == MODE_OFF:
+                source_pref = MODE_AUTO  # only reached with a house heat source
+
+            # The house heat source beats the room's own choice, except
+            # where that would leave the room cold.
+            room_can_use_boiler = can_use_boiler and house != HEAT_SOURCE_AC_ONLY
+            fallback: str | None = None
+            if house != HEAT_SOURCE_AUTO:
+                if floor is not None and current < floor:
+                    fallback = f"it's below {floor:g}°C"
+                elif house == HEAT_SOURCE_AC_ONLY and decision.ac_unit_ids and not has_ac:
+                    fallback = "its AC is unavailable"
+                elif house == HEAT_SOURCE_BOILER_ONLY and radiator_wired and not boiler_up:
+                    fallback = "the boiler is unavailable"
+                if fallback is None:
+                    source_pref = MODE_AC if house == HEAT_SOURCE_AC_ONLY else MODE_BOILER
+                    forced_by = "the house heat source is set to"
+                else:
+                    source_pref = MODE_AUTO
+                    room_can_use_boiler = can_use_boiler
+                    _LOGGER.info(
+                        "%s: house heat source %s set aside, %s", room_id, house, fallback
+                    )
+            has_radiator = radiator_wired and room_can_use_boiler
+            decision.mode = source_pref  # the effective mode, for the Arbitrator and sensors
 
             if source_pref == MODE_AC:
                 if has_ac and self._group_supports(
@@ -789,8 +849,7 @@ class CozyNomicsCoordinator:
                     base = room.get("radiator_base_opening")
                     if base is None:
                         base = boiler.get("radiator_base_opening") or 0
-                    radiator_wired = bool(decision.radiator_entities) or decision.manual_radiator
-                    if ac_ok and decision.radiator_entities and can_use_boiler and base > 0:
+                    if ac_ok and decision.radiator_entities and room_can_use_boiler and base > 0:
                         # Radiator heat lingers and feels better; the AC is
                         # cheaper and fast. The valve gives a base, the AC
                         # heats to the target.
@@ -803,7 +862,7 @@ class CozyNomicsCoordinator:
                         decision.source = SOURCE_AC
                         decision.note = (
                             f"{guarded}heat comes from the AC"
-                            if radiator_wired and not can_use_boiler
+                            if radiator_wired and not room_can_use_boiler
                             else "heat comes from the AC, the cheapest source here"
                         )
                     elif has_radiator:
@@ -823,6 +882,10 @@ class CozyNomicsCoordinator:
                         decision.note = "cooling is always via the AC — the boiler can't cool"
                     else:
                         decision.note = "nothing capable is wired up for this request"
+
+            if fallback is not None:
+                label = house.replace("_", " ").replace("ac", "AC")
+                decision.note = f"{label} is set aside because {fallback}; {decision.note}"
 
             if decision.source == SOURCE_BOILER and decision.manual_radiator:
                 decision.manual_radiator_needed = True

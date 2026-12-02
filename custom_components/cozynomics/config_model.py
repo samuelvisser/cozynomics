@@ -156,6 +156,7 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "heating_check_minutes",
         "heating_check_rise",
         "override_window_hours",
+        "heat_source_floor",
     ):
         general[key] = as_float(raw.get(key), DEFAULT_GENERAL[key])
     names = [str(n).strip() for n in raw.get("schedule_presets") or [] if str(n).strip()]

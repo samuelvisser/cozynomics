@@ -927,3 +927,61 @@ async def test_emma_off_keeps_the_boiler_off(hass: HomeAssistant, services: Serv
     assert decision.source == "ac"
     assert decision.radiator_assist is None
     assert services.to("number.set_value", flow) == []
+
+
+# -- House heat source ------------------------------------------------------------------
+
+
+async def test_ac_only_heats_with_the_ac_and_lowers_the_emma(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(
+        hass, boiler=_emma_boiler(valve_control="position", away_setpoint=12)
+    )
+    _emma(hass, own=20.0, target=19)
+    await _run(hass, coordinator)
+    services.clear()
+
+    await coordinator.async_set_heat_source("ac_only")
+    await hass.async_block_till_done()
+    decision = coordinator.room_decisions["room"]
+    assert (decision.source, decision.radiator_assist) == ("ac", None)
+    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 12.0}]
+
+    services.clear()
+    _emma(hass, own=20.0, target=12)
+    await coordinator.async_set_heat_source("auto")
+    await hass.async_block_till_done()
+    assert services.to("climate.set_temperature", EMMA)[0] == {"entity_id": EMMA, "temperature": 19.0}
+    assert coordinator.room_decisions["room"].radiator_assist == 30
+
+
+async def test_boiler_only_heats_with_the_radiator_and_keeps_acs_off(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(hass)
+    _ac(hass, mode="heat")  # switched on by something else
+    await coordinator.async_set_heat_source("boiler_only")
+    await hass.async_block_till_done()
+    assert coordinator.room_decisions["room"].source == "boiler"
+    assert services.to("climate.set_hvac_mode", AC)[-1] == {"entity_id": AC, "hvac_mode": "off"}
+
+
+async def test_a_cold_room_sets_the_house_heat_source_aside(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(hass)
+    _room_temp(hass, 15.0)  # below the 16 °C floor
+    await coordinator.async_set_heat_source("boiler_only")
+    await hass.async_block_till_done()
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "ac" and decision.radiator_assist == 30
+    assert "set aside" in decision.note
+
+
+async def test_away_beats_the_house_heat_source(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _hybrid_room(hass)
+    await coordinator.async_set_heat_source("boiler_only")
+    await coordinator.async_set_away(True)
+    await hass.async_block_till_done()
+    assert coordinator.room_decisions["room"].source is None

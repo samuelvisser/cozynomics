@@ -16,7 +16,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import CozyNomicsConfigEntry
-from .const import DOMAIN, NAME
+from .const import DOMAIN, HEAT_SOURCE_AUTO, HEAT_SOURCES, NAME
 from .coordinator import CozyNomicsCoordinator
 
 
@@ -70,6 +70,39 @@ class CozyNomicsScheduledPreset(SelectEntity, RestoreEntity):
         await self._coordinator.async_scheduled_preset(self._room_id, option)
 
 
+class CozyNomicsHeatSource(SelectEntity, RestoreEntity):
+    """Which source may heat the house: auto (each room chooses), AC only
+    or boiler only. For comparing costs on test days, or while a boiler or
+    AC is broken. Away still beats it; a room colder than the house's
+    `heat_source_floor` goes back to auto until it warms up."""
+
+    _attr_has_entity_name = True
+    _attr_translation_key = "heat_source"
+    _attr_icon = "mdi:fire-circle"
+    _attr_unique_id = f"{DOMAIN}_heat_source"
+    _attr_should_poll = False
+    _attr_options = list(HEAT_SOURCES)
+    _attr_device_info = DeviceInfo(
+        identifiers={(DOMAIN, "system")}, name=NAME, manufacturer=NAME, model="System"
+    )
+
+    def __init__(self, coordinator: CozyNomicsCoordinator) -> None:
+        self._coordinator = coordinator
+        self._attr_current_option = HEAT_SOURCE_AUTO
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None and last.state in HEAT_SOURCES:
+            self._attr_current_option = last.state
+            self._coordinator.heat_source = last.state
+
+    async def async_select_option(self, option: str) -> None:
+        self._attr_current_option = option
+        self.async_write_ha_state()
+        await self._coordinator.async_set_heat_source(option)
+
+
 class _PresetSelectManager:
     def __init__(
         self,
@@ -112,6 +145,7 @@ async def async_setup_entry(
 ) -> None:
     config = entry.runtime_data.config
     manager = _PresetSelectManager(hass, entry.runtime_data.coordinator, async_add_entities)
+    async_add_entities([CozyNomicsHeatSource(entry.runtime_data.coordinator)])
     manager.sync(config.data)
     config.add_listener(manager.sync)
     entry.async_on_unload(lambda: config.remove_listener(manager.sync))
