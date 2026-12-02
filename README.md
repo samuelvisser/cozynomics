@@ -280,9 +280,16 @@ visible for calibration. Supported today: SONOFF TRVZB in Zigbee2MQTT.
 settings, or per room under Advanced) to *Position*, and CozyNomics decides how
 far each valve opens instead of letting it regulate itself. A room that needs
 heat opens its valves in proportion to how far it is below its target: fully
-open 1 °C below (**Fully open at**), never less than 20 % while it calls
+open 2 °C below (**Fully open at**), never less than 20 % while it calls
 (**Smallest opening**), in steps of 5 %. A room that doesn't need heat closes
 its valves, so the boiler can heat a single room while the rest stay shut.
+
+**Coasting on stored heat.** A radiator keeps heating after its valve
+closes, so a radiator-heated room that is warming fast enough to reach its
+target on that stored heat stops calling early instead of overshooting.
+**Radiators stay warm for** (30 minutes by default; 0 turns it off) sets how
+far ahead CozyNomics looks: a room warming 1 °C an hour stops half a degree
+short. Rooms an AC is serving don't coast, since an AC's heat stops at once.
 An open valve's own regulation (`smart_temperature_control`) is switched
 off, its setpoint is pushed to its maximum so it keeps calling, and its
 opening and closing degree both hold the chosen opening; a
@@ -671,6 +678,7 @@ roomtemp.py       a room's temperature, blended and calibrated from its sensors
 overrides.py      telling a person's device change from CozyNomics' own
 windows.py        open windows from sensors and from a sudden temperature drop
 auto_level.py     how eagerly a room works toward its setpoint
+coast.py          radiator rooms stop early when stored heat will finish the job
 heaters.py        electric space heaters: smart ones and smart plugs
 cost.py           what a kWh of heat costs from each source
 full_blast.py     setpoints past the limits: heat or cool at full for a while

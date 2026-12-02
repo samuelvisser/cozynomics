@@ -175,6 +175,8 @@ BOILER_FIELDS: tuple[Field, ...] = (
           required=True, default=DEFAULT_BOILER["valve_full_open_below"]),
     Field("valve_min_opening", number(0, 100, 5, "%"), section="demand",
           required=True, default=DEFAULT_BOILER["valve_min_opening"]),
+    Field("valve_coast_minutes", number(0, 120, 5, "min"), section="demand",
+          required=True, default=DEFAULT_BOILER["valve_coast_minutes"]),
     Field("flow_entity", entity(["number", "input_number"]), section="demand"),
     Field("flow_setpoint", number(20, 90, 1, "°C"), section="demand", required=True,
           default=DEFAULT_BOILER["flow_setpoint"]),

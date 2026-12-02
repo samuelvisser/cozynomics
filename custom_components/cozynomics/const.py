@@ -155,8 +155,11 @@ DEFAULT_BOILER: dict = {
     "valve_control": VALVE_CONTROL_THERMOSTATIC,
     # Position control: a valve opens fully this far below the room's target,
     # and never opens less than `valve_min_opening` while the room calls.
-    "valve_full_open_below": 1.0,
+    "valve_full_open_below": 2.0,
     "valve_min_opening": 20,
+    # Radiators stay hot after the heat stops: a room warming fast enough
+    # to reach its target on that stored heat stops calling (coast.py).
+    "valve_coast_minutes": 30,
     # flow_setpoint only: the number entity that takes the flow temperature,
     # the flow temperature asked for while rooms need heat, how long the
     # burner stays on or off at least (External Control switches off the

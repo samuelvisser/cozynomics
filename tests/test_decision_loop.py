@@ -503,15 +503,16 @@ async def test_cold_room_opens_its_valve_fully(hass: HomeAssistant, services: Se
 
 async def test_valve_opens_less_close_to_the_target(hass: HomeAssistant, services: Services) -> None:
     coordinator = await _position_room(hass)
-    _room_temp(hass, 20.6)  # 0.4 below: 20 % + 80 % x 0.4 = 52 %, rounded to 50 %
+    # 0.4 below, fully open at 2 below: 20 % + 80 % x 0.2 = 36 %, rounded to 35 %
+    _room_temp(hass, 20.6)
 
     await _run(hass, coordinator)
 
     assert services.to("number.set_value", VALVE_OPENING) == [
-        {"entity_id": VALVE_OPENING, "value": 50.0}
+        {"entity_id": VALVE_OPENING, "value": 35.0}
     ]
     assert services.to("number.set_value", VALVE_CLOSING) == [
-        {"entity_id": VALVE_CLOSING, "value": 50.0}
+        {"entity_id": VALVE_CLOSING, "value": 65.0}
     ]
     assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 35}]
 
@@ -1039,3 +1040,51 @@ async def test_manual_radiator_rooms_work_with_every_house_heat_source(
     await coordinator.async_set_away(True)
     await hass.async_block_till_done()
     assert coordinator.room_decisions["room"].source is None
+
+
+# -- Radiator coasting -------------------------------------------------------------
+
+
+def test_a_room_coasts_on_stored_heat() -> None:
+    from datetime import datetime, timedelta
+
+    from custom_components.cozynomics.coast import RoomTrend, will_coast_to
+
+    trend = RoomTrend()
+    start = datetime(2026, 12, 2, 18, 0)
+    for minute, temp in ((0, 19.0), (5, 19.2), (10, 19.4), (15, 19.6)):
+        trend.add(start + timedelta(minutes=minute), temp)
+    rate = trend.rate()
+    assert rate is not None and abs(rate - 2.4) < 0.01  # °C per hour
+    assert will_coast_to(20.5, 19.6, rate, 30)  # 30 min at 2.4 °C/h: +1.2
+    assert not will_coast_to(21.0, 19.6, rate, 30)
+    assert not will_coast_to(20.5, 19.6, rate, 0)  # turned off
+    assert not will_coast_to(20.5, 19.6, -0.5, 30)  # cooling down
+
+
+async def test_a_radiator_room_stops_calling_while_coasting(
+    hass: HomeAssistant, services: Services
+) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    _thermostat(hass, 21)
+    _valve(hass)
+    _emma(hass)
+    _room_temp(hass, 19.0)
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].direction == "heat"
+
+    # Warming 3 °C an hour, half a degree short: stored heat does the rest.
+    trend = coordinator._trends["room"]
+    trend.samples.clear()
+    now = dt_util.utcnow()
+    for minutes_ago, temp in ((20, 19.5), (10, 20.0)):
+        trend.add(now - timedelta(minutes=minutes_ago), temp)
+    _room_temp(hass, 20.5)
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert decision.direction is None
+    assert "stored heat" in decision.note

@@ -64,6 +64,7 @@ from .auto_level import level as auto_level
 from .cost import cheapest, heat_prices
 from .full_blast import MANUAL_MARGIN, RULE_BY_DIRECTION, RULES, FullBlast
 from .heaters import heater_available
+from .coast import DEFAULT_COAST_MINUTES, RoomTrend, will_coast_to
 from .manual_radiator import RadiatorAdvisor
 from .overrides import KIND_AC, KIND_HEATER, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
 from .roomtemp import room_current
@@ -230,6 +231,8 @@ class CozyNomicsCoordinator:
         # Which source served each room last cycle; an AC keeps its room
         # until the room overshoots (see `_hysteresis_direction`).
         self._served_by: dict[str, str | None] = {}
+        # How fast each room is warming, for radiator coasting (coast.py).
+        self._trends: dict[str, RoomTrend] = {}
         self._listeners: list = []
         self._drivers = Drivers(hass)
         # A thermostat change can ask for a cycle while the timer runs one.
@@ -936,12 +939,28 @@ class CozyNomicsCoordinator:
                 direction_limit,
                 hold=self._served_by.get(room_id) == SOURCE_AC,
             )
+            trend = self._trends.setdefault(room_id, RoomTrend())
+            trend.add(dt_util.utcnow(), current)
+            coast_minutes = float(boiler.get("valve_coast_minutes", DEFAULT_COAST_MINUTES) or 0)
+            coasting = (
+                direction == DIRECTION_HEAT
+                and self._served_by.get(room_id) != SOURCE_AC
+                and (room.get("radiator_entities") or room.get("manual_radiator"))
+                and will_coast_to(low, current, trend.rate(), coast_minutes)
+            )
+            if coasting:
+                # The radiators' stored heat carries the room the rest of
+                # the way; heating on would overshoot.
+                direction = None
+                self._calling[room_id] = None
             decision.direction = direction
             # The edge of the range the room is heading for.
             decision.target = high if direction == DIRECTION_COOL else low
             if direction is None:
                 decision.note = (
-                    f"thermostat is set to {direction_limit} only"
+                    "the radiators' stored heat carries the room to its target"
+                    if coasting
+                    else f"thermostat is set to {direction_limit} only"
                     if direction_limit
                     else "within comfort band"
                 )
