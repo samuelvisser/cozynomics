@@ -166,8 +166,12 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     ):
         general[key] = as_float(raw.get(key), DEFAULT_GENERAL[key])
     names = [str(n).strip() for n in raw.get("schedule_presets") or [] if str(n).strip()]
-    general["schedule_presets"] = list(dict.fromkeys(names)) if "schedule_presets" in raw else list(
-        DEFAULT_GENERAL["schedule_presets"]
+    # Missing or None (a form that never showed the field) follows the
+    # defaults; an empty list the user saved means no presets.
+    general["schedule_presets"] = (
+        list(dict.fromkeys(names))
+        if raw.get("schedule_presets") is not None
+        else list(DEFAULT_GENERAL["schedule_presets"])
     )
     general["notify_services"] = list(
         dict.fromkeys(

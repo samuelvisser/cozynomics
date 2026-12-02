@@ -102,3 +102,15 @@ def test_room_size() -> None:
         "volume": 10 * DEFAULT_CEILING_HEIGHT,
     }
     assert room_size({}) == {"floor_area": None, "ceiling_height": None, "volume": None}
+
+
+def test_presets_left_empty_by_a_form_follow_the_defaults() -> None:
+    """A form that stored None for presets keeps Comfort/Eco/Sleep; a list
+    the user emptied on purpose stays empty."""
+    from custom_components.cozynomics.config_model import normalise_general
+    from custom_components.cozynomics.const import DEFAULT_GENERAL
+
+    assert normalise_general({"schedule_presets": None})["schedule_presets"] == list(
+        DEFAULT_GENERAL["schedule_presets"]
+    )
+    assert normalise_general({"schedule_presets": []})["schedule_presets"] == []

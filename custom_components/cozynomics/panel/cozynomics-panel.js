@@ -82,7 +82,19 @@ class CozyNomicsPanel extends HTMLElement {
   set panel(_panel) {}
   set route(_route) {}
 
+  _onResize() {
+    const target = this.shadowRoot.querySelector(".tuning .preview");
+    if (!target || !this._lastPreview) return;
+    if (Math.abs((this._previewWidth || 0) - target.clientWidth) < 24) return;
+    this._previewWidth = target.clientWidth;
+    target.innerHTML = this._previewHtml(this._lastPreview, target.clientWidth);
+  }
+
   connectedCallback() {
+    if (!this._resizeObserver && window.ResizeObserver) {
+      this._resizeObserver = new ResizeObserver(() => this._onResize());
+      this._resizeObserver.observe(this);
+    }
     if (this._hass && !this._unsub) this._subscribe();
   }
 
@@ -590,10 +602,11 @@ class CozyNomicsPanel extends HTMLElement {
       target.innerHTML = `<div class="problem">${esc(err?.message || "No preview.")}</div>`;
       return;
     }
-    target.innerHTML = this._previewHtml(result);
+    this._lastPreview = result;
+    target.innerHTML = this._previewHtml(result, target.clientWidth);
   }
 
-  _previewHtml(r) {
+  _previewHtml(r, width = 560) {
     if (!r.available) {
       return `<div class="reason">The preview needs ${esc(r.reason)}. Your preferences still apply as soon as you save them.</div>`;
     }
@@ -618,13 +631,15 @@ class CozyNomicsPanel extends HTMLElement {
         <div><div class="big">${esc(money(now.total, cur))}</div><div class="dim">now: ${esc(choice(now))}</div></div>
         ${changed ? `<div class="arrow">→</div><div><div class="big">${esc(money(then.total, cur))}</div><div class="dim">${esc(`${delta >= 0 ? "+" : ""}${money(delta, cur)}: ${choice(then)}`)}</div></div>` : ""}
       </div>
-      ${this._lineChart(r.current.hours, series, cur)}
+      ${this._lineChart(r.current.hours, series, cur, width)}
       <div class="legend">${series.map((s) => `<span><i class="key ${s.cls}${s.dash ? " dashed" : ""}"></i>${esc(s.name)}</span>`).join("")}</div>
       <div class="dim">A model: the heat the house needs follows the forecast, shared by room volume; a radiator at X% under the AC gives X% of that room's heat. AC heat costs ${esc(Math.round(now.ratio * 100))}% of gas heat over the coming day.</div>`;
   }
 
-  _lineChart(hours, series, currency) {
-    const W = 560, H = 200, L = 52, R = 12, T = 10, B = 26;
+  // Drawn at the width it is shown at, so its text stays readable on a phone.
+  _lineChart(hours, series, currency, width = 560) {
+    const W = Math.max(260, Math.round(width) || 560);
+    const H = W < 420 ? 180 : 200, L = 52, R = 12, T = 10, B = 26;
     const max = Math.max(0.01, ...series.flatMap((s) => s.data));
     const x = (i) => L + (i / Math.max(1, hours.length - 1)) * (W - L - R);
     const y = (v) => T + (1 - v / max) * (H - T - B);
@@ -633,7 +648,7 @@ class CozyNomicsPanel extends HTMLElement {
       .map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" class="grid"/><text x="${L - 6}" y="${y(v) + 4}" class="axis" text-anchor="end">${esc(money(v, currency))}</text>`)
       .join("");
     const hourLabel = (iso) => new Date(iso).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-    const xticks = [0, 6, 12, 18, hours.length - 1]
+    const xticks = (W < 420 ? [0, 12, hours.length - 1] : [0, 6, 12, 18, hours.length - 1])
       .filter((i) => i < hours.length)
       .map((i) => `<text x="${x(i)}" y="${H - 6}" class="axis" text-anchor="${i === 0 ? "start" : i === hours.length - 1 ? "end" : "middle"}">${esc(hourLabel(hours[i]))}</text>`)
       .join("");
@@ -686,7 +701,8 @@ CozyNomicsPanel.styles = `
     padding: 14px 16px;
     min-width: 0;
   }
-  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .card-head { display: flex; align-items: center; justify-content: space-between; gap: 4px 8px; flex-wrap: wrap; }
+  .card-head > .dim { margin-left: auto; text-align: right; }
   .room-name {
     font-size: 17px; font-weight: 500; background: none; border: none; padding: 0;
     color: inherit; font-family: inherit; cursor: pointer; text-align: left;
@@ -727,14 +743,25 @@ CozyNomicsPanel.styles = `
   .tuning-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 20px; }
   @media (max-width: 760px) { .tuning-grid { grid-template-columns: 1fr; } }
   .setting { display: block; margin-bottom: 14px; }
-  .setting-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }
+  .setting-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 14px; }
   .setting-label { font-weight: 500; }
   .setting-value { color: var(--secondary-text-color); white-space: nowrap; }
-  .setting input[type="range"] { width: 100%; margin: 6px 0; accent-color: var(--primary-color); }
+  .setting input[type="range"] { width: 100%; height: 28px; margin: 2px 0; accent-color: var(--primary-color); touch-action: pan-y; }
   .setting input[type="range"]:disabled { opacity: 0.35; }
   .per-room { margin-top: 8px; }
   .room-setting { margin: 6px 0 4px 4px; }
-  .own { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; }
+  .own { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; min-height: 32px; }
+  .own input { width: 18px; height: 18px; margin: 0; }
+  @media (max-width: 600px) {
+    .content { padding: 4px 12px 24px; }
+    h2 { margin: 16px 4px 6px; }
+    .card { padding: 12px 14px; }
+    .hero { font-size: 34px; }
+    .big { font-size: 20px; }
+    .label { flex-basis: 84px; }
+    .action { padding: 10px 16px; }
+    th, td { padding: 4px 3px; }
+  }
   .totals { display: flex; align-items: center; gap: 12px; margin: 10px 0; flex-wrap: wrap; }
   .chart { width: 100%; height: auto; display: block; }
   .chart .grid { stroke: var(--divider-color, #e0e0e0); stroke-width: 1; }
