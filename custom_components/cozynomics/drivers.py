@@ -381,13 +381,16 @@ def valve_opening(target: float | None, current: float | None, boiler: dict[str,
     return float(min(100, max(minimum, 5 * round(opening / 5))))
 
 
-def _noisy_setpoint(decision: RoomDecision) -> float | None:
+def _noisy_setpoint(
+    hass: HomeAssistant, decision: RoomDecision, entity_id: str
+) -> float | None:
     """An AC's or smart heater's setpoint on the room's auto level."""
     return device_setpoint(
         decision.target,
         decision.current,
         decision.direction != DIRECTION_COOL,
         auto_level(decision.auto_level),
+        float_attr(hass, entity_id, "current_temperature"),
     )
 
 
@@ -485,7 +488,7 @@ class Drivers:
                 wanted = (
                     FULL_BLAST_SETPOINT[decision.full_blast]
                     if decision.full_blast
-                    else _noisy_setpoint(decision)
+                    else _noisy_setpoint(hass, decision, entity_id)
                 )
                 target = (
                     fit_to_device(hass, entity_id, wanted, decision.direction)
@@ -551,7 +554,7 @@ class Drivers:
                         target = (
                             FULL_BLAST_SETPOINT[DIRECTION_HEAT]
                             if blast
-                            else _noisy_setpoint(decision)
+                            else _noisy_setpoint(hass, decision, heater)
                         )
                         await set_climate(
                             hass, heater, DIRECTION_HEAT,

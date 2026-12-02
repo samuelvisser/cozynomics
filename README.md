@@ -336,7 +336,7 @@ boiler always run as normal: a radiator is gentle by nature.
 
 | Level | AC and smart heaters | Plug-in heaters |
 |---|---|---|
-| 1, gentle | set at most 1 °C past the room's temperature, creeping up to the target, so they stay quiet | as normal |
+| 1, gentle | set 1 °C past the temperature the unit measures itself (never past the target), creeping up, so they stay quiet | as normal |
 | 2, normal | the target | as normal |
 | 3, fast | 2 °C past the target while the room is more than 0.5 °C behind | join in once the room is more than 1 °C behind |
 

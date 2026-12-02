@@ -66,6 +66,9 @@ def test_the_device_setpoint_per_level() -> None:
     assert device_setpoint(21, 20.8, True, fast) == 21  # nearly there: no push
     assert device_setpoint(22, 26, False, gentle) == 25
     assert device_setpoint(22, 26, False, fast) == 20
+    # The AC reads 1.5 °C warmer than the room: a degree past its own reading.
+    assert device_setpoint(21, 18, True, gentle, own=19.5) == 20.5
+    assert device_setpoint(21, 18, True, gentle, own=20.5) == 21  # never past the target
 
 
 async def test_level_1_keeps_the_ac_gentle(hass: HomeAssistant, services: Services) -> None:
