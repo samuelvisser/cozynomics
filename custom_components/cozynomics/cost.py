@@ -20,7 +20,7 @@ one. A source whose fuel has no price returns None: unknown, never "free".
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -177,26 +177,60 @@ def ac_cost_ratio(
 BASE_WITHOUT_PRICES = 30.0
 
 
-def radiator_base(ratio: float | None, radiator_value: float = 0.0) -> float:
+def radiator_base(
+    ratio: float | None,
+    radiator_value: float = 0.0,
+    *,
+    mix_band: float = 0.0,
+    min_opening: float = 0.0,
+    min_opening_margin: float = 0.0,
+) -> float:
     """How far (%) a room's valves open under its heating AC.
 
-    `ratio` is the AC's heat cost as a share of gas heat; `radiator_value`
-    how much more (%) the person would pay for radiator warmth (tuning.py).
-    The radiator helps only while gas heat costs less than that much more:
-    with AC heat 40 % cheaper and radiator warmth worth 60 % more, the valves
-    open 1 - 40/60 = a third; worth 40 % or less, they stay shut. At 0 %
-    (pure cost) they open only when gas is the cheaper heat. No threshold of
-    its own: it moves with the prices. In steps of 5 %.
+    `ratio` is the AC's heat cost as a share of gas heat. The radiator joins
+    in while gas heat costs at most `mix_band` + `radiator_value` percent
+    more than AC heat (both preferences, tuning.py): `mix_band` mixes the two
+    a little whenever the prices are close, `radiator_value` is how much more
+    the person would pay to make the radiator a main source. The opening
+    falls in a straight line from 100 % (equal prices) to 0 % (the gap at
+    that reach): AC heat 25 % cheaper with a reach of 50 % opens it half.
+
+    Below `min_opening`, a radiator barely adds warmth. An opening that comes
+    out within `min_opening_margin` under it opens to `min_opening` anyway;
+    lower than that, the valve stays shut. In steps of 5 %. No threshold of
+    its own: it moves with the prices.
     """
     if ratio is None:
         return BASE_WITHOUT_PRICES
     gap = 1 - ratio  # how much cheaper AC heat is, as a share of gas heat
     if gap <= 0:
         return 100.0
-    if radiator_value <= 0:
+    reach = (max(0.0, mix_band) + max(0.0, radiator_value)) / 100
+    if reach <= 0:
         return 0.0
-    share = max(0.0, 1 - gap / (radiator_value / 100))
-    return float(5 * round(100 * share / 5))
+    opening = 100 * max(0.0, 1 - gap / reach)
+    if opening <= 0:
+        return 0.0
+    if opening < min_opening:
+        if opening < min_opening - max(0.0, min_opening_margin):
+            return 0.0
+        opening = min_opening
+    return float(min(100, 5 * round(opening / 5)))
+
+
+def room_radiator_base(
+    ratio: float | None, preference: Callable[[str], float], min_opening: float
+) -> float:
+    """`radiator_base` for one room: `preference(key)` gives the room's
+    value of each preference (tuning.py), `min_opening` its valves' smallest
+    useful opening (the boiler's `valve_min_opening`, or the room's own)."""
+    return radiator_base(
+        ratio,
+        preference("radiator_value"),
+        mix_band=preference("radiator_mix_band"),
+        min_opening=min_opening,
+        min_opening_margin=preference("min_opening_margin"),
+    )
 
 
 def prefers_gas(ratio: float | None) -> bool:

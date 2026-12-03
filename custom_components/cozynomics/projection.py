@@ -25,8 +25,9 @@ from .cost import (
     GAS_KWH_PER_M3,
     prefers_gas,
     price_outlook,
-    radiator_base,
+    room_radiator_base,
 )
+from .config_model import with_room_overrides
 from .heat_yield import MIN_DIFFERENCE, DaySummary, HeatYield
 from .tuning import resolve
 
@@ -199,12 +200,17 @@ class RoomShare:
     room_id: str
     share: float
     kind: str  # "both" (an AC and controlled radiators), "ac" or "radiator"
+    # The smallest useful opening of its valves, and the largest (%).
+    min_opening: float = 20.0
+    max_opening: float = 100.0
 
 
-def room_shares(rooms: list[dict[str, Any]]) -> list[RoomShare]:
+def room_shares(
+    rooms: list[dict[str, Any]], boiler: dict[str, Any] | None = None
+) -> list[RoomShare]:
     """The heated rooms by volume. Rooms that neither an AC nor a radiator
     heats are left out."""
-    found: list[tuple[str, float, str]] = []
+    found: list[tuple[str, float, str, float]] = []
     for room in rooms:
         ac = bool(room.get("ac_entities"))
         radiator = bool(room.get("radiator_entities"))
@@ -215,9 +221,21 @@ def room_shares(rooms: list[dict[str, Any]]) -> list[RoomShare]:
             else None
         )
         if kind:
-            found.append((room["id"], float(room.get("volume") or 1.0), kind))
-    total = sum(volume for _, volume, _ in found) or 1.0
-    return [RoomShare(room_id, volume / total, kind) for room_id, volume, kind in found]
+            valves = with_room_overrides(boiler or {}, room)
+            found.append(
+                (
+                    room["id"],
+                    float(room.get("volume") or 1.0),
+                    kind,
+                    float(valves.get("valve_min_opening") or 20),
+                    float(valves.get("valve_max_opening") or 100),
+                )
+            )
+    total = sum(f[1] for f in found) or 1.0
+    return [
+        RoomShare(room_id, volume / total, kind, minimum, maximum)
+        for room_id, volume, kind, minimum, maximum in found
+    ]
 
 
 def simulate(
@@ -251,7 +269,16 @@ def simulate(
         if room.kind == "radiator":
             gas_share += room.share
         elif room.kind == "both":
-            base = 100.0 if gas_first else radiator_base(ratio, resolve(tuning, "radiator_value", room.room_id))
+            base = min(
+                room.max_opening,
+                100.0
+                if gas_first
+                else room_radiator_base(
+                    ratio,
+                    lambda key, room_id=room.room_id: resolve(tuning, key, room_id),
+                    room.min_opening,
+                ),
+            )
             bases[room.room_id] = base
             gas_share += room.share * base / 100
     hours, cumulative, gas_total, ac_total = [], [], 0.0, 0.0
@@ -293,7 +320,7 @@ def preview(
     prices = {source: price_outlook(hass, general, fuel) for source, fuel in _FUEL.items()}
     recent = heat_yield.recent[-INSIDE_FROM_DAYS:]
     inside = sum(d.inside for d in recent) / len(recent)
-    shares = room_shares(config.get("rooms", []))
+    shares = room_shares(config.get("rooms", []), config.get("boiler", {}))
     now = simulate(forecast, inside, yields, free, prices, shares, current)
     then = simulate(forecast, inside, yields, free, prices, shares, proposed)
     if now is None or then is None:

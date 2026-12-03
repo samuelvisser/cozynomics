@@ -58,7 +58,7 @@ from .const import (
     SOURCE_HEATER,
 )
 from .decision import BoilerStatus, RoomDecision, float_state
-from .drivers import Drivers, boiler_available, target_data
+from .drivers import Drivers, boiler_available, capped_opening, target_data
 from .guard import BoilerGuard
 from .auto_level import DEFAULT_LEVEL
 from .auto_level import level as auto_level
@@ -68,7 +68,7 @@ from .cost import (
     heat_prices,
     measured_heat_prices,
     prefers_gas,
-    radiator_base,
+    room_radiator_base,
 )
 from .heat_yield import HeatYield, async_measure, heat_inputs
 from .history import TrustPolicy
@@ -335,6 +335,12 @@ class CozyNomicsCoordinator:
         self._hass.async_create_background_task(
             self._async_learn(None, delay=LEARNING_STARTUP_DELAY), "cozynomics_initial_learning"
         )
+
+    def _min_opening(self, room: dict[str, Any]) -> float:
+        """The smallest useful opening of a room's valves (its own, else the
+        boiler's)."""
+        boiler = with_room_overrides(self._config.data.get("boiler", {}), room)
+        return float(boiler.get("valve_min_opening") or 20)
 
     def _cost_reason(self) -> str:
         """Why the radiator base is what it is, for a room's reasoning."""
@@ -895,7 +901,9 @@ class CozyNomicsCoordinator:
         # the coming day (cost.radiator_base).
         self.ac_cost_ratio, self.ac_cost_basis = ac_cost_ratio(hass, general, self.heat_yield)
         # The house's base; each room weighs it with its own value below.
-        self.radiator_base = radiator_base(self.ac_cost_ratio, self.tuning["radiator_value"])
+        self.radiator_base = room_radiator_base(
+            self.ac_cost_ratio, self.tuning.value, self._min_opening({})
+        )
         gas_first = prefers_gas(self.ac_cost_ratio)
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
 
@@ -1147,8 +1155,13 @@ class CozyNomicsCoordinator:
                     ac_ok = has_ac and self._group_supports(
                         decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
                     )
-                    base = radiator_base(
-                        self.ac_cost_ratio, self.tuning.value("radiator_value", room_id)
+                    base = capped_opening(
+                        room_radiator_base(
+                            self.ac_cost_ratio,
+                            lambda key: self.tuning.value(key, room_id),
+                            self._min_opening(room),
+                        ),
+                        with_room_overrides(config.get("boiler", {}), room),
                     )
                     candidates = [
                         source

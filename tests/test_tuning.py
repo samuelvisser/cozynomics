@@ -79,12 +79,13 @@ def test_the_preview_shows_what_a_preference_costs() -> None:
     now, then = result["current"], result["proposed"]
     # AC heat 0.02 €/degree-hour, gas 0.0318: 63 %, so 37 % cheaper.
     assert now["ratio"] == pytest.approx((0.30 / 15) / (1.40 / 44), abs=0.001)
-    # Pure cost: shut. Worth 60 % more: 1 - 37/60 = 38 %, rounded to 40 %.
+    # 37 % is past the 10 % mixing range: shut. Worth 60 % more as well:
+    # 1 - 37/70 = 47 %, rounded to 45 %.
     assert now["radiator_bases"] == {"living": 0.0}
-    assert then["radiator_bases"] == {"living": 40.0}
+    assert then["radiator_bases"] == {"living": 45.0}
     assert len(now["cost"]) == 24 and now["cost"][-1] == pytest.approx(now["total"], abs=0.01)
     assert then["total"] > now["total"]  # radiator warmth costs money
-    assert then["gas_share"] == pytest.approx(0.2 + 0.6 * 0.40)
+    assert then["gas_share"] == pytest.approx(0.2 + 0.6 * 0.45)
 
 
 def test_until_measured_the_estimates_stand_in() -> None:

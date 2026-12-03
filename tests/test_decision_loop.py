@@ -607,6 +607,15 @@ def test_valve_opening_curve() -> None:
     assert valve_opening(21, 21, boiler) == 20
     assert valve_opening(21, 21.3, boiler) == 20  # still held on heat in the band
 
+    # A room next to a bed: never more than 30 %, from 20 % up to it.
+    capped = {**boiler, "valve_max_opening": 30}
+    assert valve_opening(21, 19, capped) == 30
+    assert valve_opening(21, None, capped) == 30
+    assert valve_opening(21, 20.5, capped) == 25
+    assert valve_opening(21, 21, capped) == 20
+    # A cap under the smallest opening wins.
+    assert valve_opening(21, 21, {**boiler, "valve_max_opening": 10}) == 10
+
 
 async def test_valve_is_not_fed_its_own_reading(hass: HomeAssistant, services: Services) -> None:
     """A room measured only by its valve (a bathroom) must not echo the
@@ -696,6 +705,18 @@ async def test_ac_heats_with_a_radiator_base(hass: HomeAssistant, services: Serv
     assert coordinator.boiler_status.firing is True
 
 
+async def test_a_room_caps_its_radiator(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(hass, valve_max_opening=20)
+
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "ac" and decision.radiator_assist == 20  # 30, capped
+    assert services.to("number.set_value", VALVE_OPENING)[-1]["value"] == 20.0
+
+
 async def test_the_radiator_base_follows_the_price_gap(
     hass: HomeAssistant, services: Services
 ) -> None:
@@ -718,7 +739,7 @@ async def test_the_radiator_base_follows_the_price_gap(
     await coordinator.tuning.async_save(rooms={"room": {"radiator_value": 60}})
     await _run(hass, coordinator)
     decision = coordinator.room_decisions["room"]
-    assert decision.source == "ac" and decision.radiator_assist == 40  # 1 - 37/60
+    assert decision.source == "ac" and decision.radiator_assist == 45  # 1 - 37/(60 + 10)
     assert "AC heat costs 63% of gas heat, estimated" in decision.note
 
     general.update(electricity_static_price=0.50)  # 105 %: gas is cheaper
@@ -736,6 +757,15 @@ def test_radiator_base_from_the_cost_ratio() -> None:
     assert radiator_base(0.6, radiator_value=80) == 50
     assert radiator_base(0.95, radiator_value=25) == 80
     assert radiator_base(1.1) == 100
+    # Close prices mix a little even at 0 %: 5 % apart within a 10 % range.
+    assert radiator_base(0.95, mix_band=10) == 50
+    assert radiator_base(0.75, radiator_value=40, mix_band=10) == 50  # 1 - 25/50
+    # Below the smallest useful opening (20 %): up to 10 % under it opens to
+    # it, further under stays shut.
+    assert radiator_base(0.85, mix_band=20, min_opening=20, min_opening_margin=10) == 25
+    assert radiator_base(0.87, mix_band=15, min_opening=20, min_opening_margin=10) == 20  # 13 %
+    assert radiator_base(0.86, mix_band=15, min_opening=20, min_opening_margin=10) == 0  # 7 %
+    assert radiator_base(0.87, mix_band=15, min_opening=20) == 0  # no margin
     assert prefers_gas(1.0) and not prefers_gas(0.99) and not prefers_gas(None)
 
 
