@@ -151,9 +151,9 @@ def hourly_means(
     sensor was unavailable) counts as a gap, not as zero."""
     totals: dict[datetime, list[float]] = {}
     ordered = sorted(points, key=lambda p: p[0])
-    for (since, value), until in zip(
-        ordered, [p[0] for p in ordered[1:]] + [end], strict=True
-    ):
+    # Each value holds until the next one, the last until the end.
+    untils = [p[0] for p in ordered[1:]] + [end] if ordered else []
+    for (since, value), until in zip(ordered, untils, strict=True):
         moment, until = max(since, start), min(until, end)
         if value is None:
             continue

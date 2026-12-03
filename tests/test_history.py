@@ -225,3 +225,8 @@ def test_recorded_rows_without_a_domain_are_read() -> None:
     row = SimpleNamespace(entity_id="weather.home", state="sunny", attributes={"temperature": 4.5})
     assert _numeric(row) == 4.5
     assert _numeric(SimpleNamespace(entity_id="sensor.t", state="19.5", attributes={})) == 19.5
+
+
+def test_a_sensor_without_recorded_states_has_no_hours() -> None:
+    end = dt_util.utcnow()
+    assert history.hourly_means([], end - timedelta(hours=3), end) == {}
