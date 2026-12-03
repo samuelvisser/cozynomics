@@ -23,10 +23,10 @@ from .cost import (
     DEFAULT_AC_COP,
     DEFAULT_BOILER_EFFICIENCY,
     GAS_KWH_PER_M3,
-    heat_per_kwh,
     prefers_gas,
     price_outlook,
     room_radiator_base,
+    warmth_prices,
 )
 from .config_model import with_room_overrides
 from .heat_yield import MIN_DIFFERENCE, DaySummary, HeatYield
@@ -150,13 +150,9 @@ def cost_overview(
         "basis": basis,
         "radiator_base": radiator_base,
         "prices": {k: v for k, v in prices.items()},
-        "heat_prices": {
-            source: {
-                **entry,
-                "price": None if entry["price"] is None else round(entry["price"], 4),
-                "efficiency": round(entry["efficiency"], 2),
-            }
-            for source, entry in heat_per_kwh(prices, heat_yield).items()
+        "warmth_prices": {
+            source: {**entry, "price": None if entry["price"] is None else round(entry["price"], 4)}
+            for source, entry in warmth_prices(prices, heat_yield).items()
         },
         "currency": hass.config.currency,
         "measured": {

@@ -285,7 +285,7 @@ class CozyNomicsPanel extends HTMLElement {
       c.basis === "measured"
         ? `Measured from ${Math.round(m.days)} heating days of your own meters`
         : c.basis === "estimated"
-          ? "Estimated (90 % boiler, AC COP 3) until enough is measured"
+          ? "Estimated until enough is measured"
           : "Set gas and electricity prices to compare";
     const verdict =
       pct === null ? "" : pct < 100 ? `AC heat is ${100 - pct}% cheaper` : pct > 100 ? `Gas heat is cheaper` : "Both cost the same";
@@ -297,28 +297,27 @@ class CozyNomicsPanel extends HTMLElement {
         <div class="reason">${esc(pct === null ? "No prices to compare yet." : `What a unit of warmth from the AC costs, as a share of gas. ${verdict}.`)}</div>
         <div class="dim">${esc(basis)}</div>
         ${this._row("Radiator base", `<span>${esc(base ? `${Math.round(base)}% under a heating AC` : "Shut while the AC heats")}</span>`)}
-        ${this._heatPriceRows(c)}
+        ${this._warmthPriceRows(c)}
         ${this._row("Gas", `<span>${esc(money(c.prices.boiler, c.currency))} per m³</span>`)}
         ${this._row("Electricity", `<span>${esc(money(c.prices.ac, c.currency))} per kWh</span>`)}
       </div>`;
   }
 
-  // What a kWh of heat costs from each source: the fuel's price over how
-  // efficiently the source turns it into heat (estimated until measured).
-  _heatPriceRows(c) {
-    const labels = { boiler: "Gas heat", ac: "AC heat" };
+  // What a degree-hour of warmth (the house one degree above outside for
+  // an hour) costs from each source: measured from the meters, estimated
+  // from a measured source until a source has its own days.
+  _warmthPriceRows(c) {
+    const labels = { boiler: "Gas warmth", ac: "AC warmth" };
+    const prices = c.warmth_prices || {};
     return Object.entries(labels)
-      .filter(([source]) => c.heat_prices && c.heat_prices[source])
+      .filter(([source]) => prices[source])
       .map(([source, label]) => {
-        const h = c.heat_prices[source];
-        const how =
-          source === "boiler"
-            ? `boiler ${Math.round(h.efficiency * 100)} % efficient, assumed`
-            : `COP ${h.efficiency.toFixed(1)}, ${h.basis === "measured" ? "measured" : "estimated"}`;
-        return this._row(
-          label,
-          `<span>${esc(money(h.price, c.currency, 3))} per kWh of heat</span><span class="dim">${esc(how)}</span>`,
-        );
+        const w = prices[source];
+        const body =
+          w.price === null || w.price === undefined
+            ? `<span class="dim">${esc(w.basis ? "No price set" : "Measured after a few heating days")}</span>`
+            : `<span>${esc(money(w.price, c.currency, 3))} per degree-hour</span><span class="dim">${esc(w.basis)}</span>`;
+        return this._row(label, body);
       })
       .join("");
   }

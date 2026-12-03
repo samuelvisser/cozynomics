@@ -408,14 +408,12 @@ estimated prices are never mixed in one comparison. The diagnostic sensor
 AC's heat cost as a share of gas heat over the coming day, whether it's
 measured, how many days it rests on, and the radiator base it gives.
 
-The sidebar's cost card also shows what a **kWh of heat** costs from gas and
-from the AC: the fuel price divided by how efficiently each source turns it
-into heat. Until measured that is the 90 % boiler and COP 3 estimate. Once
-measured, warmth is counted in degree-hours, which aren't kWh, so the
-boiler's assumed 90 % is the yardstick: an AC that bought three times the
-boiler's degree-hours per kWh of fuel energy shows a measured COP of 2.7
-(3 × 0.9). The ratio between the two prices is exactly the measured
-comparison above.
+The sidebar's cost card also shows what a **degree-hour** of warmth costs
+from gas and from the AC: the house kept one degree above outside for an
+hour. That is what the meters measure, so the boiler's real efficiency, the
+radiators and the house are all in it. A source not measured yet is
+estimated from one that is (scaled by 90 % boiler vs COP 3); with nothing
+measured yet the rows wait for a few heating days.
 
 ### Boiler guard
 

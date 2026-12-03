@@ -171,56 +171,53 @@ def ac_cost_ratio(
     )
 
 
-# -- A kWh of heat ----------------------------------------------------------------
+# -- A degree-hour of warmth -------------------------------------------------------
 
-# What one unit of each fuel holds as heat, before a source's efficiency.
+# What one unit of each fuel holds as heat, and each source's estimated
+# efficiency: only used to fill in a source the meters haven't measured yet.
 _KWH_PER_UNIT = {"gas": GAS_KWH_PER_M3, "electricity": 1.0}
 _DEFAULT_EFFICIENCY = {
     SOURCE_BOILER: DEFAULT_BOILER_EFFICIENCY,
     SOURCE_AC: DEFAULT_AC_COP,
     SOURCE_HEATER: HEATER_COP,
 }
-# The source whose efficiency is known well enough to turn measured warmth
-# (degree-hours) into kWh: a condensing boiler sits close to its rating,
-# while an AC's real COP swings with the weather and the house.
-ANCHOR_SOURCE = SOURCE_BOILER
 
 
-def heat_per_kwh(
+def _estimated_heat(source: str) -> float:
+    """kWh of heat one unit of the source's fuel gives, by the estimates."""
+    return _KWH_PER_UNIT[_FUEL[source]] * _DEFAULT_EFFICIENCY[source]
+
+
+def warmth_prices(
     fuel_prices: Mapping[str, float | None], heat_yield: HeatYield | None
 ) -> dict[str, dict[str, Any]]:
-    """What a kWh of heat costs from each source, for showing to people.
+    """What a degree-hour of warmth costs from each source, for the sidebar.
 
-    `fuel_prices` maps a source to its fuel's price (per m³ of gas, per kWh
-    of electricity). Every source gets its estimated efficiency until the
-    meters have measured it. Measured warmth is in degree-hours, so it is
-    turned into kWh through the anchor source, whose efficiency is assumed:
-    a source that bought twice the anchor's degree-hours per kWh of fuel
-    heat delivers twice the anchor's kWh (the anchor itself always stays
-    estimated). Each entry holds `price` (per kWh
-    of heat, None without a fuel price), `efficiency` (kWh of heat per kWh
-    of fuel: a COP) and `basis` ("measured" or "estimated").
+    A degree-hour is the house kept one degree above outside for an hour:
+    what the meters measure (heat_yield.py), with the boiler's efficiency,
+    the radiators and the house all in it. A measured source costs its fuel
+    price over the degree-hours a unit of fuel bought. A source not measured
+    yet is estimated from a measured one, scaled by the two sources'
+    estimated efficiencies; with nothing measured there is no price yet.
+
+    Each entry holds `price` (per degree-hour, None while unknown) and
+    `basis` ("measured", "estimated" or None).
     """
-    per_unit = heat_yield.per_unit if heat_yield else {}
-    anchor = per_unit.get(ANCHOR_SOURCE)
-    # kWh of heat per degree-hour, through the anchor's assumed efficiency.
-    kwh_per_degree_hour = (
-        _KWH_PER_UNIT[_FUEL[ANCHOR_SOURCE]] * _DEFAULT_EFFICIENCY[ANCHOR_SOURCE] / anchor
-        if anchor
-        else None
-    )
+    per_unit = {s: v for s, v in (heat_yield.per_unit if heat_yield else {}).items() if v > 0}
+    # The measured source to estimate the others from: the best-known yield.
+    reference = max(per_unit, key=lambda s: (heat_yield.days_used.get(s, 0.0), s), default=None)
     result: dict[str, dict[str, Any]] = {}
-    for source, efficiency in _DEFAULT_EFFICIENCY.items():
-        fuel_kwh = _KWH_PER_UNIT[_FUEL[source]]
-        basis = "estimated"
-        measured = per_unit.get(source)
-        if measured and kwh_per_degree_hour and source != ANCHOR_SOURCE:
-            efficiency = measured * kwh_per_degree_hour / fuel_kwh
-            basis = "measured"
+    for source in _DEFAULT_EFFICIENCY:
+        if source in per_unit:
+            yield_, basis = per_unit[source], "measured"
+        elif reference is not None:
+            yield_ = per_unit[reference] * _estimated_heat(source) / _estimated_heat(reference)
+            basis = "estimated"
+        else:
+            yield_, basis = None, None
         price = fuel_prices.get(source)
         result[source] = {
-            "price": None if price is None or efficiency <= 0 else price / (fuel_kwh * efficiency),
-            "efficiency": efficiency,
+            "price": None if price is None or not yield_ else price / yield_,
             "basis": basis,
         }
     return result

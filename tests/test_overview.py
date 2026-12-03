@@ -101,11 +101,8 @@ async def test_overview_leads_with_costs(hass: HomeAssistant) -> None:
     # (20 - 5) x 24 = 360 degree-hours, 40 of them free: 320 to buy.
     assert coming["degree_hours"] == 360
     assert coming["cost_if_only"] == {"boiler": round(320 / 44 * 1.40, 2), "ac": round(320 / 15 * 0.30, 2)}
-    heat = costs["heat_prices"]
-    # Gas heat from the boiler's assumed 90 %; the AC's COP measured against it.
-    assert heat["boiler"]["price"] == round(1.40 / (9.77 * 0.9), 4)
-    assert heat["ac"]["basis"] == "measured"
-    assert heat["ac"]["efficiency"] == round(15.0 * 9.77 * 0.9 / 44.0, 2)
+    assert costs["warmth_prices"]["boiler"] == {"price": round(1.40 / 44, 4), "basis": "measured"}
+    assert costs["warmth_prices"]["ac"] == {"price": round(0.30 / 15, 4), "basis": "measured"}
 
 
 async def test_the_forecast_comes_from_the_weather_entity(hass: HomeAssistant) -> None:
