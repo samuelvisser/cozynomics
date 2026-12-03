@@ -78,6 +78,17 @@
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
+          "night": {
+            "name": "Night",
+            "data": {
+              "night_start": "Night starts at",
+              "night_end": "Night ends at"
+            },
+            "data_description": {
+              "night_start": "The house's night. The radiators get cooler water then (boiler settings). Set both times equal for no night.",
+              "night_end": "Can be the next morning: 23:00 to 08:00."
+            }
+          },
           "history": {
             "name": "Learning from history",
             "data": {
@@ -203,6 +214,17 @@
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
+          "night": {
+            "name": "Night",
+            "data": {
+              "night_start": "Night starts at",
+              "night_end": "Night ends at"
+            },
+            "data_description": {
+              "night_start": "The house's night. The radiators get cooler water then (boiler settings). Set both times equal for no night.",
+              "night_end": "Can be the next morning: 23:00 to 08:00."
+            }
+          },
           "history": {
             "name": "Learning from history",
             "data": {
@@ -274,6 +296,7 @@
               "valve_coast_minutes": "Radiators stay warm for",
               "flow_entity": "Flow temperature control",
               "flow_setpoint": "Flow temperature",
+              "night_flow_setpoint": "Night flow temperature",
               "min_on_minutes": "Burner on for at least",
               "min_off_minutes": "Burner off for at least",
               "flow_refresh_seconds": "Rewrite the flow temperature every",
@@ -292,6 +315,7 @@
               "valve_coast_minutes": "A radiator keeps heating after its valve closes. A room warming fast enough to reach its target in this time on that stored heat stops calling early instead of overshooting. Its heat fades within minutes, so keep this short (10 by default). 0 turns this off.",
               "flow_entity": "Flow temperature only: the number that takes the boiler's flow temperature, such as a Plugwise thermostat's External heat demand (needs External Control) or an OpenTherm gateway's control setpoint.",
               "flow_setpoint": "Flow temperature only: the water temperature asked for while rooms need heat.",
+              "night_flow_setpoint": "Flow temperature only: the cooler water asked for at night (general settings, Night), so radiators are safe to sleep next to. Full blast still gets the day temperature. Set it to the day temperature to keep that all night.",
               "min_on_minutes": "Flow temperature only: once the burner is asked to fire, it keeps firing at least this long, so it doesn't cycle on and off.",
               "min_off_minutes": "Flow temperature only: once it stops, it stays off at least this long.",
               "flow_refresh_seconds": "Flow temperature only: keep this well below the device's own timeout (900 s on a Plugwise Emma), after which it takes back control.",

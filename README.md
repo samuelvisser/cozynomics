@@ -354,6 +354,12 @@ measured once there is enough data (see *What heat really costs*). A room's
 Reasoning says which base it got and why. Valves that can't take a position
 are set 1 °C under the target instead. For AC only, set the room's mode.
 
+**Night** (general settings: night from 23:00 to 08:00 by default) gives the
+radiators cooler water: with the flow temperature strategy, the boiler is
+asked for the **night flow temperature** (boiler settings, 40 °C by default)
+instead of the day one, so a radiator next to a bed doesn't get too hot to
+touch. Full blast still gets the day temperature.
+
 **Largest opening** (`valve_max_opening`, boiler settings, rooms can set
 their own) caps how far a room's valves open in normal use, for a radiator
 that gets too hot to sit next to (a bed, a cot). Full blast still opens them

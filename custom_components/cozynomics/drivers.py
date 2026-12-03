@@ -48,6 +48,7 @@ from .decision import BoilerStatus, RoomDecision, float_attr, float_state
 from .auto_level import device_setpoint
 from .auto_level import level as auto_level
 from .full_blast import DEVICE_SETPOINT as FULL_BLAST_SETPOINT
+from .night import flow_setpoint as night_flow
 from .heaters import heater_available, heater_on, is_switched, set_switched
 from .overrides import OWN_COMMANDS, climate_target
 from .roomtemp import room_current, room_sources
@@ -318,7 +319,9 @@ class FlowSetpointDemand:
         now = dt_util.utcnow()
         on = self._wanted(now, status.firing, boiler)
         status.firing = on
-        value = float(boiler["flow_setpoint"]) if on else 0.0
+        value = (
+            night_flow(boiler, status.general, full_blast=status.full_blast) if on else 0.0
+        )
         status.setpoint = value
         current = float_state(hass, entity_id)
         stale = (
@@ -836,6 +839,8 @@ class Drivers:
             if (state := hass.states.get(valve)) is not None
             and state.attributes.get("hvac_action") == "heating"
         ]
+        status.full_blast = any(d.full_blast == DIRECTION_HEAT for d in decisions)
+        status.general = config.get("general", {})
         flow = boiler.get("demand_strategy") == BOILER_DEMAND_FLOW_SETPOINT
         if not (status.enabled and boiler.get("flow_entity" if flow else "climate_entity")):
             return status

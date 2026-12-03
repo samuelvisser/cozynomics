@@ -42,6 +42,8 @@ def _boiler(**overrides) -> dict:
         "flow_entity": FLOW,
         "demand_strategy": BOILER_DEMAND_FLOW_SETPOINT,
         "flow_setpoint": 55,
+        # The same as by day, so these tests don't depend on the clock.
+        "night_flow_setpoint": 55,
         "min_on_minutes": 10,
         "min_off_minutes": 10,
         **overrides,
@@ -127,3 +129,38 @@ async def test_switching_strategy_gives_the_thermostat_its_setpoint_back(
     await _run(hass, coordinator)
     assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 19.0}]
     assert _values(services) == [55]
+
+
+async def test_cooler_water_at_night_except_on_full_blast(
+    hass: HomeAssistant, services: Services, freezer
+) -> None:
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.cozynomics.night import flow_setpoint, is_night
+
+    general = {"night_start": "23:00:00", "night_end": "08:00:00"}
+    local = dt_util.get_default_time_zone()
+    late = dt_util.now().replace(hour=23, minute=30, tzinfo=local)
+    early = late.replace(hour=7, minute=59)
+    day = late.replace(hour=8, minute=0)
+    assert is_night(general, late) and is_night(general, early) and not is_night(general, day)
+    assert not is_night({"night_start": "23:00", "night_end": "23:00"}, late)  # no night
+    assert is_night({"night_start": "01:00", "night_end": "05:00"}, late.replace(hour=2))
+
+    boiler = _boiler(night_flow_setpoint=40)
+    assert flow_setpoint(boiler, general, full_blast=False, now=late) == 40
+    assert flow_setpoint(boiler, general, full_blast=True, now=late) == 55
+    assert flow_setpoint(boiler, general, full_blast=False, now=day) == 55
+
+    freezer.move_to(late)
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE]), boiler=boiler
+    )
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _valve(hass)
+    _emma(hass)
+    _flow(hass, 0)
+
+    await _run(hass, coordinator)
+    assert _values(services) == [40]

@@ -59,6 +59,7 @@ from .flow_fields import (
     TEMPERATURE_SENSOR,
     TEXT,
     TEXT_LIST,
+    TIME,
     TOGGLE,
     WINDOW_SENSORS,
     Field,
@@ -87,6 +88,7 @@ GENERAL_SECTIONS = (
     Section("electricity", collapsed=False),
     Section("defaults"),
     Section("windows"),
+    Section("night"),
     Section("history"),
 )
 GENERAL_FIELDS: tuple[Field, ...] = (
@@ -146,6 +148,8 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["default_window_drop_min"]),
     Field("default_window_drop_max_minutes", number(5, 240, 5, "min"), section="windows",
           default=DEFAULT_GENERAL["default_window_drop_max_minutes"]),
+    Field("night_start", TIME, section="night", default=DEFAULT_GENERAL["night_start"]),
+    Field("night_end", TIME, section="night", default=DEFAULT_GENERAL["night_end"]),
     Field("data_trusted_from", DATE, section="history"),
     Field("learning_days", number(0, 1095, 1, "d"), section="history",
           default=DEFAULT_GENERAL["learning_days"]),
@@ -183,6 +187,8 @@ BOILER_FIELDS: tuple[Field, ...] = (
     Field("flow_entity", entity(["number", "input_number"]), section="demand"),
     Field("flow_setpoint", number(20, 90, 1, "°C"), section="demand", required=True,
           default=DEFAULT_BOILER["flow_setpoint"]),
+    Field("night_flow_setpoint", number(20, 90, 1, "°C"), section="demand", required=True,
+          default=DEFAULT_BOILER["night_flow_setpoint"]),
     Field("min_on_minutes", number(0, 60, 1, "min"), section="demand", required=True,
           default=DEFAULT_BOILER["min_on_minutes"]),
     Field("min_off_minutes", number(0, 60, 1, "min"), section="demand", required=True,

@@ -170,6 +170,9 @@ DEFAULT_BOILER: dict = {
     # (well within the device's timeout; Plugwise's default is 900 s).
     "flow_entity": None,
     "flow_setpoint": 55.0,
+    # At night (general `night_start`-`night_end`) the radiators get this
+    # cooler water instead (equal to flow_setpoint: no difference). See night.py.
+    "night_flow_setpoint": 40.0,
     "min_on_minutes": 10.0,
     "min_off_minutes": 10.0,
     "flow_refresh_seconds": 300.0,
@@ -258,6 +261,9 @@ DEFAULT_GENERAL: dict = {
     # Notify services (notify.mobile_app_phone, ...) for emergencies only,
     # such as a room far below its target (see manual_radiator.py).
     "notify_services": [],
+    # The house's night (night.py), local time; may cross midnight.
+    "night_start": "23:00:00",
+    "night_end": "08:00:00",
     # Full blast (full_blast.py): a heating setpoint above heat_above, or a
     # cooling one below cool_below, runs everything at full until the room
     # reaches the "until" temperature; the setpoint goes back to the limit.

@@ -4,6 +4,7 @@ that act on it and the entities that show it."""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from homeassistant.core import HomeAssistant
 
@@ -66,6 +67,11 @@ class BoilerStatus:
     setpoint: float | None = None
     # Why the boiler is held off (see guard.py), or None.
     guard: str | None = None
+    # A room on full blast heating: the boiler gives its day water
+    # temperature even at night (night.py).
+    full_blast: bool = False
+    # The general options, for the night (night.py).
+    general: dict[str, Any] = field(default_factory=dict)
 
 
 def float_state(hass: HomeAssistant, entity_id: str | None) -> float | None:
