@@ -58,6 +58,18 @@ def quiet_ac_waits(
     return other_source or floor is None or current >= floor
 
 
+def valve_settings(
+    valves: dict[str, Any], general: dict[str, Any], now: datetime | None = None
+) -> dict[str, Any]:
+    """A room's valve settings (boiler settings with the room's own laid
+    over them) as they hold now: at night, the night's largest opening
+    where one is set."""
+    night = valves.get("valve_max_opening_night")
+    if night is None or not is_night(general, now):
+        return valves
+    return {**valves, "valve_max_opening": night}
+
+
 def flow_setpoint(
     boiler: dict[str, Any], general: dict[str, Any], *, full_blast: bool, now: datetime | None = None
 ) -> float:

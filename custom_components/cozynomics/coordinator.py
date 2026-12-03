@@ -72,7 +72,7 @@ from .cost import (
 )
 from .heat_yield import HeatYield, async_measure, heat_inputs
 from .history import TrustPolicy
-from .night import quiet_ac_waits
+from .night import quiet_ac_waits, valve_settings
 from .projection import Forecast, async_forecast
 from .tuning import Tuning
 from .full_blast import MANUAL_MARGIN, RULE_BY_DIRECTION, RULES, FullBlast
@@ -1173,7 +1173,9 @@ class CozyNomicsCoordinator:
                             lambda key: self.tuning.value(key, room_id),
                             self._min_opening(room),
                         ),
-                        with_room_overrides(config.get("boiler", {}), room),
+                        valve_settings(
+                            with_room_overrides(config.get("boiler", {}), room), general
+                        ),
                     )
                     candidates = [
                         source

@@ -160,6 +160,9 @@ DEFAULT_BOILER: dict = {
     # And never more than this in normal operation (full blast excepted):
     # a cap for a radiator that gets too hot to sit next to.
     "valve_max_opening": 100,
+    # The same at night (general night window, night.py); None follows the
+    # day value.
+    "valve_max_opening_night": None,
     # Radiators stay hot after the heat stops: a room warming fast enough
     # to reach its target on that stored heat stops calling (coast.py).
     "valve_coast_minutes": 10,
@@ -203,6 +206,7 @@ ROOM_VALVE_OVERRIDES: tuple[str, ...] = (
     "valve_full_open_below",
     "valve_min_opening",
     "valve_max_opening",
+    "valve_max_opening_night",
     "valve_coast_minutes",
 )
 

@@ -370,7 +370,8 @@ AC turned on by hand, full blast and cooling are never quieted.
 **Largest opening** (`valve_max_opening`, boiler settings, rooms can set
 their own) caps how far a room's valves open in normal use, for a radiator
 that gets too hot to sit next to (a bed, a cot). Full blast still opens them
-fully.
+fully. **Largest opening at night** (`valve_max_opening_night`) sets a
+different cap for the night window; empty keeps the day's.
 
 When the AC can't heat (offline, or its outdoor unit is cooling for another
 room), the radiator heats the room on its own, as before. A room without an
