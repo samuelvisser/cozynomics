@@ -269,16 +269,20 @@ def room_days(
     temperatures: Mapping[str, Sequence[Sample]],
     outdoor: Sequence[Sample],
     meters: Mapping[str, Sequence[Sample]],
+    neighbour_temperatures: Mapping[str, Sequence[Sample]] | None = None,
 ) -> dict[date, RoomDay]:
     """One row per local day for one room. A day counts only with
     `MIN_HOURS` hours where the room, the outside, a sensor of every
     neighbour and every meter with any history all have a value; it scales
     up to 24 hours. A meter with no history at all is left out (its channel
-    stays on its estimate)."""
+    stays on its estimate). `neighbour_temperatures`, when given, are the
+    neighbours' series (which may hold estimated hours the room's own
+    series must not)."""
     outside = _by_hour(outdoor)
     inside = _by_hour(temperatures.get(room.temperature or "", ()))
+    around = temperatures if neighbour_temperatures is None else neighbour_temperatures
     neighbours = {
-        n.name: [(_by_hour(temperatures.get(e, ())), w) for e, w in n.members] for n in room.neighbours
+        n.name: [(_by_hour(around.get(e, ())), w) for e, w in n.members] for n in room.neighbours
     }
     fuels = {key: _by_hour(samples) for key, samples in meters.items() if samples}
     days: dict[date, RoomDay] = {}
@@ -611,10 +615,16 @@ async def async_measure(
         return await async_series(hass, policy, request, LOOKBACK, now=now, reader=reader)
 
     outdoor = await series(inputs.outdoor) if inputs.outdoor else []
-    entities = {r.temperature for r in inputs.rooms if r.temperature} | {
-        e for r in inputs.rooms for n in r.neighbours for e, _ in n.members if e
+    own = {r.temperature for r in inputs.rooms if r.temperature}
+    around = {e for r in inputs.rooms for n in r.neighbours for e, _ in n.members if e}
+    temperatures = {e: await series(SeriesRequest(e)) for e in sorted(own)}
+    # As a neighbour, a room sensor newer than the others is estimated from
+    # the outside before it existed (backfill), so the rooms next to it keep
+    # their older days. A room's own warmth is never estimated.
+    outside = inputs.outdoor.entity_id if inputs.outdoor else None
+    neighbour_temperatures = {
+        e: await series(SeriesRequest(e, relative_to=outside)) for e in sorted(around)
     }
-    temperatures = {e: await series(SeriesRequest(e)) for e in sorted(entities)}
 
     def estimate(trusted: float) -> float:
         return policy.estimate_days(WARMTH_ESTIMATE, now, trusted_days=trusted, enough_days=ENOUGH_DAYS)
@@ -623,7 +633,7 @@ async def async_measure(
     days_by_room: dict[str, dict[date, RoomDay]] = {}
     for room in inputs.rooms:
         meters = {c.key: await series(c.request) for c in room.channels}
-        days = room_days(room, temperatures, outdoor, meters)
+        days = room_days(room, temperatures, outdoor, meters, neighbour_temperatures)
         days_by_room[room.room_id] = days
         result.volumes[room.room_id] = room.volume
         result.rooms[room.room_id] = {

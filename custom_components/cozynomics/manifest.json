@@ -1,7 +1,7 @@
 {
   "domain": "cozynomics",
   "name": "CozyNomics",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "after_dependencies": [
     "energy",
     "frontend",

@@ -11,8 +11,11 @@ backfill. This package finds it and says how much it is worth:
 
   * `sources` reads it, best source first, hour by hour: the entity's own
     long-term statistics, then its recorded states, then a stand-in entity
-    the caller names (a substitute). Each source has a quality, so a stand-in
-    counts for less than the real sensor's own history.
+    the caller names (a substitute), a value the person says held, and
+    finally an estimate from an entity the series moves with (a newer room
+    sensor from the outside temperature plus the room's usual difference).
+    Each source has a quality, so a stand-in counts for less than the real
+    sensor's own history.
   * `estimates` holds the guesses CozyNomics starts from where it has
     measured nothing yet (a heat source's efficiency), worth a number of
     days of measurements that fades the same way.

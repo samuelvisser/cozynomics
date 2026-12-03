@@ -31,7 +31,10 @@ class SeriesRequest:
     outdoor sensor that did not exist yet), each value times
     `substitute_scale` (a room's share of a house meter). `assumed` is a
     value known to hold where nothing was measured (a radiator that was off:
-    0). Both only ever fill backfill.
+    0). `relative_to` is an entity the series moves with (the outside
+    temperature for a room's): where the series has no history, it is
+    estimated as that entity plus their usual difference. All of these only
+    ever fill backfill.
     """
 
     entity_id: str
@@ -39,6 +42,7 @@ class SeriesRequest:
     substitutes: tuple[str, ...] = ()
     substitute_scale: float = 1.0
     assumed: float | None = None
+    relative_to: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
