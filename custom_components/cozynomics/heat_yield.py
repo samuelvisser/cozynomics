@@ -43,7 +43,15 @@ from homeassistant.util import dt as dt_util
 
 from .backfill import WARMTH_ESTIMATE
 from .channels import BY_KEY, meter_entity_id, room_channels, starts, unit_groups
-from .const import DIRECTION_COOL, DIRECTION_HEAT, DOMAIN, SOURCE_AC, SOURCE_BOILER
+from .const import (
+    CONNECTION_BESIDE,
+    DIRECTION_COOL,
+    DIRECTION_HEAT,
+    DOMAIN,
+    NEIGHBOUR_OPTIONS,
+    SOURCE_AC,
+    SOURCE_BOILER,
+)
 from .history import TrustPolicy, async_series
 from .samples import HourlyReader, Sample, SeriesRequest, Statistic
 
@@ -67,9 +75,13 @@ ENOUGH_DAYS = 30.0
 FLOOR_DAYS = 0.05
 # A typical day's degree-hours: sizes one day's worth of an estimate.
 TYPICAL_DEGREE_HOURS = 300.0
-# How much of a room's warmth its neighbours are assumed to give, all
-# together, before measuring.
+# How a neighbour is connected, by the room setting that names it, and how
+# much of the room's warmth it is assumed to give before measuring. Rooms
+# beside each other (a wall, a door, an open stairwell) share
+# `NEIGHBOUR_SHARE` between them; a floor or ceiling is assumed to pass
+# very little. Measuring decides in the end either way.
 NEIGHBOUR_SHARE = 0.3
+FLOOR_CEILING_SHARE = 0.02
 # A room keeps at least this much of its warmth to itself.
 MIN_OWN = 0.05
 # Reasons, for the overview page.
@@ -100,6 +112,7 @@ class Neighbour:
 
     name: str
     members: tuple[tuple[str, float], ...]
+    connection: str = CONNECTION_BESIDE
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,15 +141,28 @@ class HeatInputs:
 
     def prior(self, room: RoomInputs, direction: str) -> RoomFit:
         """What the room's fit assumes before measuring."""
-        share = NEIGHBOUR_SHARE if room.neighbours else 0.0
-        own = 1.0 - share
+        coupling = prior_coupling(room.neighbours)
+        own = 1.0 - sum(coupling.values())
         scale = self.house_volume / max(room.volume, 1e-6) * own
         return RoomFit(
             direction=direction,
             per_unit={key: self.starts[key] * scale for key in room.keys(direction)},
-            coupling={n.name: share / len(room.neighbours) for n in room.neighbours},
+            coupling=coupling,
             free=0.0,
         )
+
+
+def prior_coupling(neighbours: tuple[Neighbour, ...]) -> dict[str, float]:
+    """The share of each neighbour's warmth assumed to reach a room before
+    measuring, by how it is connected."""
+    beside = [n for n in neighbours if n.connection == CONNECTION_BESIDE]
+    coupling: dict[str, float] = {}
+    for n in neighbours:
+        if n.connection == CONNECTION_BESIDE:
+            coupling[n.name] = NEIGHBOUR_SHARE / len(beside)
+        else:
+            coupling[n.name] = FLOOR_CEILING_SHARE
+    return coupling
 
 
 def _channel_request(domain: str, room: Mapping[str, Any], key: str, general: Mapping[str, Any]) -> SeriesRequest:
@@ -185,10 +211,15 @@ def heat_inputs(
             for c in room_channels(room, groups)
         )
         others = {r["id"]: r for r in rooms if r["id"] != room["id"]}
-        named = [n for n in room.get("neighbours") or [] if n in others]
+        named: dict[str, str] = {}
+        for option, connection in NEIGHBOUR_OPTIONS.items():
+            for n in room.get(option) or []:
+                if n in others:
+                    named.setdefault(n, connection)
         if named:
             neighbours = tuple(
-                Neighbour(n, ((others[n].get("current_temp_entity"), volumes[n]),)) for n in named
+                Neighbour(n, ((others[n].get("current_temp_entity"), volumes[n]),), connection)
+                for n, connection in named.items()
             )
         elif others:
             neighbours = (

@@ -498,12 +498,14 @@
             "warmth": {
               "name": "Warmth and neighbours",
               "data": {
-                "neighbours": "Neighbouring rooms",
+                "neighbours": "Rooms beside it",
+                "neighbours_above_below": "Rooms above or below it",
                 "ac_energy_history_entity": "Older AC energy sensor",
                 "radiator_history": "Radiator before CozyNomics"
               },
               "data_description": {
-                "neighbours": "Rooms whose warmth reaches this one through a wall, a door or an open stairwell. CozyNomics learns how much from each. None: the rest of the house as a whole.",
+                "neighbours": "Rooms whose warmth reaches this one through a wall, a door or an open stairwell. CozyNomics learns how much from each. None (here and below): the rest of the house as a whole.",
+                "neighbours_above_below": "Rooms right above or below this one. A floor or ceiling is assumed to pass very little warmth until measuring shows otherwise.",
                 "ac_energy_history_entity": "A sensor that measured this room's AC energy before CozyNomics did, so its older days count.",
                 "radiator_history": "What the radiator did before CozyNomics measured it: unknown (older days don't count), off (it used no gas), or on (its share of the gas by volume)."
               }

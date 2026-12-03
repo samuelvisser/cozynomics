@@ -341,3 +341,13 @@ BOILER_STATUS_OPTIONS = [BOILER_STATUS_DISABLED, BOILER_STATUS_IDLE, BOILER_STAT
 # A manual radiator's urgency: the room's only heat source (primary,
 # essential) vs alongside already-commanded smart radiators (supplemental,
 # optional extra heat).
+
+# Room settings naming a room's neighbours, and how each is connected
+# (heat_yield.py): beside it (a wall, a door, an open stairwell), or right
+# above or below it (a floor or ceiling).
+CONNECTION_BESIDE = "beside"
+CONNECTION_ABOVE_BELOW = "above_below"
+NEIGHBOUR_OPTIONS: dict[str, str] = {
+    "neighbours": CONNECTION_BESIDE,
+    "neighbours_above_below": CONNECTION_ABOVE_BELOW,
+}

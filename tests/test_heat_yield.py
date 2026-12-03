@@ -226,3 +226,17 @@ async def test_the_coming_day_comes_from_the_price_forecast(hass) -> None:
     # A room on its own estimates comes to the same.
     room_ratio, _ = ac_cost_ratio(hass, general, start, "living")
     assert room_ratio == pytest.approx(ratio, rel=0.01)
+
+
+def test_floors_and_ceilings_start_out_passing_little() -> None:
+    config = _config()
+    config["rooms"][1]["neighbours"] = []
+    config["rooms"][1]["neighbours_above_below"] = ["living"]
+    inputs = heat_inputs(config)
+    start = prior_yield(inputs)
+
+    living, bedroom = start.room("living"), start.room("bedroom")
+    assert living.coupling == {"bedroom": pytest.approx(0.3)}
+    assert bedroom.coupling == {"living": pytest.approx(0.02)}
+    rooms = {r.room_id: r for r in inputs.rooms}
+    assert [n.connection for n in rooms["bedroom"].neighbours] == ["above_below"]

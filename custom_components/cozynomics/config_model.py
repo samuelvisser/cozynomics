@@ -307,6 +307,10 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         # The rooms whose warmth reaches this one (heat_yield.py); none means
         # the rest of the house as a whole.
         "neighbours": [n for n in raw.get("neighbours") or [] if isinstance(n, str) and n],
+        # Rooms right above or below it; assumed to pass little warmth.
+        "neighbours_above_below": [
+            n for n in raw.get("neighbours_above_below") or [] if isinstance(n, str) and n
+        ],
         # A sensor that metered this room's AC before CozyNomics did, and
         # what its radiator did then (heat_yield.py).
         "ac_energy_history_entity": as_entity(raw.get("ac_energy_history_entity")),

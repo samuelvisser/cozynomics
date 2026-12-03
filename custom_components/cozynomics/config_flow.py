@@ -27,6 +27,7 @@ from homeassistant.util import slugify
 from . import discovery, roomtemp
 from .config_model import room_id_for
 from .const import (
+    NEIGHBOUR_OPTIONS,
     BOILER_DEMAND_FLOW_SETPOINT,
     BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
@@ -614,7 +615,8 @@ class RoomSubentryFlow(_SubentryFlow):
         fields = self._settings_fields()
         if user_input is not None:
             values = read_input(fields, user_input)
-            values["neighbours"] = values.get("neighbours") or []
+            for option in NEIGHBOUR_OPTIONS:
+                values[option] = values.get(option) or []
             self._data.update(values)
             return self._finish_room()
         return self.async_show_form(
@@ -631,16 +633,19 @@ class RoomSubentryFlow(_SubentryFlow):
             for sub in self._get_entry().subentries.values()
             if sub.subentry_type == SUBENTRY_ROOM and room_id_for(sub) != own
         ]
-        neighbours = Field(
-            "neighbours",
-            selector.SelectSelector(
-                selector.SelectSelectorConfig(
-                    options=others, multiple=True, mode=selector.SelectSelectorMode.LIST
-                )
-            ),
-            section="warmth",
+        neighbours = tuple(
+            Field(
+                option,
+                selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=others, multiple=True, mode=selector.SelectSelectorMode.LIST
+                    )
+                ),
+                section="warmth",
+            )
+            for option in NEIGHBOUR_OPTIONS
         )
-        return (*ROOM_SETTINGS_FIELDS, neighbours)
+        return (*ROOM_SETTINGS_FIELDS, *neighbours)
 
     def _finish_room(self) -> SubentryFlowResult:
         if not self._data.get("room_id"):
