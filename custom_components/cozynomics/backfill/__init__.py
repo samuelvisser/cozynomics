@@ -13,6 +13,9 @@ backfill. This package finds it and says how much it is worth:
     long-term statistics, then its recorded states, then a stand-in entity
     the caller names (a substitute). Each source has a quality, so a stand-in
     counts for less than the real sensor's own history.
+  * `estimates` holds the guesses CozyNomics starts from where it has
+    measured nothing yet (a heat source's efficiency), worth a number of
+    days of measurements that fades the same way.
   * `weighting` decides how much one backfilled sample counts against one
     trusted sample: never more than half, falling to nothing over the
     install's learning period, and faster wherever trusted data already
@@ -26,6 +29,7 @@ belongs here, so the rest of CozyNomics only ever sees weighted samples.
 
 from __future__ import annotations
 
+from .estimates import WARMTH_ESTIMATE, StartingEstimate, estimate_days
 from .sources import BACKFILL_SOURCES, BackfillSource, async_backfill
 from .weighting import MAX_BACKFILL_WEIGHT, backfill_weight, learning_progress
 
@@ -33,7 +37,10 @@ __all__ = [
     "BACKFILL_SOURCES",
     "MAX_BACKFILL_WEIGHT",
     "BackfillSource",
+    "StartingEstimate",
+    "WARMTH_ESTIMATE",
     "async_backfill",
     "backfill_weight",
+    "estimate_days",
     "learning_progress",
 ]

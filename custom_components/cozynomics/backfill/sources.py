@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from ..samples import HourlyReader, SeriesRequest
 
@@ -77,7 +77,26 @@ class Substitutes(BackfillSource):
         for entity_id in request.substitutes:
             for read in (reader.statistics, reader.states):
                 for hour, value in (await read(entity_id, start, end, request.statistic)).items():
-                    values.setdefault(hour, value)
+                    values.setdefault(hour, value * request.substitute_scale)
+        return values
+
+
+class Assumed(BackfillSource):
+    """A value the person says held where nothing was measured: a radiator
+    that was off all winter used no gas. Every hour gets it, so it counts
+    for less than any measurement."""
+
+    name = "assumed"
+    quality = 0.5
+
+    async def fetch(self, reader, request, start, end):
+        if request.assumed is None:
+            return {}
+        values: dict[datetime, float] = {}
+        hour = start.replace(minute=0, second=0, microsecond=0)
+        while hour < end:
+            values[hour] = request.assumed
+            hour += timedelta(hours=1)
         return values
 
 
@@ -85,6 +104,7 @@ BACKFILL_SOURCES: tuple[BackfillSource, ...] = (
     LongTermStatistics(),
     RecordedStates(),
     Substitutes(),
+    Assumed(),
 )
 
 

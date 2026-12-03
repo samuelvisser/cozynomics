@@ -26,8 +26,11 @@ from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
+from .channels import CHANNELS
 from .night import parse_time
 from .const import (
+    RADIATOR_HISTORIES,
+    RADIATOR_HISTORY_UNKNOWN,
     VALVE_IDLE_MODES,
     VALVE_IDLE_STANDBY,
     BOILER_DEMAND_STRATEGIES,
@@ -188,6 +191,10 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         general[key] = parsed.isoformat() if parsed else None
     general["data_trusted_from"] = as_date(raw.get("data_trusted_from"))
     general["learning_days"] = as_int(raw.get("learning_days"), DEFAULT_GENERAL["learning_days"])
+    # Starting estimates per heat channel (channels.py); None: the textbook.
+    for c in CHANNELS:
+        value = as_float(raw.get(c.option))
+        general[c.option] = value if value and value > 0 else None
     return general
 
 
@@ -231,6 +238,7 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "flow_refresh_seconds",
     ):
         boiler[key] = as_float(raw.get(key), DEFAULT_BOILER[key])
+    boiler["other_radiator_volume"] = as_float(raw.get("other_radiator_volume"), 0.0)
     boiler["boiler_off_above"] = as_float(raw.get("boiler_off_above"))
     boiler["valve_max_opening_night"] = as_float(raw.get("valve_max_opening_night"))
     boiler["away_setpoint"] = as_float(raw.get("away_setpoint"))
@@ -296,6 +304,21 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
             raw.get("valve_control") if raw.get("valve_control") in VALVE_CONTROLS else None
         ),
         "ac_entities": as_entity_list(raw.get("ac_entities")),
+        # The rooms whose warmth reaches this one (heat_yield.py); none means
+        # the rest of the house as a whole.
+        "neighbours": [n for n in raw.get("neighbours") or [] if isinstance(n, str) and n],
+        # Rooms right above or below it; assumed to pass little warmth.
+        "neighbours_above_below": [
+            n for n in raw.get("neighbours_above_below") or [] if isinstance(n, str) and n
+        ],
+        # A sensor that metered this room's AC before CozyNomics did, and
+        # what its radiator did then (heat_yield.py).
+        "ac_energy_history_entity": as_entity(raw.get("ac_energy_history_entity")),
+        "radiator_history": (
+            raw.get("radiator_history")
+            if raw.get("radiator_history") in RADIATOR_HISTORIES
+            else RADIATOR_HISTORY_UNKNOWN
+        ),
         # Electric space heaters: climate entities, or switches (heaters.py).
         "heater_entities": as_entity_list(raw.get("heater_entities")),
         # Their combined rated power in W, for the cost model; None = unknown.

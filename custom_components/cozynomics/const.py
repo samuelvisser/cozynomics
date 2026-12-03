@@ -198,6 +198,9 @@ DEFAULT_BOILER: dict = {
     "return_temp_entity": None,
     "modulation_entity": None,
     "dhw_entity": None,
+    # Space (m³) heated by radiators outside CozyNomics rooms (a hallway, a
+    # kitchen): their part of the gas isn't billed to the rooms (meters.py).
+    "other_radiator_volume": 0.0,
 }
 
 # Boiler valve settings a room can set for itself; a room's empty value
@@ -209,6 +212,14 @@ ROOM_VALVE_OVERRIDES: tuple[str, ...] = (
     "valve_max_opening_night",
     "valve_coast_minutes",
 )
+
+# What a room's radiator did before CozyNomics metered it (heat_yield.py):
+# unknown (older days don't count for the room), off (no gas), or on (its
+# share of the house's gas by volume).
+RADIATOR_HISTORY_UNKNOWN = "unknown"
+RADIATOR_HISTORY_OFF = "off"
+RADIATOR_HISTORY_ON = "on"
+RADIATOR_HISTORIES = [RADIATOR_HISTORY_UNKNOWN, RADIATOR_HISTORY_OFF, RADIATOR_HISTORY_ON]
 
 # Where a usage entity comes from
 SOURCE_ENERGY = "energy"
@@ -330,3 +341,13 @@ BOILER_STATUS_OPTIONS = [BOILER_STATUS_DISABLED, BOILER_STATUS_IDLE, BOILER_STAT
 # A manual radiator's urgency: the room's only heat source (primary,
 # essential) vs alongside already-commanded smart radiators (supplemental,
 # optional extra heat).
+
+# Room settings naming a room's neighbours, and how each is connected
+# (heat_yield.py): beside it (a wall, a door, an open stairwell), or right
+# above or below it (a floor or ceiling).
+CONNECTION_BESIDE = "beside"
+CONNECTION_ABOVE_BELOW = "above_below"
+NEIGHBOUR_OPTIONS: dict[str, str] = {
+    "neighbours": CONNECTION_BESIDE,
+    "neighbours_above_below": CONNECTION_ABOVE_BELOW,
+}

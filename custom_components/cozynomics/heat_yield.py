@@ -1,37 +1,39 @@
-"""What each heat source really delivers per unit of fuel, measured.
+"""What each heat source really delivers per unit of fuel, room by room.
 
 CozyNomics doesn't take a boiler's efficiency or an AC's COP from a label.
-It measures how much warmth each source bought this house, from the house's
-own meters:
+It measures how much warmth each heat channel (channels.py) bought each
+room, from the room's own meters (meters.py) and temperatures:
 
-    degree-hours that day  ≈  a × m³ of heating gas
-                            + b × kWh of AC electricity
-                            + c                      (sun, people, appliances)
+    room degree-hours that day ≈ Σ a × fuel of each of its channels
+                                + Σ k × degree-hours of each neighbour
+                                + c                (sun, people, appliances)
 
-A *degree-hour* is one hour of the inside being one degree warmer than the
-outside. The heat a house needs is proportional to it, whichever source
-supplies the heat, so `a` and `b` say how much warmth one m³ of gas and one
-kWh of electricity actually bought, everything included: the boiler's real
-efficiency, the AC's real COP at the weather it ran in, its standby power,
-pipes that lose heat in the walls.
+A *degree-hour* is one hour of a room being one degree warmer than the
+outside (for cooling: cooler). The heat a room needs follows it, whichever
+source supplies the heat, so `a` says how much warmth one m³ of gas or one
+kWh of electricity actually bought this room: the boiler's real efficiency,
+the AC's real COP at the weather it ran in, the radiator's size, pipes that
+lose heat in the walls. Rooms warm each other: `k` is how much of a
+neighbouring room's warmth comes through the wall (or the open stairwell),
+learned per pair. A sensor that reads a constant bit low or high ends up in
+`c`, not in `a` or `k`.
 
 Whole days are compared, not hours: water in the radiators keeps heating
-long after the boiler stops, and a room stores heat in its walls, so an
-hour's gas and that hour's warmth don't line up, but a day's do.
+long after the boiler stops, and a room stores heat in its walls.
 
-Days count only in the heating season (mean outside temperature below
-`MAX_OUTSIDE`), so no electricity spent on cooling is read as heat. The fit
-weighs each day by its history weight (`history.TrustPolicy`): older data from
-Home Assistant helps at the start and fades out as the install's own builds
-up. A source gets a yield only with enough days of real use; until then
-`cost.py` keeps its fixed estimate.
+Every value starts from a textbook estimate (channels.py, settable in the
+options), worth some days of measurement that fade out over the learning
+period (`backfill.estimates`): new installs weigh their sources from day
+one, and the fit can always answer, closest to the estimate where the data
+can't tell (sources always used together). The house's figures are the
+rooms', weighted by volume (`HeatYield`).
 """
 
 from __future__ import annotations
 
 import logging
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -39,7 +41,17 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
-from .const import SOURCE_AC, SOURCE_BOILER
+from .backfill import WARMTH_ESTIMATE
+from .channels import BY_KEY, meter_entity_id, room_channels, starts, unit_groups
+from .const import (
+    CONNECTION_BESIDE,
+    DIRECTION_COOL,
+    DIRECTION_HEAT,
+    DOMAIN,
+    NEIGHBOUR_OPTIONS,
+    SOURCE_AC,
+    SOURCE_BOILER,
+)
 from .history import TrustPolicy, async_series
 from .samples import HourlyReader, Sample, SeriesRequest, Statistic
 
@@ -49,45 +61,414 @@ _LOGGER = logging.getLogger(__name__)
 LOOKBACK = timedelta(days=120)
 # A day needs this many hours of every series to count.
 MIN_HOURS = 20
-# Warmer days than this (mean outside, °C) are left out: little heating,
-# and an AC may have cooled.
+# Heating days: colder than this outside (mean, °C), and the room this much
+# warmer than outside (mean, °C).
 MAX_OUTSIDE = 15.0
-# The house must be this much warmer inside than out (mean, °C).
 MIN_DIFFERENCE = 3.0
-# A source needs this many (weighted) days of use for its yield to count.
-MIN_DAYS_USED = 7.0
-# And the fit this many (weighted) days altogether.
-MIN_DAYS = 14.0
+# Cooling days: at least this warm outside (mean, °C).
+MIN_COOL_OUTSIDE = 18.0
+# How many days of a channel's use make its measurement trusted on its own
+# (the starting estimate is gone by then).
+ENOUGH_DAYS = 30.0
+# Even fully learned, an estimate keeps this many days' worth, so the fit
+# always has an answer.
+FLOOR_DAYS = 0.05
+# A typical day's degree-hours: sizes one day's worth of an estimate.
+TYPICAL_DEGREE_HOURS = 300.0
+# How a neighbour is connected, by the room setting that names it, and how
+# much of the room's warmth it is assumed to give before measuring. Rooms
+# beside each other (a wall, a door, an open stairwell) share
+# `NEIGHBOUR_SHARE` between them; a floor or ceiling is assumed to pass
+# very little. Measuring decides in the end either way.
+NEIGHBOUR_SHARE = 0.3
+FLOOR_CEILING_SHARE = 0.02
+# A room keeps at least this much of its warmth to itself.
+MIN_OWN = 0.05
+# Reasons, for the overview page.
+REASON_NO_DAYS = "no heating days measured yet"
+
+# How many recent days the overview page shows.
+RECENT_DAYS = 14
+# Neighbour name for "the rest of the house", when a room names none.
+REST = "_rest"
+DIRECTIONS = (DIRECTION_HEAT, DIRECTION_COOL)
+
+
+# -- What to measure ------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
-class FuelInput:
-    """One meter that feeds one heat source.
+class ChannelInput:
+    """One of a room's meters, and its backfill."""
 
-    `statistic` says how an hour of it becomes fuel: the change of a total
-    (a gas meter, m³) or the mean of a power sensor (W), which `per_hour`
-    turns into the fuel's unit (1/1000 for kWh).
-    """
+    key: str
+    request: SeriesRequest
 
-    source: str
-    entity_id: str
-    statistic: Statistic
-    per_hour: float = 1.0
+
+@dataclass(frozen=True, slots=True)
+class Neighbour:
+    """A neighbouring room (or the rest of the house): its temperature
+    sensors and how much each counts (its volume)."""
+
+    name: str
+    members: tuple[tuple[str, float], ...]
+    connection: str = CONNECTION_BESIDE
+
+
+@dataclass(frozen=True, slots=True)
+class RoomInputs:
+    room_id: str
+    temperature: str | None
+    volume: float
+    channels: tuple[ChannelInput, ...]
+    neighbours: tuple[Neighbour, ...]
+
+    def keys(self, direction: str) -> list[str]:
+        return [c.key for c in self.channels if BY_KEY[c.key].direction == direction]
 
 
 @dataclass(frozen=True, slots=True)
 class HeatInputs:
     """Everything the fit reads, from the CozyNomics configuration."""
 
-    # Room temperature sensors and how much each counts (its volume).
-    indoor: tuple[tuple[str, float], ...]
-    outdoor: str
-    outdoor_substitutes: tuple[str, ...]
-    fuels: tuple[FuelInput, ...]
+    outdoor: SeriesRequest | None
+    rooms: tuple[RoomInputs, ...]
+    # Each channel's starting estimate, in whole-house degree-hours per unit.
+    starts: Mapping[str, float]
+    # The volume the starting estimates are for: the rooms, plus radiators
+    # elsewhere.
+    house_volume: float
+
+    def prior(self, room: RoomInputs, direction: str) -> RoomFit:
+        """What the room's fit assumes before measuring."""
+        coupling = prior_coupling(room.neighbours)
+        own = 1.0 - sum(coupling.values())
+        scale = self.house_volume / max(room.volume, 1e-6) * own
+        return RoomFit(
+            direction=direction,
+            per_unit={key: self.starts[key] * scale for key in room.keys(direction)},
+            coupling=coupling,
+            free=0.0,
+        )
+
+
+def prior_coupling(neighbours: tuple[Neighbour, ...]) -> dict[str, float]:
+    """The share of each neighbour's warmth assumed to reach a room before
+    measuring, by how it is connected."""
+    beside = [n for n in neighbours if n.connection == CONNECTION_BESIDE]
+    coupling: dict[str, float] = {}
+    for n in neighbours:
+        if n.connection == CONNECTION_BESIDE:
+            coupling[n.name] = NEIGHBOUR_SHARE / len(beside)
+        else:
+            coupling[n.name] = FLOOR_CEILING_SHARE
+    return coupling
+
+
+def _channel_request(domain: str, room: Mapping[str, Any], key: str, general: Mapping[str, Any]) -> SeriesRequest:
+    c = BY_KEY[key]
+    entity_id = meter_entity_id(domain, room["id"], c)
+    if c.source == SOURCE_AC and (older := room.get("ac_energy_history_entity")):
+        return SeriesRequest(entity_id, Statistic.CHANGE, substitutes=(older,))
+    if c.source == SOURCE_BOILER:
+        history = room.get("radiator_history")
+        if history == "off":
+            return SeriesRequest(entity_id, Statistic.CHANGE, assumed=0.0)
+        gas = general.get("gas_heating_entity") or general.get("gas_usage_entity")
+        if history == "on" and gas:
+            share = float(room.get("_gas_share") or 0.0)
+            return SeriesRequest(entity_id, Statistic.CHANGE, substitutes=(gas,), substitute_scale=share)
+    return SeriesRequest(entity_id, Statistic.CHANGE)
+
+
+def heat_inputs(
+    config: Mapping[str, Any], domain: str = DOMAIN, *, measuring: bool = True
+) -> HeatInputs | None:
+    """What to measure, for every room (one without a temperature sensor
+    stays on its estimates): None without an outside temperature or any
+    room temperature. Not `measuring` (the starting estimates only), no
+    sensor is needed."""
+    general = config.get("general", {})
+    outdoor = general.get("outside_temp_entity") or general.get("weather_entity")
+    if measuring and not outdoor:
+        return None
+    substitutes = tuple(e for e in (general.get("weather_entity"),) if e and e != outdoor)
+    rooms = list(config.get("rooms", []))
+    if not rooms or (measuring and not any(r.get("current_temp_entity") for r in rooms)):
+        return None
+    volumes = {r["id"]: float(r.get("volume") or 1.0) for r in rooms}
+    radiator_rooms = [r for r in rooms if r.get("radiator_history") == "on"]
+    radiator_volume = sum(volumes[r["id"]] for r in radiator_rooms)
+    other = float(config.get("boiler", {}).get("other_radiator_volume") or 0.0)
+    groups = unit_groups(config)
+    built: list[RoomInputs] = []
+    for room in rooms:
+        own = dict(room)
+        if radiator_volume:
+            own["_gas_share"] = volumes[room["id"]] / (radiator_volume + other)
+        channels = tuple(
+            ChannelInput(c.key, _channel_request(domain, own, c.key, general))
+            for c in room_channels(room, groups)
+        )
+        others = {r["id"]: r for r in rooms if r["id"] != room["id"]}
+        named: dict[str, str] = {}
+        for option, connection in NEIGHBOUR_OPTIONS.items():
+            for n in room.get(option) or []:
+                if n in others:
+                    named.setdefault(n, connection)
+        if named:
+            neighbours = tuple(
+                Neighbour(n, ((others[n].get("current_temp_entity"), volumes[n]),), connection)
+                for n, connection in named.items()
+            )
+        elif others:
+            neighbours = (
+                Neighbour(REST, tuple((r.get("current_temp_entity"), volumes[i]) for i, r in others.items())),
+            )
+        else:
+            neighbours = ()
+        built.append(
+            RoomInputs(room["id"], room.get("current_temp_entity"), volumes[room["id"]], channels, neighbours)
+        )
+    return HeatInputs(
+        outdoor=SeriesRequest(outdoor, substitutes=substitutes) if outdoor else None,
+        rooms=tuple(built),
+        starts=starts(general),
+        house_volume=sum(volumes.values()) + other,
+    )
+
+
+# -- From hours to days -----------------------------------------------------------
+
+
+@dataclass(slots=True)
+class RoomDay:
+    """One day of one room. `warmth` and each neighbour's are degree-hours
+    above outside (negative: below); `fuel` per channel key."""
+
+    hours: int = 0
+    warmth: float = 0.0
+    outside: float = 0.0
+    inside: float = 0.0
+    neighbours: dict[str, float] = field(default_factory=lambda: defaultdict(float))
+    fuel: dict[str, float] = field(default_factory=lambda: defaultdict(float))
+    weight: float = 1.0
+    trusted: bool = True
+
+
+def _by_hour(samples: Sequence[Sample]) -> dict[datetime, Sample]:
+    return {s.start: s for s in samples}
+
+
+def _local_day(hour: datetime) -> date:
+    return dt_util.as_local(hour).date()
+
+
+def room_days(
+    room: RoomInputs,
+    temperatures: Mapping[str, Sequence[Sample]],
+    outdoor: Sequence[Sample],
+    meters: Mapping[str, Sequence[Sample]],
+) -> dict[date, RoomDay]:
+    """One row per local day for one room. A day counts only with
+    `MIN_HOURS` hours where the room, the outside, a sensor of every
+    neighbour and every meter with any history all have a value; it scales
+    up to 24 hours. A meter with no history at all is left out (its channel
+    stays on its estimate)."""
+    outside = _by_hour(outdoor)
+    inside = _by_hour(temperatures.get(room.temperature or "", ()))
+    neighbours = {
+        n.name: [(_by_hour(temperatures.get(e, ())), w) for e, w in n.members] for n in room.neighbours
+    }
+    fuels = {key: _by_hour(samples) for key, samples in meters.items() if samples}
+    days: dict[date, RoomDay] = {}
+    for hour, out in sorted(outside.items()):
+        own = inside.get(hour)
+        if own is None or any(hour not in by_hour for by_hour in fuels.values()):
+            continue
+        around: dict[str, tuple[float, list[Sample]]] = {}
+        for name, members in neighbours.items():
+            readings = [(by_hour[hour], w) for by_hour, w in members if hour in by_hour]
+            if not readings:
+                break
+            volume = sum(w for _, w in readings)
+            around[name] = (sum(s.value * w for s, w in readings) / volume, [s for s, _ in readings])
+        else:
+            day = days.setdefault(_local_day(hour), RoomDay())
+            day.hours += 1
+            day.warmth += own.value - out.value
+            day.outside += out.value
+            day.inside += own.value
+            used = [out, own]
+            for name, (value, samples) in around.items():
+                day.neighbours[name] += value - out.value
+                used.extend(samples)
+            for key, by_hour in fuels.items():
+                sample = by_hour[hour]
+                day.fuel[key] += max(0.0, sample.value)
+                used.append(sample)
+            day.weight = min(day.weight, *(s.weight for s in used))
+            day.trusted = day.trusted and all(s.trusted for s in used)
+    complete: dict[date, RoomDay] = {}
+    for when, day in days.items():
+        if day.hours < MIN_HOURS:
+            continue
+        scale = 24 / day.hours
+        day.warmth *= scale
+        day.outside /= day.hours
+        day.inside /= day.hours
+        for name in day.neighbours:
+            day.neighbours[name] *= scale
+        for key in day.fuel:
+            day.fuel[key] *= scale
+        complete[when] = day
+    return complete
+
+
+def direction_days(days: Mapping[date, RoomDay], direction: str) -> dict[date, RoomDay]:
+    """The days a direction's fit uses: cold enough that the room was
+    heated and no AC can have cooled, or warm enough to cool."""
+    if direction == DIRECTION_HEAT:
+        return {
+            when: d
+            for when, d in days.items()
+            if d.outside < MAX_OUTSIDE and d.warmth / 24 >= MIN_DIFFERENCE and d.weight > 0
+        }
+    return {when: d for when, d in days.items() if d.outside >= MIN_COOL_OUTSIDE and d.weight > 0}
+
+
+# -- The fit ----------------------------------------------------------------------
+
+
+def _solve(matrix: list[list[float]], vector: list[float]) -> list[float] | None:
+    """Gaussian elimination with partial pivoting; None if singular."""
+    size = len(vector)
+    rows = [row[:] + [value] for row, value in zip(matrix, vector, strict=True)]
+    for col in range(size):
+        pivot = max(range(col, size), key=lambda r: abs(rows[r][col]))
+        if abs(rows[pivot][col]) < 1e-12:
+            return None
+        rows[col], rows[pivot] = rows[pivot], rows[col]
+        for r in range(size):
+            if r != col:
+                factor = rows[r][col] / rows[col][col]
+                for c in range(col, size + 1):
+                    rows[r][c] -= factor * rows[col][c]
+    return [rows[i][size] / rows[i][i] for i in range(size)]
+
+
+@dataclass(slots=True)
+class RoomFit:
+    """One room's measured warmth in one direction.
+
+    `per_unit[key]`: the room's degree-hours per unit of the channel's fuel
+    (m³ or kWh), the neighbours held where they were. `coupling[name]`: the
+    share of a neighbour's warmth that reaches this room. `measured[key]`:
+    how much of `per_unit` comes from measurements rather than the
+    starting estimate, 0 to 1.
+    """
+
+    direction: str
+    per_unit: dict[str, float] = field(default_factory=dict)
+    coupling: dict[str, float] = field(default_factory=dict)
+    free: float = 0.0
+    measured: dict[str, float] = field(default_factory=dict)
+    days: float = 0.0
+    trusted_days: int = 0
+    days_used: dict[str, float] = field(default_factory=dict)
 
     @property
-    def sources(self) -> list[str]:
-        return sorted({fuel.source for fuel in self.fuels})
+    def own(self) -> float:
+        """The share of its warmth the room keeps to itself: what heating it
+        costs when the house warms along (see `price`)."""
+        return max(MIN_OWN, 1.0 - sum(self.coupling.values()))
+
+    def price(self, key: str, fuel_price: float | None) -> float | None:
+        """Euros per degree-hour of this room from one channel, with the rest
+        of the house warming along as it does."""
+        per_unit = self.per_unit.get(key)
+        if fuel_price is None or not per_unit or per_unit <= 0:
+            return None
+        return fuel_price * self.own / per_unit
+
+
+def fit_room(
+    days: Mapping[date, RoomDay],
+    prior: RoomFit,
+    estimate_days: Callable[[float], float],
+) -> RoomFit:
+    """Weighted least squares of a room's degree-hours on its channels'
+    fuel and its neighbours' degree-hours, pulled towards `prior` with the
+    weight of `estimate_days(trusted days of use)` days."""
+    sign = 1.0 if prior.direction == DIRECTION_HEAT else -1.0
+    keys = list(prior.per_unit)
+    names = list(prior.coupling)
+    result = RoomFit(direction=prior.direction)
+    result.days = sum(d.weight for d in days.values())
+    result.trusted_days = sum(1 for d in days.values() if d.trusted)
+    result.days_used = {
+        key: sum(d.weight for d in days.values() if d.fuel.get(key, 0) > 0) for key in keys
+    }
+    trusted_used = {
+        key: sum(1 for d in days.values() if d.trusted and d.fuel.get(key, 0) > 0) for key in keys
+    }
+
+    # Parameters, their prior and its weight (pseudo-days times a typical
+    # day's input squared, so one day's worth equals one real day).
+    params: list[tuple[str, str, float, float]] = []
+    for key in keys:
+        a0 = prior.per_unit[key]
+        typical = TYPICAL_DEGREE_HOURS / a0 if a0 > 0 else 1.0
+        params.append(("fuel", key, a0, max(FLOOR_DAYS, estimate_days(trusted_used[key])) * typical**2))
+    general_days = max(FLOOR_DAYS, estimate_days(float(result.trusted_days)))
+    for name in names:
+        params.append(("neighbour", name, prior.coupling[name], general_days * TYPICAL_DEGREE_HOURS**2))
+    params.append(("free", "", prior.free, general_days))
+
+    def row(day: RoomDay) -> list[float]:
+        values = []
+        for kind, name, _, _ in params:
+            if kind == "fuel":
+                values.append(day.fuel.get(name, 0.0))
+            elif kind == "neighbour":
+                values.append(sign * day.neighbours.get(name, 0.0))
+            else:
+                values.append(1.0)
+        return values
+
+    size = len(params)
+    matrix = [[0.0] * size for _ in range(size)]
+    vector = [0.0] * size
+    info = [0.0] * size
+    for day in days.values():
+        x, y = row(day), sign * day.warmth
+        for i in range(size):
+            vector[i] += day.weight * x[i] * y
+            info[i] += day.weight * x[i] * x[i]
+            for j in range(size):
+                matrix[i][j] += day.weight * x[i] * x[j]
+    for i, (_, _, value, strength) in enumerate(params):
+        matrix[i][i] += strength
+        vector[i] += strength * value
+    solution = _solve(matrix, vector) or [p[2] for p in params]
+
+    for (kind, name, value, strength), fitted, seen in zip(params, solution, info, strict=True):
+        share = seen / (seen + strength) if seen + strength > 0 else 0.0
+        if kind == "fuel":
+            if fitted > 0:
+                result.per_unit[name] = fitted
+                result.measured[name] = share
+            else:  # nonsense: keep the estimate
+                result.per_unit[name] = value
+                result.measured[name] = 0.0
+        elif kind == "neighbour":
+            result.coupling[name] = min(max(fitted, 0.0), 1.0 - MIN_OWN)
+        else:
+            result.free = fitted
+    return result
+
+
+# -- The house ------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,20 +483,16 @@ class DaySummary:
     fuel: dict[str, float]
 
 
-# How many recent days the overview page shows.
-RECENT_DAYS = 14
-
-
 @dataclass(slots=True)
 class HeatYield:
-    """The measured warmth per unit of fuel, per source.
+    """The measured warmth of every room, and the house's from them.
 
-    `per_unit[source]` is degree-hours per m³ (gas) or per kWh (electricity);
-    a source missing from it has no measurement yet.
+    `rooms[room_id][direction]` is the room's `RoomFit`. The house figures
+    are for heating, by source: `per_unit[source]` is the whole house's
+    degree-hours per unit of fuel, `free` its free degree-hours a day.
     """
 
     per_unit: dict[str, float] = field(default_factory=dict)
-    # Degree-hours a day the house gets for free (sun, people, appliances).
     free: float | None = None
     days: float = 0.0
     days_used: dict[str, float] = field(default_factory=dict)
@@ -124,188 +501,99 @@ class HeatYield:
     reason: str | None = None
     # The last `RECENT_DAYS` complete days, warm ones too, oldest first.
     recent: list[DaySummary] = field(default_factory=list)
+    rooms: dict[str, dict[str, RoomFit]] = field(default_factory=dict)
+    volumes: dict[str, float] = field(default_factory=dict)
+    house_volume: float = 0.0
+    # How much of each house figure (by source) is measured, 0 to 1.
+    measured: dict[str, float] = field(default_factory=dict)
 
     def get(self, source: str) -> float | None:
         return self.per_unit.get(source)
 
+    def room(self, room_id: str, direction: str = DIRECTION_HEAT) -> RoomFit | None:
+        return self.rooms.get(room_id, {}).get(direction)
 
-def heat_inputs(config: Mapping[str, Any]) -> HeatInputs | None:
-    """What to measure, or None while a needed sensor isn't configured."""
-    general = config.get("general", {})
-    outdoor = general.get("outside_temp_entity") or general.get("weather_entity")
-    if not outdoor:
-        return None
-    substitutes = tuple(
-        e for e in (general.get("weather_entity"),) if e and e != outdoor
-    )
-    indoor = tuple(
-        (room["current_temp_entity"], float(room.get("volume") or 1.0))
-        for room in config.get("rooms", [])
-        if room.get("current_temp_entity")
-    )
-    if not indoor:
-        return None
-    fuels: list[FuelInput] = []
-    gas = general.get("gas_heating_entity") or general.get("gas_usage_entity")
-    if gas and config.get("boiler", {}).get("enabled"):
-        fuels.append(FuelInput(SOURCE_BOILER, gas, Statistic.CHANGE))
-    fuels.extend(
-        FuelInput(SOURCE_AC, group["power_entity"], Statistic.MEAN, per_hour=1 / 1000)
-        for group in config.get("compressor_groups", [])
-        if group.get("power_entity")
-    )
-    if not fuels:
-        return None
-    return HeatInputs(indoor, outdoor, substitutes, tuple(fuels))
-
-
-# -- From hours to days --------------------------------------------------------
-
-
-@dataclass(slots=True)
-class _Day:
-    hours: int = 0
-    degree_hours: float = 0.0
-    outside: float = 0.0
-    inside: float = 0.0
-    weight: float = 1.0
-    trusted: bool = True
-    fuel: dict[str, float] = field(default_factory=lambda: defaultdict(float))
-
-
-def _by_hour(samples: Sequence[Sample]) -> dict[datetime, Sample]:
-    return {s.start: s for s in samples}
-
-
-def _local_day(hour: datetime) -> date:
-    return dt_util.as_local(hour).date()
-
-
-def daily_totals(
-    inputs: HeatInputs,
-    indoor: Mapping[str, Sequence[Sample]],
-    outdoor: Sequence[Sample],
-    fuels: Mapping[FuelInput, Sequence[Sample]],
-) -> dict[date, _Day]:
-    """One row per local day: degree-hours, fuel per source, and its weight.
-
-    A day counts only with `MIN_HOURS` hours where the inside, the outside
-    and every meter all have a value; its degree-hours and fuel scale up to
-    24 hours. `heating_days` picks the ones the fit uses.
-    """
-    outside = _by_hour(outdoor)
-    rooms = {entity: (_by_hour(indoor.get(entity, ())), weight) for entity, weight in inputs.indoor}
-    meters = {fuel: _by_hour(samples) for fuel, samples in fuels.items()}
-    days: dict[date, _Day] = {}
-    for hour, out in sorted(outside.items()):
-        readings = [
-            (by_hour[hour], weight) for by_hour, weight in rooms.values() if hour in by_hour
-        ]
-        if not readings or any(hour not in by_hour for by_hour in meters.values()):
-            continue
-        volume = sum(weight for _, weight in readings)
-        inside = sum(s.value * weight for s, weight in readings) / volume
-        day = days.setdefault(_local_day(hour), _Day())
-        day.hours += 1
-        day.degree_hours += inside - out.value
-        day.outside += out.value
-        day.inside += inside
-        used = [out, *(s for s, _ in readings)]
-        for fuel, by_hour in meters.items():
-            sample = by_hour[hour]
-            day.fuel[fuel.source] += max(0.0, sample.value) * fuel.per_hour
-            used.append(sample)
-        day.weight = min(day.weight, *(s.weight for s in used))
-        day.trusted = day.trusted and all(s.trusted for s in used)
-    complete: dict[date, _Day] = {}
-    for when, day in days.items():
-        if day.hours < MIN_HOURS:
-            continue
-        scale = 24 / day.hours
-        day.degree_hours *= scale
-        day.outside /= day.hours
-        day.inside /= day.hours
-        for source in day.fuel:
-            day.fuel[source] *= scale
-        complete[when] = day
-    return complete
-
-
-def heating_days(days: Mapping[date, _Day]) -> dict[date, _Day]:
-    """The days the fit uses: cold enough that the house was heated and no
-    AC can have cooled, and with some weight."""
-    return {
-        when: day
-        for when, day in days.items()
-        if day.outside < MAX_OUTSIDE and day.degree_hours / 24 >= MIN_DIFFERENCE and day.weight > 0
-    }
-
-
-def recent_days(days: Mapping[date, _Day], count: int = RECENT_DAYS) -> list[DaySummary]:
-    return [
-        DaySummary(when, day.outside, day.inside, day.degree_hours, dict(day.fuel))
-        for when, day in sorted(days.items())[-count:]
-    ]
-
-
-# -- The fit ---------------------------------------------------------------------
-
-
-def _solve(matrix: list[list[float]], vector: list[float]) -> list[float] | None:
-    """Gaussian elimination with partial pivoting; None if singular."""
-    size = len(vector)
-    rows = [row[:] + [value] for row, value in zip(matrix, vector, strict=True)]
-    for col in range(size):
-        pivot = max(range(col, size), key=lambda r: abs(rows[r][col]))
-        if abs(rows[pivot][col]) < 1e-9:
+    def house_price(self, key: str, fuel_price: float | None) -> float | None:
+        """Euros per degree-hour of the whole house from one channel: the
+        volume-weighted average of the rooms it reaches, scaled to the
+        house."""
+        total = spent = 0.0
+        for room_id, fits in self.rooms.items():
+            fit = fits.get(BY_KEY[key].direction)
+            price = fit.price(key, fuel_price) if fit else None
+            if price is None:
+                continue
+            spent += price
+            total += self.volumes.get(room_id, 1.0)
+        if not total or not self.house_volume:
             return None
-        rows[col], rows[pivot] = rows[pivot], rows[col]
-        for r in range(size):
-            if r != col:
-                factor = rows[r][col] / rows[col][col]
-                for c in range(col, size + 1):
-                    rows[r][c] -= factor * rows[col][c]
-    return [rows[i][size] / rows[i][i] for i in range(size)]
+        return spent / total * self.house_volume
+
+    def house_measured(self, key: str) -> float:
+        total = share = 0.0
+        for room_id, fits in self.rooms.items():
+            fit = fits.get(BY_KEY[key].direction)
+            if fit is None or key not in fit.measured:
+                continue
+            volume = self.volumes.get(room_id, 1.0)
+            total += volume
+            share += volume * fit.measured[key]
+        return share / total if total else 0.0
 
 
-def fit_yield(days: Mapping[date, _Day], sources: Sequence[str]) -> HeatYield:
-    """Weighted least squares of degree-hours on each source's fuel."""
-    result = HeatYield(updated=dt_util.utcnow())
-    result.days = sum(d.weight for d in days.values())
-    result.trusted_days = sum(1 for d in days.values() if d.trusted)
-    result.days_used = {
-        source: sum(d.weight for d in days.values() if d.fuel.get(source, 0) > 0)
-        for source in sources
-    }
-    if result.days < MIN_DAYS:
-        result.reason = f"{result.days:.1f} of {MIN_DAYS:.0f} heating days so far"
-        return result
-    # Only sources with enough days of use; the rest stay unmeasured.
-    measured = [s for s in sources if result.days_used[s] >= MIN_DAYS_USED]
-    if not measured:
-        result.reason = "no source has been used on enough days yet"
-        return result
-    columns = [*measured, None]  # None: the free gains
-    size = len(columns)
-    matrix = [[0.0] * size for _ in range(size)]
-    vector = [0.0] * size
-    for day in days.values():
-        x = [day.fuel.get(s, 0.0) if s else 1.0 for s in columns]
-        for i in range(size):
-            vector[i] += day.weight * x[i] * day.degree_hours
-            for j in range(size):
-                matrix[i][j] += day.weight * x[i] * x[j]
-    solution = _solve(matrix, vector)
-    if solution is None:
-        result.reason = "the sources were always used together; they can't be told apart yet"
-        return result
-    result.free = solution[-1]
-    for source, value in zip(measured, solution, strict=False):
-        if value > 0:
-            result.per_unit[source] = value
-    if missing := [s for s in measured if s not in result.per_unit]:
-        result.reason = f"no sensible result yet for {', '.join(missing)}"
+def aggregate(result: HeatYield) -> None:
+    """Fill in the house figures from the rooms."""
+    for key in (f"{SOURCE_BOILER}_{DIRECTION_HEAT}", f"{SOURCE_AC}_{DIRECTION_HEAT}"):
+        source = BY_KEY[key].source
+        price = result.house_price(key, 1.0)
+        if price:
+            result.per_unit[source] = 1.0 / price
+            result.measured[source] = result.house_measured(key)
+    free = total = 0.0
+    for room_id, fits in result.rooms.items():
+        if (fit := fits.get(DIRECTION_HEAT)) is None:
+            continue
+        volume = result.volumes.get(room_id, 1.0)
+        free += volume * fit.free / fit.own
+        total += volume
+    result.free = free / total if total else 0.0
+
+
+def prior_yield(inputs: HeatInputs | None) -> HeatYield | None:
+    """The house before anything is measured: every room on its estimates."""
+    if inputs is None:
+        return None
+    result = HeatYield(reason=REASON_NO_DAYS, house_volume=inputs.house_volume)
+    for room in inputs.rooms:
+        result.volumes[room.room_id] = room.volume
+        result.rooms[room.room_id] = {
+            direction: inputs.prior(room, direction) for direction in DIRECTIONS
+        }
+    aggregate(result)
     return result
+
+
+def house_days(
+    inputs: HeatInputs, days_by_room: Mapping[str, Mapping[date, RoomDay]]
+) -> list[DaySummary]:
+    """The house's recent days, from its rooms', for the overview page."""
+    merged: dict[date, list[tuple[float, RoomDay]]] = defaultdict(list)
+    volumes = {r.room_id: r.volume for r in inputs.rooms}
+    for room_id, days in days_by_room.items():
+        for when, day in days.items():
+            merged[when].append((volumes.get(room_id, 1.0), day))
+    summaries: list[DaySummary] = []
+    for when in sorted(merged)[-RECENT_DAYS:]:
+        rows = merged[when]
+        volume = sum(v for v, _ in rows)
+        inside = sum(v * d.inside for v, d in rows) / volume
+        outside = sum(v * d.outside for v, d in rows) / volume
+        fuel: dict[str, float] = defaultdict(float)
+        for _, d in rows:
+            for key, amount in d.fuel.items():
+                fuel[BY_KEY[key].source] += amount
+        summaries.append(DaySummary(when, outside, inside, (inside - outside) * 24, dict(fuel)))
+    return summaries
 
 
 async def async_measure(
@@ -316,20 +604,41 @@ async def async_measure(
     now: datetime | None = None,
     reader: HourlyReader | None = None,
 ) -> HeatYield:
-    """Read the history (through `history.async_series`) and fit it."""
+    """Read the history (through `history.async_series`) and fit every room."""
+    now = now or dt_util.now()
 
     async def series(request: SeriesRequest) -> list[Sample]:
         return await async_series(hass, policy, request, LOOKBACK, now=now, reader=reader)
 
-    indoor = {
-        entity: await series(SeriesRequest(entity)) for entity, _ in inputs.indoor
+    outdoor = await series(inputs.outdoor) if inputs.outdoor else []
+    entities = {r.temperature for r in inputs.rooms if r.temperature} | {
+        e for r in inputs.rooms for n in r.neighbours for e, _ in n.members if e
     }
-    outdoor = await series(SeriesRequest(inputs.outdoor, substitutes=inputs.outdoor_substitutes))
-    fuels = {
-        fuel: await series(SeriesRequest(fuel.entity_id, fuel.statistic)) for fuel in inputs.fuels
-    }
-    # Several meters for one source (two outdoor units) add up per day.
-    days = daily_totals(inputs, indoor, outdoor, fuels)
-    result = fit_yield(heating_days(days), inputs.sources)
-    result.recent = recent_days(days)
+    temperatures = {e: await series(SeriesRequest(e)) for e in sorted(entities)}
+
+    def estimate(trusted: float) -> float:
+        return policy.estimate_days(WARMTH_ESTIMATE, now, trusted_days=trusted, enough_days=ENOUGH_DAYS)
+
+    result = HeatYield(updated=dt_util.utcnow(), house_volume=inputs.house_volume)
+    days_by_room: dict[str, dict[date, RoomDay]] = {}
+    for room in inputs.rooms:
+        meters = {c.key: await series(c.request) for c in room.channels}
+        days = room_days(room, temperatures, outdoor, meters)
+        days_by_room[room.room_id] = days
+        result.volumes[room.room_id] = room.volume
+        result.rooms[room.room_id] = {
+            direction: fit_room(direction_days(days, direction), inputs.prior(room, direction), estimate)
+            for direction in DIRECTIONS
+        }
+    heating = [fits[DIRECTION_HEAT] for fits in result.rooms.values()]
+    result.days = max((f.days for f in heating), default=0.0)
+    result.trusted_days = max((f.trusted_days for f in heating), default=0)
+    for fit in heating:
+        for key, used in fit.days_used.items():
+            source = BY_KEY[key].source
+            result.days_used[source] = max(result.days_used.get(source, 0.0), used)
+    if not result.days:
+        result.reason = REASON_NO_DAYS
+    result.recent = house_days(inputs, days_by_room)
+    aggregate(result)
     return result

@@ -65,12 +65,13 @@ from .auto_level import level as auto_level
 from .cost import (
     ac_cost_ratio,
     cheapest,
-    heat_prices,
-    measured_heat_prices,
+    fuel_prices,
     prefers_gas,
     room_radiator_base,
+    warmth_prices,
 )
-from .heat_yield import HeatYield, async_measure, heat_inputs
+from .heat_yield import HeatYield, async_measure, heat_inputs, prior_yield
+from .meters import RoomMeters
 from .history import TrustPolicy
 from .night import quiet_ac_waits, valve_settings
 from .projection import Forecast, async_forecast
@@ -249,9 +250,14 @@ class CozyNomicsCoordinator:
         self._config = config
         self._unsub_timer = None
         self._unsub_learning = None
-        # What each heat source really delivers per unit of fuel, measured
-        # from the house's meters (heat_yield.py); None until measured.
+        # What each heat channel delivers per unit of fuel in every room,
+        # measured from the meters (heat_yield.py); the starting estimates
+        # until then, None without a room to measure.
         self.heat_yield: HeatYield | None = None
+        # Each room's own fuel meters (meters.py).
+        self.meters = RoomMeters(hass)
+        # Each room's AC heat cost as a share of its gas heat, and the basis.
+        self.room_cost_ratios: dict[str, tuple[float | None, str]] = {}
         # The AC's heat cost as a share of the boiler's over the coming day,
         # and the radiator base that follows from it (cost.py).
         self.ac_cost_ratio: float | None = None
@@ -305,6 +311,7 @@ class CozyNomicsCoordinator:
         await self._drivers.async_load()
         await self.radiator_advice.async_load()
         await self.tuning.async_load()
+        await self.meters.async_load()
 
     def add_listener(self, callback_fn) -> None:
         self._listeners.append(callback_fn)
@@ -345,11 +352,12 @@ class CozyNomicsCoordinator:
         boiler = with_room_overrides(self._config.data.get("boiler", {}), room)
         return float(boiler.get("valve_min_opening") or 20)
 
-    def _cost_reason(self) -> str:
+    def _cost_reason(self, room_id: str | None = None) -> str:
         """Why the radiator base is what it is, for a room's reasoning."""
-        if self.ac_cost_ratio is None:
+        ratio, basis = self.room_cost_ratios.get(room_id or "", (self.ac_cost_ratio, self.ac_cost_basis))
+        if ratio is None:
             return " (no prices to weigh)"
-        return f" (AC heat costs {self.ac_cost_ratio:.0%} of gas heat, {self.ac_cost_basis})"
+        return f" (AC heat costs {ratio:.0%} of gas heat here, {basis})"
 
     async def _async_learn(self, _now: datetime | None, *, delay: float = 0) -> None:
         """Measure what each heat source delivers per unit of fuel."""
@@ -364,7 +372,8 @@ class CozyNomicsCoordinator:
             _LOGGER.exception("Reading the weather forecast failed")
         inputs = heat_inputs(config)
         if inputs is None:
-            self.heat_yield = None
+            self.heat_yield = prior_yield(heat_inputs(config, measuring=False))
+            self._notify_listeners()
             return
         try:
             self.heat_yield = await async_measure(
@@ -774,6 +783,17 @@ class CozyNomicsCoordinator:
             self.boiler_status.firing,
             notify_services=config.get("general", {}).get("notify_services") or [],
         )
+        try:
+            self.meters.update(
+                config,
+                manual_settings={
+                    room_id: advice.setting / 100
+                    for room_id, advice in self.radiator_advice.rooms.items()
+                },
+                boiler_firing=self.boiler_status.firing,
+            )
+        except Exception:  # metering must never stop heating
+            _LOGGER.exception("Updating the room meters failed")
         self._notify_listeners()
 
     def _check_heating(self, config: dict, decisions: list[RoomDecision]) -> None:
@@ -897,9 +917,13 @@ class CozyNomicsCoordinator:
         # AC only: no room uses the boiler, unless it's too cold (below).
         self._can_use_boiler = can_use_boiler and house != HEAT_SOURCE_AC_ONLY
         floor = general.get("heat_source_floor")
-        # What a kWh of heat costs from each source now (cost.py).
-        prices = heat_prices(hass, general)
-        measured = measured_heat_prices(hass, general, self.heat_yield)
+        # What each fuel costs now; per room, that per degree-hour (cost.py).
+        prices = fuel_prices(hass, general)
+        if self.heat_yield is None or set(self.heat_yield.rooms) != {
+            r["id"] for r in config.get("rooms", [])
+        }:
+            # Not measured yet, or the rooms changed: the starting estimates.
+            self.heat_yield = prior_yield(heat_inputs(config, measuring=False))
         # The radiator base under a heating AC follows the price gap over
         # the coming day (cost.radiator_base).
         self.ac_cost_ratio, self.ac_cost_basis = ac_cost_ratio(hass, general, self.heat_yield)
@@ -907,7 +931,7 @@ class CozyNomicsCoordinator:
         self.radiator_base = room_radiator_base(
             self.ac_cost_ratio, self.tuning.value, self._min_opening({})
         )
-        gas_first = prefers_gas(self.ac_cost_ratio)
+        self.room_cost_ratios = {}
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
@@ -1167,9 +1191,16 @@ class CozyNomicsCoordinator:
                     if quiet:
                         # Quiet night: the outdoor unit stays off (night.py).
                         ac_ok = False
+                    # This room's own euros per degree-hour (cost.py).
+                    room_prices = warmth_prices(prices, self.heat_yield, room_id)
+                    room_ratio, room_basis = ac_cost_ratio(hass, general, self.heat_yield, room_id)
+                    if room_ratio is None:
+                        room_ratio, room_basis = self.ac_cost_ratio, self.ac_cost_basis
+                    self.room_cost_ratios[room_id] = (room_ratio, room_basis)
+                    gas_first = prefers_gas(room_ratio)
                     base = capped_opening(
                         room_radiator_base(
-                            self.ac_cost_ratio,
+                            room_ratio,
                             lambda key: self.tuning.value(key, room_id),
                             self._min_opening(room),
                         ),
@@ -1189,7 +1220,7 @@ class CozyNomicsCoordinator:
                     if (
                         has_heater
                         and len(candidates) > 1
-                        and cheapest(prices, candidates, measured) == SOURCE_HEATER
+                        and cheapest(room_prices, candidates) == SOURCE_HEATER
                     ):
                         # Cheap (or negative) electricity: resistive heat wins.
                         decision.source = SOURCE_HEATER
@@ -1198,7 +1229,7 @@ class CozyNomicsCoordinator:
                         # Gas heat, with radiator warmth valued as the person
                         # set it, costs no more than the AC's: radiators only.
                         decision.source = SOURCE_BOILER
-                        decision.note = "heat comes from the radiator" + self._cost_reason()
+                        decision.note = "heat comes from the radiator" + self._cost_reason(room_id)
                     elif ac_ok and decision.radiator_entities and room_can_use_boiler and base > 0:
                         # Radiator heat lingers and feels better; the AC is
                         # cheaper and fast. The valve gives a base, the AC
@@ -1207,7 +1238,7 @@ class CozyNomicsCoordinator:
                         decision.radiator_assist = float(base)
                         decision.note = (
                             f"the AC heats to the target, the radiator adds a {base:.0f}% base"
-                            + self._cost_reason()
+                            + self._cost_reason(room_id)
                         )
                     elif ac_ok:
                         decision.source = SOURCE_AC
@@ -1216,7 +1247,7 @@ class CozyNomicsCoordinator:
                             if radiator_wired and not room_can_use_boiler
                             else "heat comes from the AC, the cheapest source here"
                             if not has_radiator
-                            or cheapest(prices, [SOURCE_AC, SOURCE_BOILER], measured) != SOURCE_BOILER
+                            or cheapest(room_prices, [SOURCE_AC, SOURCE_BOILER]) != SOURCE_BOILER
                             else "heat comes from the AC"
                         )
                     elif has_radiator:

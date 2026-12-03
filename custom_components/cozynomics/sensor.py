@@ -21,7 +21,13 @@ from homeassistant.components.sensor import (
     SensorEntity,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfEnergy,
+    UnitOfTemperature,
+    UnitOfVolume,
+)
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -44,7 +50,9 @@ from .const import (
     STATUS_WINDOW_OPEN,
 )
 from .coordinator import BoilerStatus, CozyNomicsCoordinator, RoomDecision
-from .cost import heat_prices, measured_heat_prices
+from .channels import FUEL_GAS, Channel, meter_entity_id, room_channels, unit_groups
+from .cost import fuel_prices
+from .projection import warmth_overview
 from .history import TrustPolicy
 from .roomtemp import reading, room_max_age, room_sources, room_temperature
 
@@ -315,9 +323,9 @@ class CozyNomicsRoomTemperatureSensor(SensorEntity):
 
 
 class CozyNomicsHeatCostSensor(SensorEntity):
-    """What the AC's heat costs next to the boiler's, in %: measured from
-    the house's own meters once there is enough data (heat_yield.py), the
-    fixed estimates until then. Below 100 % the AC is cheaper."""
+    """What the AC's heat costs next to the boiler's, in %: from the euros
+    per degree-hour of the house's rooms (heat_yield.py, cost.py), the
+    starting estimates until measured. Below 100 % the AC is cheaper."""
 
     _attr_has_entity_name = True
     _attr_name = "AC heat cost vs gas"
@@ -337,8 +345,6 @@ class CozyNomicsHeatCostSensor(SensorEntity):
         if self.hass is None:
             return
         heat_yield = coordinator.heat_yield
-        measured = measured_heat_prices(self.hass, general, heat_yield)
-        estimated = heat_prices(self.hass, general)
         ratio = coordinator.ac_cost_ratio
         # Over the coming day, as the radiator base uses it.
         self._attr_native_value = round(100 * ratio, 1) if ratio is not None else None
@@ -347,8 +353,13 @@ class CozyNomicsHeatCostSensor(SensorEntity):
             # The radiator opening under a heating AC that follows from the
             # coming day's prices (cost.radiator_base).
             "radiator_base": coordinator.radiator_base,
-            "estimated_per_kwh_heat": {k: _round(v, 4) for k, v in estimated.items()},
-            "measured_per_degree_hour": {k: round(v, 5) for k, v in measured.items()},
+            "per_degree_hour": warmth_overview(
+                heat_yield, fuel_prices(self.hass, general, outlook=True)
+            ),
+            "room_ratios": {
+                room_id: _round(room_ratio, 3)
+                for room_id, (room_ratio, _) in coordinator.room_cost_ratios.items()
+            },
         }
         if heat_yield is not None:
             attributes |= {
@@ -359,6 +370,12 @@ class CozyNomicsHeatCostSensor(SensorEntity):
                 "days_used": {k: round(v, 1) for k, v in heat_yield.days_used.items()},
                 "not_measured_because": heat_yield.reason,
                 "measured_at": heat_yield.updated.isoformat() if heat_yield.updated else None,
+                # How much of each neighbour's warmth reaches a room (heating).
+                "coupling": {
+                    room_id: {name: round(k, 2) for name, k in fits["heat"].coupling.items()}
+                    for room_id, fits in heat_yield.rooms.items()
+                    if "heat" in fits
+                },
             }
         self._attr_extra_state_attributes = attributes
         self.async_write_ha_state()
@@ -448,6 +465,50 @@ class CozyNomicsRadiatorSettingSensor(SensorEntity):
             self.async_write_ha_state()
 
 
+class CozyNomicsRoomMeterSensor(SensorEntity):
+    """The fuel one heat channel used for one room, as a growing total
+    (meters.py). Its long-term statistics are what the warmth fit reads."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coordinator: CozyNomicsCoordinator, room: dict, channel: Channel) -> None:
+        self._coordinator = coordinator
+        self._room_id = room["id"]
+        self._key = channel.key
+        gas = channel.fuel == FUEL_GAS
+        self.entity_id = meter_entity_id(DOMAIN, self._room_id, channel)
+        self._attr_unique_id = f"{DOMAIN}_meter_{self._room_id}_{channel.key}"
+        self._attr_name = f"{channel.label} {'gas' if gas else 'energy'}"
+        self._attr_device_class = SensorDeviceClass.GAS if gas else SensorDeviceClass.ENERGY
+        self._attr_native_unit_of_measurement = (
+            UnitOfVolume.CUBIC_METERS if gas else UnitOfEnergy.KILO_WATT_HOUR
+        )
+        self._attr_suggested_display_precision = 3 if gas else 2
+        self.update_room(room, write_state=False)
+
+    def update_room(self, room: dict, *, write_state: bool = True) -> None:
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, f"room_{self._room_id}")},
+            name=room.get("name") or "Room",
+            manufacturer=NAME,
+            model="Room",
+        )
+        if write_state and self.hass is not None:
+            self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> float:
+        return round(self._coordinator.meters.total(self._room_id, self._key), 4)
+
+    @callback
+    def refresh(self) -> None:
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+
 class _StatusSensorManager:
     """Keeps status-sensor entities in sync with the config, and their state
     in sync with the coordinator's latest decisions."""
@@ -465,6 +526,7 @@ class _StatusSensorManager:
         self._room_reasoning_entities: dict[str, CozyNomicsRoomReasoningSensor] = {}
         self._room_temperature_entities: dict[str, CozyNomicsRoomTemperatureSensor] = {}
         self._radiator_entities: dict[str, CozyNomicsRadiatorSettingSensor] = {}
+        self._meter_entities: dict[tuple[str, str], CozyNomicsRoomMeterSensor] = {}
         self._boiler_entity: CozyNomicsBoilerStatusSensor | None = None
         self._system_reasoning_entity: CozyNomicsSystemReasoningSensor | None = None
         self._learning_entity: CozyNomicsLearningProgressSensor | None = None
@@ -531,6 +593,26 @@ class _StatusSensorManager:
             self._radiator_entities[room_id] = radiator
             new_entities.append(radiator)
 
+        groups = unit_groups(config)
+        wanted_meters = {
+            (room_id, c.key): (room, c)
+            for room_id, room in wanted.items()
+            for c in room_channels(room, groups)
+        }
+        for meter_key in set(self._meter_entities) - set(wanted_meters):
+            stale_meter = self._meter_entities.pop(meter_key)
+            self._hass.async_create_task(
+                stale_meter.async_remove(force_remove=True),
+                f"cozynomics_remove_meter_{meter_key[0]}_{meter_key[1]}",
+            )
+        for meter_key, (room, c) in wanted_meters.items():
+            if (meter := self._meter_entities.get(meter_key)) is not None:
+                meter.update_room(room)
+                continue
+            meter = CozyNomicsRoomMeterSensor(self._coordinator, room, c)
+            self._meter_entities[meter_key] = meter
+            new_entities.append(meter)
+
         boiler_enabled = bool(config.get("boiler", {}).get("enabled"))
         if boiler_enabled and self._boiler_entity is None:
             self._boiler_entity = CozyNomicsBoilerStatusSensor()
@@ -567,6 +649,8 @@ class _StatusSensorManager:
             self._room_reasoning_entities[room_id].update_from_decision(decision)
         for radiator in self._radiator_entities.values():
             radiator.update_from_advisor()
+        for meter in self._meter_entities.values():
+            meter.refresh()
         if self._boiler_entity is not None:
             self._boiler_entity.update_from_status(self._coordinator.boiler_status)
         if self._system_reasoning_entity is not None:

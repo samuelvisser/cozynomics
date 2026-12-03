@@ -120,6 +120,22 @@
               "default_window_drop_min": "The drop must also be at least this big, so a sensor's rounding doesn't count as one.",
               "default_window_drop_max_minutes": "The pause ends when the temperature stops falling, or after this long."
             }
+          },
+          "estimates": {
+            "name": "Starting estimates",
+            "description": "What CozyNomics assumes each heat source gives before your meters have measured it. Every room starts from these and moves to what is measured, as the learning period goes on.",
+            "data": {
+              "warmth_start_boiler_heat": "Radiator heating, per m³ of gas",
+              "warmth_start_ac_heat": "AC heating, per kWh",
+              "warmth_start_ac_cool": "AC cooling, per kWh",
+              "warmth_start_heater_heat": "Electric heater, per kWh"
+            },
+            "data_description": {
+              "warmth_start_boiler_heat": "Degree-hours one m³ of gas warms the whole house by before CozyNomics has measured it. Empty: 44, a 90 % boiler in a house losing 200 W per °C.",
+              "warmth_start_ac_heat": "Degree-hours one kWh in the AC warms the whole house by before measured. Empty: 15, a COP of 3 in the same house.",
+              "warmth_start_ac_cool": "Degree-hours one kWh in the AC cools the whole house by before measured. Empty: 15.",
+              "warmth_start_heater_heat": "Degree-hours one kWh in an electric heater warms the whole house by before measured. Empty: 5."
+            }
           }
         }
       }
@@ -260,6 +276,22 @@
               "default_window_drop_min": "The drop must also be at least this big, so a sensor's rounding doesn't count as one.",
               "default_window_drop_max_minutes": "The pause ends when the temperature stops falling, or after this long."
             }
+          },
+          "estimates": {
+            "name": "Starting estimates",
+            "description": "What CozyNomics assumes each heat source gives before your meters have measured it. Every room starts from these and moves to what is measured, as the learning period goes on.",
+            "data": {
+              "warmth_start_boiler_heat": "Radiator heating, per m³ of gas",
+              "warmth_start_ac_heat": "AC heating, per kWh",
+              "warmth_start_ac_cool": "AC cooling, per kWh",
+              "warmth_start_heater_heat": "Electric heater, per kWh"
+            },
+            "data_description": {
+              "warmth_start_boiler_heat": "Degree-hours one m³ of gas warms the whole house by before CozyNomics has measured it. Empty: 44, a 90 % boiler in a house losing 200 W per °C.",
+              "warmth_start_ac_heat": "Degree-hours one kWh in the AC warms the whole house by before measured. Empty: 15, a COP of 3 in the same house.",
+              "warmth_start_ac_cool": "Degree-hours one kWh in the AC cools the whole house by before measured. Empty: 15.",
+              "warmth_start_heater_heat": "Degree-hours one kWh in an electric heater warms the whole house by before measured. Empty: 5."
+            }
           }
         }
       },
@@ -310,7 +342,8 @@
               "min_off_minutes": "Burner off for at least",
               "flow_refresh_seconds": "Rewrite the flow temperature every",
               "boiler_off_above": "Keep the boiler off above",
-              "away_setpoint": "Thermostat while away"
+              "away_setpoint": "Thermostat while away",
+              "other_radiator_volume": "Space heated by other radiators"
             },
             "data_description": {
               "standby_setpoint": "Thermostat setpoint only: what it is set to while no room needs boiler heat. Leave empty to return to the setpoint it had before CozyNomics raised it, so your own setting and schedule stay in charge.",
@@ -332,7 +365,8 @@
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "boiler_off_above": "For rooms with a manual radiator, which the boiler heats whether they need it or not. While such a room is warmer than this, CozyNomics doesn't ask the boiler for heat and rooms that still need heat use their AC. The boiler's own thermostat calling for its own room still fires it. Empty means no limit; rooms can set their own.",
-              "away_setpoint": "While the Away switch is on, the boiler's own thermostat is set to this, and back to its own setpoint when Away ends. Empty leaves it alone."
+              "away_setpoint": "While the Away switch is on, the boiler's own thermostat is set to this, and back to its own setpoint when Away ends. Empty leaves it alone.",
+              "other_radiator_volume": "Rooms CozyNomics doesn't know (a hallway, a kitchen) that radiators heat too, in m³. Their part of the gas isn't counted against your rooms."
             }
           }
         }
@@ -460,6 +494,21 @@
                 "override_window_hours": "A target set by hand this close before a schedule change also holds through the block after it. Empty follows the house setting.",
                 "heater_power": "All of this room's electric heaters together, from their labels. For the cost estimates; empty if unknown."
               }
+            },
+            "warmth": {
+              "name": "Warmth and neighbours",
+              "data": {
+                "neighbours": "Rooms beside it",
+                "neighbours_above_below": "Rooms above or below it",
+                "ac_energy_history_entity": "Older AC energy sensor",
+                "radiator_history": "Radiator before CozyNomics"
+              },
+              "data_description": {
+                "neighbours": "Rooms whose warmth reaches this one through a wall, a door or an open stairwell. CozyNomics learns how much from each. None (here and below): the rest of the house as a whole.",
+                "neighbours_above_below": "Rooms right above or below this one. A floor or ceiling is assumed to pass very little warmth until measuring shows otherwise.",
+                "ac_energy_history_entity": "A sensor that measured this room's AC energy before CozyNomics did, so its older days count.",
+                "radiator_history": "What the radiator did before CozyNomics measured it: unknown (older days don't count), off (it used no gas), or on (its share of the gas by volume)."
+              }
             }
           }
         }
@@ -558,6 +607,13 @@
       "options": {
         "standby": "Frost standby",
         "off": "Off"
+      }
+    },
+    "radiator_history": {
+      "options": {
+        "unknown": "Unknown",
+        "off": "Off",
+        "on": "On"
       }
     }
   },

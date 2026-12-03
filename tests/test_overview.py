@@ -72,12 +72,19 @@ async def test_overview_leads_with_costs(hass: HomeAssistant) -> None:
         electricity_price_source="static", electricity_static_price=0.30,
         gas_price_source="static", gas_static_price=1.40,
     )
+    from custom_components.cozynomics.heat_yield import RoomFit, aggregate
+
+    measured = {"boiler_heat": 1.0, "ac_heat": 1.0}
     coordinator.heat_yield = HeatYield(
-        per_unit={"boiler": 44.0, "ac": 15.0},
-        free=40.0,
         days=20,
         recent=[DaySummary(date(2026, 12, 1), 4.0, 20.0, 384.0, {"boiler": 5.0, "ac": 6.0})],
+        rooms={"room": {"heat": RoomFit(
+            "heat", per_unit={"boiler_heat": 44.0, "ac_heat": 15.0}, free=40.0, measured=measured
+        )}},
+        volumes={"room": 1.0},
+        house_volume=1.0,
     )
+    aggregate(coordinator.heat_yield)
     coordinator.forecast = Forecast(outside=5.0, hours=24, fetched=dt_util.utcnow())
     _thermostat(hass, 21)
     _room_temp(hass, 19.0)
@@ -101,6 +108,10 @@ async def test_overview_leads_with_costs(hass: HomeAssistant) -> None:
     # (20 - 5) x 24 = 360 degree-hours, 40 of them free: 320 to buy.
     assert coming["degree_hours"] == 360
     assert coming["cost_if_only"] == {"boiler": round(320 / 44 * 1.40, 2), "ac": round(320 / 15 * 0.30, 2)}
+    house = costs["warmth_prices"]["house"]
+    assert house["boiler_heat"] == {"price": round(1.40 / 44, 4), "measured": 1.0}
+    assert house["ac_heat"] == {"price": round(0.30 / 15, 4), "measured": 1.0}
+    assert costs["warmth_prices"]["rooms"]["room"]["ac_heat"]["price"] == round(0.30 / 15, 4)
 
 
 async def test_the_forecast_comes_from_the_weather_entity(hass: HomeAssistant) -> None:

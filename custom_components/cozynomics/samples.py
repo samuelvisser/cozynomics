@@ -28,12 +28,17 @@ class SeriesRequest:
 
     `substitutes` are entities that may stand in for `entity_id` where it has
     no history at all, best first (a weather entity's temperature for an
-    outdoor sensor that did not exist yet). They only ever fill backfill.
+    outdoor sensor that did not exist yet), each value times
+    `substitute_scale` (a room's share of a house meter). `assumed` is a
+    value known to hold where nothing was measured (a radiator that was off:
+    0). Both only ever fill backfill.
     """
 
     entity_id: str
     statistic: Statistic = Statistic.MEAN
     substitutes: tuple[str, ...] = ()
+    substitute_scale: float = 1.0
+    assumed: float | None = None
 
 
 @dataclass(frozen=True, slots=True)

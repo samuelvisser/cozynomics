@@ -17,7 +17,8 @@ from custom_components.cozynomics.const import (
     OPT_GENERAL,
 )
 from custom_components.cozynomics.coordinator import CozyNomicsCoordinator
-from custom_components.cozynomics.cost import cheapest, heat_prices
+from custom_components.cozynomics.cost import cheapest, warmth_prices
+from custom_components.cozynomics.heat_yield import heat_inputs, prior_yield
 
 from .test_decision_loop import (
     AC,
@@ -173,11 +174,15 @@ async def test_a_heater_switched_on_by_hand_is_followed(
 
 
 def test_heat_prices() -> None:
-    from unittest.mock import MagicMock
-
-    prices = heat_prices(MagicMock(), _prices(0.30, gas=1.50))
-    assert prices["heater"] == pytest.approx(0.30)
-    assert prices["ac"] == pytest.approx(0.10)
-    assert prices["boiler"] == pytest.approx(1.50 / (9.77 * 0.9))
+    """On the starting estimates, a degree-hour from each source costs its
+    fuel over the textbook efficiency, the same in every room."""
+    config = {"rooms": [{"id": "room", "volume": 40.0, "radiator_entities": [VALVE], "heater_entities": [PLUG]}]}
+    start = prior_yield(heat_inputs(config, measuring=False))
+    prices = warmth_prices({"boiler": 1.50, "heater": 0.30, "ac": 0.30}, start, "room")
+    # 44 degree-hours of the house per m³ (9.77 kWh x 90 % / 0.2 kW per °C),
+    # 5 per kWh of resistive heat; the room has no AC.
+    assert prices["boiler"] == pytest.approx(1.50 / 44.0, rel=0.01)
+    assert prices["heater"] == pytest.approx(0.30 / 5.0, rel=0.01)
+    assert prices["ac"] is None
     assert cheapest(prices, ["boiler", "heater"]) == "boiler"
     assert cheapest({"ac": None, "heater": 0.1}, ["ac", "heater"]) is None

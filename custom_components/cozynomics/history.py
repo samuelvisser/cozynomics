@@ -25,7 +25,13 @@ from typing import Any
 from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
-from .backfill import async_backfill, backfill_weight, learning_progress
+from .backfill import (
+    StartingEstimate,
+    async_backfill,
+    backfill_weight,
+    estimate_days,
+    learning_progress,
+)
 from .const import DEFAULT_LEARNING_DAYS
 from .samples import HourlyReader, Sample, SeriesRequest, Statistic
 
@@ -97,6 +103,26 @@ class TrustPolicy:
         )
 
 
+    def estimate_days(
+        self,
+        estimate: StartingEstimate,
+        now: datetime | None = None,
+        *,
+        trusted_days: float | None = None,
+        enough_days: float | None = None,
+    ) -> float:
+        """How many days of measurements a starting estimate is still worth
+        (see `backfill.estimates`)."""
+        return estimate_days(
+            estimate,
+            now or dt_util.now(),
+            self.trusted_from,
+            self.learning_period,
+            trusted_days=trusted_days,
+            enough_days=enough_days,
+        )
+
+
 # -- Reading the recorder ------------------------------------------------------
 
 
@@ -105,9 +131,11 @@ def _floor_hour(moment: datetime) -> datetime:
 
 
 def _numeric(state: State) -> float | None:
+    # The recorder hands back LazyState rows, which have no `domain`.
+    domain = state.entity_id.partition(".")[0]
     raw = (
         state.attributes.get(attribute)
-        if (attribute := _VALUE_ATTRIBUTE.get(state.domain))
+        if (attribute := _VALUE_ATTRIBUTE.get(domain))
         else state.state
     )
     try:

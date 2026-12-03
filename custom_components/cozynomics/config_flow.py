@@ -27,6 +27,7 @@ from homeassistant.util import slugify
 from . import discovery, roomtemp
 from .config_model import room_id_for
 from .const import (
+    NEIGHBOUR_OPTIONS,
     BOILER_DEMAND_FLOW_SETPOINT,
     BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
@@ -41,6 +42,8 @@ from .const import (
     PRICE_SOURCE_NONE,
     PRICE_SOURCE_STATIC,
     PRICE_SOURCES,
+    RADIATOR_HISTORIES,
+    RADIATOR_HISTORY_UNKNOWN,
     ROOM_MODES,
     SUBENTRY_COMPRESSOR_GROUP,
     SUBENTRY_ROOM,
@@ -52,6 +55,9 @@ from .const import (
     VALVE_IDLE_STANDBY,
     VALVE_CONTROLS,
 )
+from homeassistant.helpers import selector
+
+from .channels import CHANNELS
 from .flow_fields import (
     AREAS,
     DATE,
@@ -90,6 +96,7 @@ GENERAL_SECTIONS = (
     Section("windows"),
     Section("night"),
     Section("history"),
+    Section("estimates"),
 )
 GENERAL_FIELDS: tuple[Field, ...] = (
     Field("outside_temp_entity", TEMPERATURE_SENSOR),
@@ -157,6 +164,12 @@ GENERAL_FIELDS: tuple[Field, ...] = (
     Field("data_trusted_from", DATE, section="history"),
     Field("learning_days", number(0, 1095, 1, "d"), section="history",
           default=DEFAULT_GENERAL["learning_days"]),
+    # Starting estimates, one per heat channel (channels.py); empty uses the
+    # textbook value shown in the description.
+    *(
+        Field(c.option, number(0.1, 1000, 0.1, f"°C·h/{c.unit}"), section="estimates")
+        for c in CHANNELS
+    ),
 )
 
 BOILER_SECTIONS = (Section("demand"), Section("telemetry"))
@@ -189,6 +202,7 @@ BOILER_FIELDS: tuple[Field, ...] = (
     Field("valve_max_opening_night", number(5, 100, 5, "%"), section="demand"),
     Field("valve_coast_minutes", number(0, 120, 5, "min"), section="demand",
           required=True, default=DEFAULT_BOILER["valve_coast_minutes"]),
+    Field("other_radiator_volume", number(0, 2000, 1, "m³"), section="demand"),
     Field("flow_entity", entity(["number", "input_number"]), section="demand"),
     Field("flow_setpoint", number(20, 90, 1, "°C"), section="demand", required=True,
           default=DEFAULT_BOILER["flow_setpoint"]),
@@ -401,7 +415,11 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("mode", choice(ROOM_MODES, "room_mode"), required=True, default=MODE_AUTO),
 )
 # The room's settings, on a step of their own (open, not tucked away).
-ROOM_SETTINGS_SECTIONS = (Section("size", collapsed=False), Section("advanced", collapsed=False))
+ROOM_SETTINGS_SECTIONS = (
+    Section("size", collapsed=False),
+    Section("advanced", collapsed=False),
+    Section("warmth", collapsed=False),
+)
 ROOM_SETTINGS_FIELDS: tuple[Field, ...] = (
     Field("floor_area", number(1, 500, 0.1, "m²"), section="size"),
     Field("ceiling_height", number(1, 10, 0.01, "m"), section="size"),
@@ -422,6 +440,9 @@ ROOM_SETTINGS_FIELDS: tuple[Field, ...] = (
           required=True, default=VALVE_IDLE_STANDBY),
     Field("boiler_off_above", number(10, 30, 0.5, "°C"), section="advanced"),
     Field("override_window_hours", number(0, 24, 0.25, "h"), section="advanced"),
+    Field("ac_energy_history_entity", entity("sensor", device_class="energy"), section="warmth"),
+    Field("radiator_history", choice(RADIATOR_HISTORIES, "radiator_history"), section="warmth",
+          required=True, default=RADIATOR_HISTORY_UNKNOWN),
 )
 
 # Which discovery role pre-fills which room field, and whether it takes
@@ -591,14 +612,40 @@ class RoomSubentryFlow(_SubentryFlow):
     ) -> SubentryFlowResult:
         """Room size and how the room behaves; empty fields follow the
         house settings."""
+        fields = self._settings_fields()
         if user_input is not None:
-            self._data.update(read_input(ROOM_SETTINGS_FIELDS, user_input))
+            values = read_input(fields, user_input)
+            for option in NEIGHBOUR_OPTIONS:
+                values[option] = values.get(option) or []
+            self._data.update(values)
             return self._finish_room()
         return self.async_show_form(
             step_id="settings",
-            data_schema=build_schema(ROOM_SETTINGS_FIELDS, self._data, ROOM_SETTINGS_SECTIONS),
+            data_schema=build_schema(fields, self._data, ROOM_SETTINGS_SECTIONS),
             description_placeholders={"room": self._data.get("name", "")},
         )
+
+    def _settings_fields(self) -> tuple[Field, ...]:
+        """The settings, with the other rooms to pick neighbours from."""
+        own = self._data.get("room_id")
+        others = [
+            selector.SelectOptionDict(value=room_id_for(sub), label=sub.title)
+            for sub in self._get_entry().subentries.values()
+            if sub.subentry_type == SUBENTRY_ROOM and room_id_for(sub) != own
+        ]
+        neighbours = tuple(
+            Field(
+                option,
+                selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=others, multiple=True, mode=selector.SelectSelectorMode.LIST
+                    )
+                ),
+                section="warmth",
+            )
+            for option in NEIGHBOUR_OPTIONS
+        )
+        return (*ROOM_SETTINGS_FIELDS, *neighbours)
 
     def _finish_room(self) -> SubentryFlowResult:
         if not self._data.get("room_id"):
