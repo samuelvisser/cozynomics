@@ -26,6 +26,13 @@ const esc = (value) =>
 const SOURCE_LABELS = { boiler: "Gas", ac: "AC" };
 // Categorical slots 1 and 2, light and dark (validated pair).
 const SOURCE_CLASS = { boiler: "s1", ac: "s2" };
+// Heat channels (channels.py), in the order they're shown.
+const CHANNEL_LABELS = {
+  boiler_heat: "Radiator heating",
+  ac_heat: "AC heating",
+  heater_heat: "Electric heater",
+  ac_cool: "AC cooling",
+};
 
 const money = (value, currency, digits = 2) => {
   if (value === null || value === undefined) return "–";
@@ -218,6 +225,7 @@ class CozyNomicsPanel extends HTMLElement {
         ${d.reason ? `<div class="reason">${esc(d.reason)}</div>` : ""}
         ${d.schedule_hold ? `<div class="reason">Target ${esc(d.schedule_hold)}</div>` : ""}
         ${d.problem ? `<div class="problem">${esc(d.problem)}</div>` : ""}
+        ${this._roomWarmth(room)}
         <details>
           <summary>Setup</summary>
           ${this._row("Thermostat", this._entity(room.thermostat_entity))}
@@ -229,6 +237,17 @@ class CozyNomicsPanel extends HTMLElement {
           ${this._row("Temperature", sources)}
         </details>
       </div>`;
+  }
+
+  _roomWarmth(room) {
+    const costs = this._data.costs;
+    const entries = costs?.warmth_prices?.rooms?.[room.id];
+    if (!entries) return "";
+    return `
+      <details class="warmth">
+        <summary>Cost per degree-hour</summary>
+        ${this._warmthPriceRows(entries, costs.currency)}
+      </details>`;
   }
 
   _boilerCard() {
@@ -281,12 +300,18 @@ class CozyNomicsPanel extends HTMLElement {
   _priceCard(c) {
     const pct = c.ratio === null || c.ratio === undefined ? null : Math.round(c.ratio * 100);
     const m = c.measured;
+    const house = c.warmth_prices?.house || {};
+    const learned = Math.round(
+      100 * Math.min(house.boiler_heat?.measured ?? 0, house.ac_heat?.measured ?? 0),
+    );
     const basis =
-      c.basis === "measured"
-        ? `Measured from ${Math.round(m.days)} heating days of your own meters`
-        : c.basis === "estimated"
-          ? "Estimated until enough is measured"
-          : "Set gas and electricity prices to compare";
+      c.basis === "unknown"
+        ? "Set gas and electricity prices to compare"
+        : learned >= 95
+          ? `Measured from ${Math.round(m.days)} heating days of your own meters`
+          : learned > 0
+            ? `${learned}% measured from your meters, the rest from the starting estimates`
+            : "Starting estimates, until your meters have measured enough";
     const verdict =
       pct === null ? "" : pct < 100 ? `AC heat is ${100 - pct}% cheaper` : pct > 100 ? `Gas heat is cheaper` : "Both cost the same";
     const base = c.radiator_base;
@@ -297,26 +322,25 @@ class CozyNomicsPanel extends HTMLElement {
         <div class="reason">${esc(pct === null ? "No prices to compare yet." : `What a unit of warmth from the AC costs, as a share of gas. ${verdict}.`)}</div>
         <div class="dim">${esc(basis)}</div>
         ${this._row("Radiator base", `<span>${esc(base ? `${Math.round(base)}% under a heating AC` : "Shut while the AC heats")}</span>`)}
-        ${this._warmthPriceRows(c)}
+        ${this._warmthPriceRows(house, c.currency)}
         ${this._row("Gas", `<span>${esc(money(c.prices.boiler, c.currency))} per m³</span>`)}
         ${this._row("Electricity", `<span>${esc(money(c.prices.ac, c.currency))} per kWh</span>`)}
       </div>`;
   }
 
-  // What a degree-hour of warmth (the house one degree above outside for
-  // an hour) costs from each source: measured from the meters, estimated
-  // from a measured source until a source has its own days.
-  _warmthPriceRows(c) {
-    const labels = { boiler: "Gas warmth", ac: "AC warmth" };
-    const prices = c.warmth_prices || {};
-    return Object.entries(labels)
-      .filter(([source]) => prices[source])
-      .map(([source, label]) => {
-        const w = prices[source];
+  // What a degree-hour (one degree above, or below, outside for an hour)
+  // costs from each heat channel: for the house, or for one room.
+  _warmthPriceRows(entries, currency) {
+    return Object.entries(CHANNEL_LABELS)
+      .filter(([key]) => entries && entries[key])
+      .map(([key, label]) => {
+        const w = entries[key];
+        const share = Math.round(100 * (w.measured || 0));
+        const how = share >= 95 ? "measured" : share > 0 ? `${share}% measured` : "estimate";
         const body =
           w.price === null || w.price === undefined
-            ? `<span class="dim">${esc(w.basis ? "No price set" : "Measured after a few heating days")}</span>`
-            : `<span>${esc(money(w.price, c.currency, 3))} per degree-hour</span><span class="dim">${esc(w.basis)}</span>`;
+            ? `<span class="dim">No price set</span>`
+            : `<span>${esc(money(w.price, currency, 3))} per degree-hour</span><span class="dim">${esc(how)}</span>`;
         return this._row(label, body);
       })
       .join("");

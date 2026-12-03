@@ -44,6 +44,7 @@ def _measured() -> HeatYield:
         per_unit={"boiler": 44.0, "ac": 15.0},
         free=48.0,
         recent=[DaySummary(date(2026, 12, 1), 5.0, 20.0, 360.0, {"boiler": 4.0, "ac": 10.0})],
+        measured={"boiler": 1.0, "ac": 1.0},
     )
 
 
@@ -89,13 +90,16 @@ def test_the_preview_shows_what_a_preference_costs() -> None:
 
 
 def test_until_measured_the_estimates_stand_in() -> None:
-    partly = HeatYield(per_unit={"boiler": 44.0}, recent=_measured().recent)
-    yields, free, basis = effective_yields(partly)
+    from custom_components.cozynomics.heat_yield import heat_inputs, prior_yield
+
+    start = prior_yield(heat_inputs({"rooms": ROOMS}, measuring=False))
+    start.recent = _measured().recent
+    yields, free, basis = effective_yields(start)
     assert basis == "estimated" and free == 0
-    # The house's meters scale the fixed efficiencies: 4 m³ x 8.79 + 10 kWh x 3 over 360.
-    per_degree_hour = (4 * 9.77 * 0.9 + 10 * 3) / 360
-    assert yields["boiler"] == pytest.approx(9.77 * 0.9 / per_degree_hour)
+    # The textbook: 44 degree-hours of the house per m³, 15 per kWh.
+    assert yields["boiler"] == pytest.approx(44.0, rel=0.01)
+    assert yields["ac"] == pytest.approx(15.0, rel=0.01)
     assert effective_yields(HeatYield()) is None
 
-    result = preview(MagicMock(), {"general": GENERAL, "rooms": ROOMS}, partly, None, {}, {})
+    result = preview(MagicMock(), {"general": GENERAL, "rooms": ROOMS}, start, None, {}, {})
     assert result == {"available": False, "reason": "no weather forecast yet"}

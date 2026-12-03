@@ -214,3 +214,14 @@ async def test_learning_progress_sensor(hass: HomeAssistant, config_entry: MockC
     assert float(state.state) == 100.0
     assert state.attributes["trusted_from"] == "2000-01-01"
     assert state.attributes["backfill_weight"] == 0.0
+
+
+def test_recorded_rows_without_a_domain_are_read() -> None:
+    """The recorder hands back LazyState rows, which have no `domain`."""
+    from types import SimpleNamespace
+
+    from custom_components.cozynomics.history import _numeric
+
+    row = SimpleNamespace(entity_id="weather.home", state="sunny", attributes={"temperature": 4.5})
+    assert _numeric(row) == 4.5
+    assert _numeric(SimpleNamespace(entity_id="sensor.t", state="19.5", attributes={})) == 19.5

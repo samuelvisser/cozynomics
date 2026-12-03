@@ -1,21 +1,16 @@
-"""What a kWh of heat costs from each source, right now.
+"""What a degree-hour of warmth costs, per room and heat channel.
 
-The groundwork for the cost model: every source turns a priced fuel into
-heat with some efficiency, and the cheapest heat wins.
+Everything CozyNomics weighs is in euros per degree-hour: what it costs to
+keep a room one degree warmer (or cooler) than the outside for an hour.
+Each room has its own figure per heat channel (channels.py), from what the
+house's meters measured it bought (heat_yield.py), starting from a textbook
+estimate until there's enough to go on:
 
-    boiler:  gas price / (kWh per m³ × boiler efficiency)
-    AC:      electricity price / COP
-    heater:  electricity price / 1   (resistive heating, a COP of 1)
+    € per degree-hour = fuel price / degree-hours one unit of fuel bought
 
-These efficiencies are fixed estimates, and only a fallback. Once the
-house's own meters have shown what each source really delivers
-(`heat_yield.py`), sources are compared on what their heat actually cost:
-
-    measured: fuel price / degree-hours that one unit of fuel bought
-
-Measured and estimated prices are in different units, so they are never
-mixed: a comparison uses measured prices only when every source in it has
-one. A source whose fuel has no price returns None: unknown, never "free".
+A room's sources are compared on its own figures; the house's figures are
+the rooms', weighted by volume. A channel whose fuel has no price is
+unknown, never "free".
 """
 
 from __future__ import annotations
@@ -27,7 +22,9 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
+from .channels import channel
 from .const import (
+    DIRECTION_HEAT,
     PRICE_SOURCE_ENTITY,
     PRICE_SOURCE_STATIC,
     SOURCE_AC,
@@ -36,11 +33,10 @@ from .const import (
 )
 from .heat_yield import HeatYield
 
-# Natural gas in the Netherlands (Groningen equivalent, 35.17 MJ/m³).
-GAS_KWH_PER_M3 = 9.77
-DEFAULT_BOILER_EFFICIENCY = 0.9
-DEFAULT_AC_COP = 3.0
-HEATER_COP = 1.0
+# Each heat source's fuel.
+FUEL = {SOURCE_BOILER: "gas", SOURCE_AC: "electricity", SOURCE_HEATER: "electricity"}
+# A figure counts as measured once at least this much of it is.
+MEASURED_FROM = 0.5
 
 
 def fuel_price(hass: HomeAssistant, general: dict[str, Any], fuel: str) -> float | None:
@@ -57,45 +53,50 @@ def fuel_price(hass: HomeAssistant, general: dict[str, Any], fuel: str) -> float
     return None
 
 
-def heat_prices(hass: HomeAssistant, general: dict[str, Any]) -> dict[str, float | None]:
-    """Price per kWh of heat for each source, None where unknown."""
-    gas = fuel_price(hass, general, "gas")
-    electricity = fuel_price(hass, general, "electricity")
+def fuel_prices(
+    hass: HomeAssistant, general: dict[str, Any], *, outlook: bool = False, now: datetime | None = None
+) -> dict[str, float | None]:
+    """Each source's fuel price: now, or averaged over the coming day."""
     return {
-        SOURCE_BOILER: gas / (GAS_KWH_PER_M3 * DEFAULT_BOILER_EFFICIENCY) if gas is not None else None,
-        SOURCE_AC: electricity / DEFAULT_AC_COP if electricity is not None else None,
-        SOURCE_HEATER: electricity / HEATER_COP if electricity is not None else None,
+        source: price_outlook(hass, general, fuel, now) if outlook else fuel_price(hass, general, fuel)
+        for source, fuel in FUEL.items()
     }
 
 
-_FUEL = {SOURCE_BOILER: "gas", SOURCE_AC: "electricity", SOURCE_HEATER: "electricity"}
+def warmth_prices(
+    prices: Mapping[str, float | None],
+    heat_yield: HeatYield | None,
+    room_id: str | None = None,
+    direction: str = DIRECTION_HEAT,
+) -> dict[str, float | None]:
+    """Euros per degree-hour from each source, for a room (its own figures)
+    or, without one, the house. `prices` are the fuels' prices by source."""
+    result: dict[str, float | None] = {}
+    fit = heat_yield.room(room_id, direction) if heat_yield and room_id else None
+    for source, price in prices.items():
+        if (c := channel(source, direction)) is None:
+            continue
+        if fit is not None:
+            result[source] = fit.price(c.key, price)
+        elif heat_yield is not None and room_id is None:
+            result[source] = heat_yield.house_price(c.key, price)
+        else:
+            result[source] = None
+    return result
 
 
-def measured_heat_prices(
-    hass: HomeAssistant, general: dict[str, Any], heat_yield: HeatYield | None
-) -> dict[str, float]:
-    """Price per degree-hour of warmth for each source with a measured yield
-    and a fuel price (see heat_yield.py)."""
-    if heat_yield is None:
-        return {}
-    prices: dict[str, float] = {}
-    for source, per_unit in heat_yield.per_unit.items():
-        fuel = _FUEL.get(source)
-        price = fuel_price(hass, general, fuel) if fuel else None
-        if price is not None and per_unit > 0:
-            prices[source] = price / per_unit
-    return prices
+def measured_share(heat_yield: HeatYield | None, source: str, room_id: str | None = None) -> float:
+    """How much of a source's heating figure is measured, 0 to 1."""
+    if heat_yield is None or (c := channel(source)) is None:
+        return 0.0
+    if room_id is None:
+        return heat_yield.house_measured(c.key)
+    fit = heat_yield.room(room_id)
+    return fit.measured.get(c.key, 0.0) if fit else 0.0
 
 
-def cheapest(
-    prices: dict[str, float | None],
-    sources: list[str],
-    measured: dict[str, float] | None = None,
-) -> str | None:
-    """The cheapest of `sources`, if every one of them has a price: on
-    measured prices when all of them have one, else on the estimates."""
-    if measured and sources and all(s in measured for s in sources):
-        return min((measured[s], s) for s in sources)[1]
+def cheapest(prices: Mapping[str, float | None], sources: list[str]) -> str | None:
+    """The cheapest of `sources`, if every one of them has a price."""
     known = [(prices.get(s), s) for s in sources]
     if not known or any(p is None for p, _ in known):
         return None
@@ -153,74 +154,23 @@ def price_outlook(
 
 
 def ac_cost_ratio(
-    hass: HomeAssistant, general: dict[str, Any], heat_yield: HeatYield | None
+    hass: HomeAssistant,
+    general: dict[str, Any],
+    heat_yield: HeatYield | None,
+    room_id: str | None = None,
 ) -> tuple[float | None, str]:
     """What the AC's heat costs over the coming day as a share of the
-    boiler's (0.5: half), and whether that is measured or estimated."""
-    gas = price_outlook(hass, general, "gas")
-    electricity = price_outlook(hass, general, "electricity")
-    if gas is None or electricity is None or gas <= 0:
+    boiler's (0.5: half), for a room or the house, and whether that is
+    measured or still mostly the starting estimate."""
+    prices = warmth_prices(fuel_prices(hass, general, outlook=True), heat_yield, room_id)
+    gas, ac = prices.get(SOURCE_BOILER), prices.get(SOURCE_AC)
+    if gas is None or ac is None or gas <= 0:
         return None, "unknown"
-    per_ac = heat_yield.get(SOURCE_AC) if heat_yield else None
-    per_gas = heat_yield.get(SOURCE_BOILER) if heat_yield else None
-    if per_ac and per_gas:
-        return (electricity / per_ac) / (gas / per_gas), "measured"
-    return (
-        (electricity / DEFAULT_AC_COP) / (gas / (GAS_KWH_PER_M3 * DEFAULT_BOILER_EFFICIENCY)),
-        "estimated",
+    learned = min(
+        measured_share(heat_yield, SOURCE_BOILER, room_id),
+        measured_share(heat_yield, SOURCE_AC, room_id),
     )
-
-
-# -- A degree-hour of warmth -------------------------------------------------------
-
-# What one unit of each fuel holds as heat, and each source's estimated
-# efficiency: only used to fill in a source the meters haven't measured yet.
-_KWH_PER_UNIT = {"gas": GAS_KWH_PER_M3, "electricity": 1.0}
-_DEFAULT_EFFICIENCY = {
-    SOURCE_BOILER: DEFAULT_BOILER_EFFICIENCY,
-    SOURCE_AC: DEFAULT_AC_COP,
-    SOURCE_HEATER: HEATER_COP,
-}
-
-
-def _estimated_heat(source: str) -> float:
-    """kWh of heat one unit of the source's fuel gives, by the estimates."""
-    return _KWH_PER_UNIT[_FUEL[source]] * _DEFAULT_EFFICIENCY[source]
-
-
-def warmth_prices(
-    fuel_prices: Mapping[str, float | None], heat_yield: HeatYield | None
-) -> dict[str, dict[str, Any]]:
-    """What a degree-hour of warmth costs from each source, for the sidebar.
-
-    A degree-hour is the house kept one degree above outside for an hour:
-    what the meters measure (heat_yield.py), with the boiler's efficiency,
-    the radiators and the house all in it. A measured source costs its fuel
-    price over the degree-hours a unit of fuel bought. A source not measured
-    yet is estimated from a measured one, scaled by the two sources'
-    estimated efficiencies; with nothing measured there is no price yet.
-
-    Each entry holds `price` (per degree-hour, None while unknown) and
-    `basis` ("measured", "estimated" or None).
-    """
-    per_unit = {s: v for s, v in (heat_yield.per_unit if heat_yield else {}).items() if v > 0}
-    # The measured source to estimate the others from: the best-known yield.
-    reference = max(per_unit, key=lambda s: (heat_yield.days_used.get(s, 0.0), s), default=None)
-    result: dict[str, dict[str, Any]] = {}
-    for source in _DEFAULT_EFFICIENCY:
-        if source in per_unit:
-            yield_, basis = per_unit[source], "measured"
-        elif reference is not None:
-            yield_ = per_unit[reference] * _estimated_heat(source) / _estimated_heat(reference)
-            basis = "estimated"
-        else:
-            yield_, basis = None, None
-        price = fuel_prices.get(source)
-        result[source] = {
-            "price": None if price is None or not yield_ else price / yield_,
-            "basis": basis,
-        }
-    return result
+    return ac / gas, "measured" if learned >= MEASURED_FROM else "estimated"
 
 
 # -- The radiator base under the AC -----------------------------------------------

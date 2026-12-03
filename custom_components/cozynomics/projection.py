@@ -19,23 +19,16 @@ from homeassistant.core import HomeAssistant
 from homeassistant.util import dt as dt_util
 
 from .const import SOURCE_AC, SOURCE_BOILER
-from .cost import (
-    DEFAULT_AC_COP,
-    DEFAULT_BOILER_EFFICIENCY,
-    GAS_KWH_PER_M3,
-    prefers_gas,
-    price_outlook,
-    room_radiator_base,
-    warmth_prices,
-)
+from .channels import CHANNELS
+from .cost import FUEL, prefers_gas, price_outlook, room_radiator_base
 from .config_model import with_room_overrides
-from .heat_yield import MIN_DIFFERENCE, DaySummary, HeatYield
+from .heat_yield import DaySummary, HeatYield
 from .tuning import resolve
 
 _LOGGER = logging.getLogger(__name__)
 
 # What each source's fuel is priced as.
-_FUEL = {SOURCE_BOILER: "gas", SOURCE_AC: "electricity"}
+_FUEL = FUEL
 # How many recent days set the inside temperature the coming day assumes.
 INSIDE_FROM_DAYS = 3
 
@@ -123,6 +116,40 @@ def coming_day(
     }
 
 
+def _round(value: float | None, digits: int = 4) -> float | None:
+    return None if value is None else round(value, digits)
+
+
+def warmth_overview(heat_yield: HeatYield | None, prices: dict[str, float | None]) -> dict[str, Any]:
+    """Euros per degree-hour per channel, for the house and every room,
+    with how much of each is measured (0 to 1)."""
+    if heat_yield is None:
+        return {"house": {}, "rooms": {}}
+    house: dict[str, Any] = {}
+    rooms: dict[str, dict[str, Any]] = {}
+    for c in CHANNELS:
+        price = prices.get(c.source)
+        reached = any(
+            (fit := fits.get(c.direction)) is not None and c.key in fit.per_unit
+            for fits in heat_yield.rooms.values()
+        )
+        if reached:
+            house[c.key] = {
+                "price": _round(heat_yield.house_price(c.key, price)),
+                "measured": round(heat_yield.house_measured(c.key), 2),
+            }
+        for room_id, fits in heat_yield.rooms.items():
+            fit = fits.get(c.direction)
+            if fit is None or c.key not in fit.per_unit:
+                continue
+            rooms.setdefault(room_id, {})[c.key] = {
+                "price": _round(fit.price(c.key, price)),
+                "measured": round(fit.measured.get(c.key, 0.0), 2),
+                "days": round(fit.days_used.get(c.key, 0.0), 1),
+            }
+    return {"house": house, "rooms": rooms}
+
+
 def cost_overview(
     hass: HomeAssistant,
     general: dict[str, Any],
@@ -150,10 +177,7 @@ def cost_overview(
         "basis": basis,
         "radiator_base": radiator_base,
         "prices": {k: v for k, v in prices.items()},
-        "warmth_prices": {
-            source: {**entry, "price": None if entry["price"] is None else round(entry["price"], 4)}
-            for source, entry in warmth_prices(prices, heat_yield).items()
-        },
+        "warmth_prices": warmth_overview(heat_yield, prices),
         "currency": hass.config.currency,
         "measured": {
             "per_unit": {k: round(v, 2) for k, v in (heat_yield.per_unit if heat_yield else {}).items()},
@@ -170,32 +194,14 @@ def cost_overview(
 
 # -- What-if: the coming day under other preferences -------------------------------
 
-# The fixed estimates, as heat (kWh) per unit of fuel.
-_ESTIMATED_HEAT = {
-    SOURCE_BOILER: GAS_KWH_PER_M3 * DEFAULT_BOILER_EFFICIENCY,
-    SOURCE_AC: DEFAULT_AC_COP,
-}
-
-
 def effective_yields(heat_yield: HeatYield | None) -> tuple[dict[str, float], float, str] | None:
-    """Degree-hours per unit of fuel for gas and the AC, the free
-    degree-hours a day, and whether they are measured. Until both are
-    measured, the fixed efficiencies stand in, scaled to this house by what
-    its meters used on the recent heating days."""
-    if heat_yield is None:
+    """The house's degree-hours per unit of fuel for gas and the AC, its
+    free degree-hours a day, and whether they are mostly measured."""
+    if heat_yield is None or not (SOURCE_BOILER in heat_yield.per_unit and SOURCE_AC in heat_yield.per_unit):
         return None
-    if SOURCE_BOILER in heat_yield.per_unit and SOURCE_AC in heat_yield.per_unit:
-        return dict(heat_yield.per_unit), heat_yield.free or 0.0, "measured"
-    heat = degree_hours = 0.0
-    for day in heat_yield.recent:
-        if day.degree_hours / 24 < MIN_DIFFERENCE:
-            continue
-        heat += sum(day.fuel.get(s, 0.0) * kwh for s, kwh in _ESTIMATED_HEAT.items())
-        degree_hours += day.degree_hours
-    if heat <= 0 or degree_hours <= 0:
-        return None
-    per_degree_hour = heat / degree_hours  # kWh of heat per degree-hour
-    return {s: kwh / per_degree_hour for s, kwh in _ESTIMATED_HEAT.items()}, 0.0, "estimated"
+    learned = min(heat_yield.measured.get(SOURCE_BOILER, 0.0), heat_yield.measured.get(SOURCE_AC, 0.0))
+    basis = "measured" if learned >= 0.5 else "estimated"
+    return dict(heat_yield.per_unit), heat_yield.free or 0.0, basis
 
 
 @dataclass(frozen=True, slots=True)

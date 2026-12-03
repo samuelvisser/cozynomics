@@ -379,41 +379,60 @@ AC uses its radiator; a room without radiators uses its AC.
 
 ### What heat really costs
 
-CozyNomics measures what each heat source buys this house, from its own
-meters, instead of trusting a boiler efficiency or an AC's COP from a label
-(`heat_yield.py`). For each heating-season day (mean outside temperature
-below 15 °C) it adds up the *degree-hours*: how much warmer the inside was
-than the outside, hour by hour. The heat a house needs is proportional to
-that, whichever source supplies it. A fit over the last 120 days then says
-how many degree-hours one m³ of heating gas and one kWh of AC electricity
-bought, with a constant for free heat from the sun, people and appliances:
+Everything CozyNomics weighs is in **euros per degree-hour**: what it costs
+to keep a room one degree warmer (or cooler) than the outside for an hour.
+Each room has its own figure for every *heat channel* it has (radiator
+heating, AC heating, AC cooling, electric heater; `channels.py`), because
+rooms differ a lot: a small room with a big radiator heats cheaply, a room
+with an outside wall doesn't.
 
-    degree-hours  ≈  a × m³ of gas  +  b × kWh of AC  +  c
+**Room meters** (`meters.py`). A house has one gas meter and one meter per AC
+outdoor unit, so CozyNomics keeps a meter per room and channel and splits the
+house's meters as they run: an outdoor unit's power over the indoor units
+that are heating or cooling at that moment, each rise of the heating gas
+meter over the radiators that were heating (by valve opening times room
+volume; a manual radiator at its advised setting). Radiators outside your
+rooms take their part too (**Space heated by other radiators**, boiler
+settings). The meters are sensors (`sensor.cozynomics_<room>_<channel>_energy`
+or `_gas`), so Home Assistant keeps their history.
 
-That includes everything real: the boiler's actual efficiency, the AC's
-actual COP at the weather it ran in, its standby power, heat lost from pipes.
-Whole days are compared, not hours, so warmth the radiator water and the
-walls give off after the boiler stops counts for the gas.
+**The fit** (`heat_yield.py`). For each room and day, the degree-hours (how
+much warmer the room was than outside, hour by hour) are explained by what
+each of its channels used, the warmth of its neighbours, and a constant for
+the sun, people and appliances:
 
-It needs the outside temperature, each room's temperature, the gas used for
-heating (**Gas used for heating** in the house settings, a Utility Meter
-tariff as below; empty uses the whole gas meter) and the power sensor of each
-AC outdoor unit (compressor groups). It reads history through `history.py`,
-so older data in Home Assistant helps at the start and fades out as the
-install's own builds up. A source is measured once it has been used on 7 of
-at least 14 heating days, and only if days with more of one source and less
-of the other exist; until then the fixed estimates stand in. Measured and
-estimated prices are never mixed in one comparison. The diagnostic sensor
-**AC heat cost vs gas** (`sensor.cozynomics_ac_heat_cost_vs_gas`) shows the
-AC's heat cost as a share of gas heat over the coming day, whether it's
-measured, how many days it rests on, and the radiator base it gives.
+    room degree-hours ≈ Σ a × fuel per channel + Σ k × neighbour degree-hours + c
 
-The sidebar's cost card also shows what a **degree-hour** of warmth costs
-from gas and from the AC: the house kept one degree above outside for an
-hour. That is what the meters measure, so the boiler's real efficiency, the
-radiators and the house are all in it. A source not measured yet is
-estimated from one that is (scaled by 90 % boiler vs COP 3); with nothing
-measured yet the rows wait for a few heating days.
+`a` is what one m³ of gas or one kWh bought this room: the boiler's real
+efficiency, the AC's real COP, the radiator's size, all in it. `k` is how much
+of a neighbouring room's warmth comes through: name a room's **Neighbouring
+rooms** in its settings, or leave it empty for the rest of the house as a
+whole; CozyNomics learns each pair. A sensor that reads a constant bit off
+ends up in `c`. Heating days are below 15 °C outside; cooling days (AC
+cooling, shown for information) from 18 °C. Whole days are compared, so
+warmth the radiator water gives off after the boiler stops counts for the gas.
+
+**Starting estimates.** Every channel starts from a textbook value (a 90 %
+boiler, an AC with a COP of 3, in a house losing 200 W per °C), settable as
+**Starting estimates** in the house settings, in degree-hours of the whole
+house per m³ or kWh. It counts as two weeks of measurements and fades out
+over the learning period, faster where measurements pile up, so a new install
+weighs its sources from day one and moves to what it measures. Sources that
+were always used together keep the estimates' split.
+
+**Older history.** A room's **Older AC energy sensor** (room settings) lets
+an AC energy sensor from before CozyNomics count. **Radiator before
+CozyNomics** says what the radiator did then: off (no gas, so those days
+measure the AC alone), on (its share of the heating gas by volume), or
+unknown (those days don't count for the room).
+
+A room's figure is its fuel price × the share of its warmth it pays for
+itself ÷ `a`. Each room decides on its own figures; the house figure is the
+rooms', weighted by volume. The sidebar shows the house figures on the cost
+card and each room's under **Cost per degree-hour**. The diagnostic sensor
+**AC heat cost vs gas** (`sensor.cozynomics_ac_heat_cost_vs_gas`) has the
+house ratio over the coming day, every room's, and the figures and
+neighbour couplings as attributes.
 
 ### Boiler guard
 
