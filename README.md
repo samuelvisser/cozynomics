@@ -354,6 +354,11 @@ measured once there is enough data (see *What heat really costs*). A room's
 Reasoning says which base it got and why. Valves that can't take a position
 are set 1 °C under the target instead. For AC only, set the room's mode.
 
+**Largest opening** (`valve_max_opening`, boiler settings, rooms can set
+their own) caps how far a room's valves open in normal use, for a radiator
+that gets too hot to sit next to (a bed, a cot). Full blast still opens them
+fully.
+
 When the AC can't heat (offline, or its outdoor unit is cooling for another
 room), the radiator heats the room on its own, as before. A room without an
 AC uses its radiator; a room without radiators uses its AC.

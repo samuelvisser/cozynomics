@@ -607,6 +607,15 @@ def test_valve_opening_curve() -> None:
     assert valve_opening(21, 21, boiler) == 20
     assert valve_opening(21, 21.3, boiler) == 20  # still held on heat in the band
 
+    # A room next to a bed: never more than 30 %, from 20 % up to it.
+    capped = {**boiler, "valve_max_opening": 30}
+    assert valve_opening(21, 19, capped) == 30
+    assert valve_opening(21, None, capped) == 30
+    assert valve_opening(21, 20.5, capped) == 25
+    assert valve_opening(21, 21, capped) == 20
+    # A cap under the smallest opening wins.
+    assert valve_opening(21, 21, {**boiler, "valve_max_opening": 10}) == 10
+
 
 async def test_valve_is_not_fed_its_own_reading(hass: HomeAssistant, services: Services) -> None:
     """A room measured only by its valve (a bathroom) must not echo the
@@ -694,6 +703,18 @@ async def test_ac_heats_with_a_radiator_base(hass: HomeAssistant, services: Serv
     ]
     assert coordinator.boiler_status.room_ids == ["room"]
     assert coordinator.boiler_status.firing is True
+
+
+async def test_a_room_caps_its_radiator(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(hass, valve_max_opening=20)
+
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "ac" and decision.radiator_assist == 20  # 30, capped
+    assert services.to("number.set_value", VALVE_OPENING)[-1]["value"] == 20.0
 
 
 async def test_the_radiator_base_follows_the_price_gap(

@@ -58,7 +58,7 @@ from .const import (
     SOURCE_HEATER,
 )
 from .decision import BoilerStatus, RoomDecision, float_state
-from .drivers import Drivers, boiler_available, target_data
+from .drivers import Drivers, boiler_available, capped_opening, target_data
 from .guard import BoilerGuard
 from .auto_level import DEFAULT_LEVEL
 from .auto_level import level as auto_level
@@ -1155,10 +1155,13 @@ class CozyNomicsCoordinator:
                     ac_ok = has_ac and self._group_supports(
                         decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
                     )
-                    base = room_radiator_base(
-                        self.ac_cost_ratio,
-                        lambda key: self.tuning.value(key, room_id),
-                        self._min_opening(room),
+                    base = capped_opening(
+                        room_radiator_base(
+                            self.ac_cost_ratio,
+                            lambda key: self.tuning.value(key, room_id),
+                            self._min_opening(room),
+                        ),
+                        with_room_overrides(config.get("boiler", {}), room),
                     )
                     candidates = [
                         source

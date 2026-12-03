@@ -200,8 +200,9 @@ class RoomShare:
     room_id: str
     share: float
     kind: str  # "both" (an AC and controlled radiators), "ac" or "radiator"
-    # The smallest useful opening of its valves (%).
+    # The smallest useful opening of its valves, and the largest (%).
     min_opening: float = 20.0
+    max_opening: float = 100.0
 
 
 def room_shares(
@@ -220,14 +221,20 @@ def room_shares(
             else None
         )
         if kind:
-            minimum = with_room_overrides(boiler or {}, room).get("valve_min_opening")
+            valves = with_room_overrides(boiler or {}, room)
             found.append(
-                (room["id"], float(room.get("volume") or 1.0), kind, float(minimum or 20))
+                (
+                    room["id"],
+                    float(room.get("volume") or 1.0),
+                    kind,
+                    float(valves.get("valve_min_opening") or 20),
+                    float(valves.get("valve_max_opening") or 100),
+                )
             )
-    total = sum(volume for _, volume, _, _ in found) or 1.0
+    total = sum(f[1] for f in found) or 1.0
     return [
-        RoomShare(room_id, volume / total, kind, minimum)
-        for room_id, volume, kind, minimum in found
+        RoomShare(room_id, volume / total, kind, minimum, maximum)
+        for room_id, volume, kind, minimum, maximum in found
     ]
 
 
@@ -262,14 +269,15 @@ def simulate(
         if room.kind == "radiator":
             gas_share += room.share
         elif room.kind == "both":
-            base = (
+            base = min(
+                room.max_opening,
                 100.0
                 if gas_first
                 else room_radiator_base(
                     ratio,
                     lambda key, room_id=room.room_id: resolve(tuning, key, room_id),
                     room.min_opening,
-                )
+                ),
             )
             bases[room.room_id] = base
             gas_share += room.share * base / 100

@@ -368,18 +368,30 @@ def valve_opening(target: float | None, current: float | None, boiler: dict[str,
     `valve_full_open_below` degrees under it, never less than
     `valve_min_opening` while the room calls (including the last bit of the
     comfort band above the target, where the decision loop still holds the
-    room on heat). Rounded to 5 % so small temperature wobbles don't make
+    room on heat), and never more than `valve_max_opening`. Rounded to 5 % so small temperature wobbles don't make
     the motor hunt. Without a reading, the valve opens fully.
     """
     if target is None:
         return 0.0
-    minimum = float(boiler.get("valve_min_opening", 20))
+    maximum = max_opening(boiler)
+    minimum = min(float(boiler.get("valve_min_opening", 20)), maximum)
     if current is None:
-        return 100.0
+        return maximum
     full_below = float(boiler.get("valve_full_open_below", 1.0)) or 1.0
     share = min(1.0, max(0.0, (target - current) / full_below))
-    opening = minimum + (100.0 - minimum) * share
-    return float(min(100, max(minimum, 5 * round(opening / 5))))
+    opening = minimum + (maximum - minimum) * share
+    return float(min(maximum, max(minimum, 5 * round(opening / 5))))
+
+
+def max_opening(boiler: dict[str, Any]) -> float:
+    """The most a room's valves open in normal operation (the room's own
+    `valve_max_opening`, else the boiler's); full blast ignores it."""
+    value = boiler.get("valve_max_opening")
+    return float(min(100.0, max(5.0, value))) if value is not None else 100.0
+
+
+def capped_opening(opening: float, boiler: dict[str, Any]) -> float:
+    return min(opening, max_opening(boiler))
 
 
 def _noisy_setpoint(
@@ -608,7 +620,7 @@ class Drivers:
             elif decision.full_blast == DIRECTION_HEAT:
                 opening = 100.0
             elif assist is not None:
-                opening = assist
+                opening = capped_opening(assist, room_boiler)
             else:
                 opening = valve_opening(decision.target, room_temp, room_boiler)
             room_wants_heat, room_opening = wants_heat, opening

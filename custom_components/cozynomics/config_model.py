@@ -214,6 +214,7 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "valve_standby_temp",
         "valve_full_open_below",
         "valve_min_opening",
+        "valve_max_opening",
         "valve_coast_minutes",
         "flow_setpoint",
         "min_on_minutes",
