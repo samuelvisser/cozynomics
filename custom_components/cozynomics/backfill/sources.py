@@ -100,11 +100,48 @@ class Assumed(BackfillSource):
         return values
 
 
+class UsualDifference(BackfillSource):
+    """The series estimated from an entity it moves with: that entity plus
+    their usual difference where both were measured. A room's temperature
+    before its sensor existed, from the outside temperature and how much
+    warmer than outside the room usually is (a bathroom with its window
+    open: hardly; a living room: a lot). Rough, so it counts for little."""
+
+    name = "usual difference"
+    quality = 0.3
+    # How far after the gap to look for hours where both were measured.
+    LOOK_AHEAD = timedelta(days=30)
+
+    async def fetch(self, reader, request, start, end):
+        if not request.relative_to:
+            return {}
+        later = end + self.LOOK_AHEAD
+        own = await _read(reader, request.entity_id, start, later, request.statistic)
+        other = await _read(reader, request.relative_to, start, later, request.statistic)
+        both = [own[h] - other[h] for h in own if h in other]
+        if not both:
+            return {}
+        difference = sum(both) / len(both)
+        return {
+            hour: value + difference
+            for hour, value in other.items()
+            if start <= hour < end and hour not in own
+        }
+
+
+async def _read(reader, entity_id, start, end, statistic) -> dict[datetime, float]:
+    """Statistics, with recorded states filling the hours they lack."""
+    values = dict(await reader.states(entity_id, start, end, statistic))
+    values.update(await reader.statistics(entity_id, start, end, statistic))
+    return values
+
+
 BACKFILL_SOURCES: tuple[BackfillSource, ...] = (
     LongTermStatistics(),
     RecordedStates(),
     Substitutes(),
     Assumed(),
+    UsualDifference(),
 )
 
 

@@ -409,8 +409,10 @@ of a neighbouring room's warmth comes through: name the **Rooms beside it**
 and the **Rooms above or below it** in a room's settings, or leave both empty
 for the rest of the house as a whole; CozyNomics learns each pair. Before
 measuring, rooms beside each other are assumed to give 30 % of a room's
-warmth between them, and a floor or ceiling only 2 % each. A sensor that reads a constant bit off
-ends up in `c`. Heating days are below 15 °C outside; cooling days (AC
+warmth between them, and a floor or ceiling only 2 % each. A neighbour
+whose sensor is newer than the room's history is backfilled as the outside
+temperature plus its usual difference, so the room keeps its older days. A
+sensor that reads a constant bit off ends up in `c`. Heating days are below 15 °C outside; cooling days (AC
 cooling, shown for information) from 18 °C. Whole days are compared, so
 warmth the radiator water gives off after the boiler stops counts for the gas.
 

@@ -230,3 +230,29 @@ def test_recorded_rows_without_a_domain_are_read() -> None:
 def test_a_sensor_without_recorded_states_has_no_hours() -> None:
     end = dt_util.utcnow()
     assert history.hourly_means([], end - timedelta(hours=3), end) == {}
+
+
+async def test_a_newer_room_sensor_is_estimated_from_the_outside(hass: HomeAssistant) -> None:
+    """Before a room sensor existed, it reads the outside plus the room's
+    usual difference: a cold bathroom stays cold, a living room stays warm."""
+    from custom_components.cozynomics.backfill.sources import UsualDifference
+
+    start = _local(2026, 11, 28)
+    outside = _hours(start, 24 * 6, 4.0)
+    bathroom = _hours(_local(2026, 12, 2), 24 * 2, 6.0)  # valve fitted on 2 Dec
+    reader = FakeReader(statistics={"sensor.outside": outside, "sensor.bathroom": bathroom})
+    policy = _policy()
+    request = SeriesRequest("sensor.bathroom", relative_to="sensor.outside")
+    samples = await history.async_series(
+        hass, policy, request, timedelta(days=5), now=_local(2026, 12, 3), reader=reader
+    )
+    older = [s for s in samples if s.start < policy.trusted_from]
+    assert older and {s.value for s in older} == {6.0}
+    assert {s.source for s in older} == {UsualDifference.name}
+    assert max(s.weight for s in older) < 0.5 * UsualDifference.quality + 1e-9
+    # Without an entity to move with, nothing is made up.
+    plain = await history.async_series(
+        hass, policy, SeriesRequest("sensor.bathroom"), timedelta(days=5),
+        now=_local(2026, 12, 3), reader=reader,
+    )
+    assert all(s.start >= policy.trusted_from for s in plain)
