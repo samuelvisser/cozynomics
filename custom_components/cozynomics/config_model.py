@@ -26,6 +26,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
+from .night import parse_time
 from .const import (
     VALVE_IDLE_MODES,
     VALVE_IDLE_STANDBY,
@@ -178,6 +179,9 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
             s.strip() for s in raw.get("notify_services") or [] if str(s).strip()
         )
     )
+    for key in ("night_start", "night_end"):
+        parsed = parse_time(raw.get(key)) if raw.get(key) is not None else parse_time(DEFAULT_GENERAL[key])
+        general[key] = parsed.isoformat() if parsed else None
     general["data_trusted_from"] = as_date(raw.get("data_trusted_from"))
     general["learning_days"] = as_int(raw.get("learning_days"), DEFAULT_GENERAL["learning_days"])
     return general
@@ -217,6 +221,7 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "valve_max_opening",
         "valve_coast_minutes",
         "flow_setpoint",
+        "night_flow_setpoint",
         "min_on_minutes",
         "min_off_minutes",
         "flow_refresh_seconds",

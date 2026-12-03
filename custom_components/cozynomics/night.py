@@ -1,0 +1,46 @@
+"""The house's night: one period, set in the general options, that anything
+can follow (the radiators' water temperature first).
+
+Night runs from `night_start` to `night_end` in local time and may cross
+midnight (23:00 to 08:00). Equal times mean no night.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, time
+from typing import Any
+
+from homeassistant.util import dt as dt_util
+
+
+def parse_time(value: Any) -> time | None:
+    """"23:00", "23:00:00" or a `time`; None when unreadable."""
+    if isinstance(value, time):
+        return value
+    if not value:
+        return None
+    try:
+        return time.fromisoformat(str(value))
+    except ValueError:
+        return None
+
+
+def is_night(general: dict[str, Any], now: datetime | None = None) -> bool:
+    start, end = parse_time(general.get("night_start")), parse_time(general.get("night_end"))
+    if start is None or end is None or start == end:
+        return False
+    moment = dt_util.as_local(now or dt_util.now()).time()
+    if start < end:
+        return start <= moment < end
+    return moment >= start or moment < end
+
+
+def flow_setpoint(
+    boiler: dict[str, Any], general: dict[str, Any], *, full_blast: bool, now: datetime | None = None
+) -> float:
+    """The water temperature to ask for: the night one at night (cooler
+    radiators to sleep next to), the day one otherwise and on full blast."""
+    night = boiler.get("night_flow_setpoint")
+    if night is not None and not full_blast and is_night(general, now):
+        return float(night)
+    return float(boiler["flow_setpoint"])
