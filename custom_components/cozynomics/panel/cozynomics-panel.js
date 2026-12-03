@@ -27,12 +27,17 @@ const SOURCE_LABELS = { boiler: "Gas", ac: "AC" };
 // Categorical slots 1 and 2, light and dark (validated pair).
 const SOURCE_CLASS = { boiler: "s1", ac: "s2" };
 
-const money = (value, currency) => {
+const money = (value, currency, digits = 2) => {
   if (value === null || value === undefined) return "–";
   try {
-    return new Intl.NumberFormat(undefined, { style: "currency", currency: currency || "EUR" }).format(value);
+    return new Intl.NumberFormat(undefined, {
+      style: "currency",
+      currency: currency || "EUR",
+      minimumFractionDigits: digits,
+      maximumFractionDigits: digits,
+    }).format(value);
   } catch (_err) {
-    return Number(value).toFixed(2);
+    return Number(value).toFixed(digits);
   }
 };
 
@@ -292,9 +297,30 @@ class CozyNomicsPanel extends HTMLElement {
         <div class="reason">${esc(pct === null ? "No prices to compare yet." : `What a unit of warmth from the AC costs, as a share of gas. ${verdict}.`)}</div>
         <div class="dim">${esc(basis)}</div>
         ${this._row("Radiator base", `<span>${esc(base ? `${Math.round(base)}% under a heating AC` : "Shut while the AC heats")}</span>`)}
+        ${this._heatPriceRows(c)}
         ${this._row("Gas", `<span>${esc(money(c.prices.boiler, c.currency))} per m³</span>`)}
         ${this._row("Electricity", `<span>${esc(money(c.prices.ac, c.currency))} per kWh</span>`)}
       </div>`;
+  }
+
+  // What a kWh of heat costs from each source: the fuel's price over how
+  // efficiently the source turns it into heat (estimated until measured).
+  _heatPriceRows(c) {
+    const labels = { boiler: "Gas heat", ac: "AC heat" };
+    return Object.entries(labels)
+      .filter(([source]) => c.heat_prices && c.heat_prices[source])
+      .map(([source, label]) => {
+        const h = c.heat_prices[source];
+        const how =
+          source === "boiler"
+            ? `boiler ${Math.round(h.efficiency * 100)} % efficient, assumed`
+            : `COP ${h.efficiency.toFixed(1)}, ${h.basis === "measured" ? "measured" : "estimated"}`;
+        return this._row(
+          label,
+          `<span>${esc(money(h.price, c.currency, 3))} per kWh of heat</span><span class="dim">${esc(how)}</span>`,
+        );
+      })
+      .join("");
   }
 
   _comingCard(c) {

@@ -23,6 +23,7 @@ from .cost import (
     DEFAULT_AC_COP,
     DEFAULT_BOILER_EFFICIENCY,
     GAS_KWH_PER_M3,
+    heat_per_kwh,
     prefers_gas,
     price_outlook,
     room_radiator_base,
@@ -149,6 +150,14 @@ def cost_overview(
         "basis": basis,
         "radiator_base": radiator_base,
         "prices": {k: v for k, v in prices.items()},
+        "heat_prices": {
+            source: {
+                **entry,
+                "price": None if entry["price"] is None else round(entry["price"], 4),
+                "efficiency": round(entry["efficiency"], 2),
+            }
+            for source, entry in heat_per_kwh(prices, heat_yield).items()
+        },
         "currency": hass.config.currency,
         "measured": {
             "per_unit": {k: round(v, 2) for k, v in (heat_yield.per_unit if heat_yield else {}).items()},
