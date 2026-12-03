@@ -72,6 +72,7 @@ from .cost import (
 )
 from .heat_yield import HeatYield, async_measure, heat_inputs
 from .history import TrustPolicy
+from .night import quiet_ac_waits
 from .projection import Forecast, async_forecast
 from .tuning import Tuning
 from .full_blast import MANUAL_MARGIN, RULE_BY_DIRECTION, RULES, FullBlast
@@ -94,6 +95,8 @@ LEARNING_STARTUP_DELAY = 300.0
 # Temporary states that end at the schedule (schedule.py).
 TEMP_AUTO_LEVEL = "auto_level"
 TEMP_FULL_BLAST = "full_blast"
+# How a room's reasoning names each source.
+_SOURCE_WORDS = {SOURCE_BOILER: "radiator", SOURCE_HEATER: "electric heater", SOURCE_AC: "AC"}
 
 
 def _available(hass: HomeAssistant, entity_id: str | None) -> bool:
@@ -1155,6 +1158,15 @@ class CozyNomicsCoordinator:
                     ac_ok = has_ac and self._group_supports(
                         decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction
                     )
+                    quiet = ac_ok and quiet_ac_waits(
+                        general,
+                        short=low - current,
+                        current=current,
+                        other_source=has_radiator or has_heater,
+                    )
+                    if quiet:
+                        # Quiet night: the outdoor unit stays off (night.py).
+                        ac_ok = False
                     base = capped_opening(
                         room_radiator_base(
                             self.ac_cost_ratio,
@@ -1219,8 +1231,18 @@ class CozyNomicsCoordinator:
                             if has_ac or radiator_wired
                             else "heat comes from the electric heater"
                         )
+                    elif quiet:
+                        decision.note = (
+                            "quiet night: the AC waits unless the room falls "
+                            f"{general.get('night_quiet_ac_margin'):g}°C below its target"
+                        )
                     else:
                         decision.note = f"{guarded}nothing capable is wired up for this request"
+                    if quiet and decision.source is not None:
+                        decision.note = (
+                            f"quiet night: heat comes from the {_SOURCE_WORDS[decision.source]}, "
+                            "the AC stays off"
+                        )
                 else:
                     if has_ac and self._group_supports(
                         decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction

@@ -82,11 +82,15 @@
             "name": "Night",
             "data": {
               "night_start": "Night starts at",
-              "night_end": "Night ends at"
+              "night_end": "Night ends at",
+              "night_quiet_ac": "Quiet nights: no AC heating",
+              "night_quiet_ac_margin": "Unless a room is this far below its target"
             },
             "data_description": {
               "night_start": "The house's night. The radiators get cooler water then (boiler settings). Set both times equal for no night.",
-              "night_end": "Can be the next morning: 23:00 to 08:00."
+              "night_end": "Can be the next morning: 23:00 to 08:00.",
+              "night_quiet_ac": "At night the AC doesn't heat, so the outdoor unit stays quiet: rooms with radiators or heaters use those, rooms with only an AC wait. An AC you turn on yourself still runs, and so do full blast and cooling.",
+              "night_quiet_ac_margin": "A room this far below its target gets its AC anyway, and so does a room with nothing else to heat it that drops below the heat source floor."
             }
           },
           "history": {
@@ -218,11 +222,15 @@
             "name": "Night",
             "data": {
               "night_start": "Night starts at",
-              "night_end": "Night ends at"
+              "night_end": "Night ends at",
+              "night_quiet_ac": "Quiet nights: no AC heating",
+              "night_quiet_ac_margin": "Unless a room is this far below its target"
             },
             "data_description": {
               "night_start": "The house's night. The radiators get cooler water then (boiler settings). Set both times equal for no night.",
-              "night_end": "Can be the next morning: 23:00 to 08:00."
+              "night_end": "Can be the next morning: 23:00 to 08:00.",
+              "night_quiet_ac": "At night the AC doesn't heat, so the outdoor unit stays quiet: rooms with radiators or heaters use those, rooms with only an AC wait. An AC you turn on yourself still runs, and so do full blast and cooling.",
+              "night_quiet_ac_margin": "A room this far below its target gets its AC anyway, and so does a room with nothing else to heat it that drops below the heat source floor."
             }
           },
           "history": {

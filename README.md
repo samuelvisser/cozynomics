@@ -360,6 +360,13 @@ asked for the **night flow temperature** (boiler settings, 40 °C by default)
 instead of the day one, so a radiator next to a bed doesn't get too hot to
 touch. Full blast still gets the day temperature.
 
+**Quiet nights** (general settings, Night, off by default): at night the AC
+doesn't heat, so its outdoor unit stays quiet. Rooms with radiators or
+heaters use those; rooms with only an AC wait. Not a hard rule: a room that
+falls 2 °C (settable) below its target still gets its AC, and so does a room
+with nothing else to heat it once it drops below the heat source floor. An
+AC turned on by hand, full blast and cooling are never quieted.
+
 **Largest opening** (`valve_max_opening`, boiler settings, rooms can set
 their own) caps how far a room's valves open in normal use, for a radiator
 that gets too hot to sit next to (a bed, a cot). Full blast still opens them

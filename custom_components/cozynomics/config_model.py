@@ -179,6 +179,10 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
             s.strip() for s in raw.get("notify_services") or [] if str(s).strip()
         )
     )
+    general["night_quiet_ac"] = bool(raw.get("night_quiet_ac", DEFAULT_GENERAL["night_quiet_ac"]))
+    general["night_quiet_ac_margin"] = as_float(
+        raw.get("night_quiet_ac_margin"), DEFAULT_GENERAL["night_quiet_ac_margin"]
+    )
     for key in ("night_start", "night_end"):
         parsed = parse_time(raw.get(key)) if raw.get(key) is not None else parse_time(DEFAULT_GENERAL[key])
         general[key] = parsed.isoformat() if parsed else None

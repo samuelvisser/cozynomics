@@ -264,6 +264,10 @@ DEFAULT_GENERAL: dict = {
     # The house's night (night.py), local time; may cross midnight.
     "night_start": "23:00:00",
     "night_end": "08:00:00",
+    # Quiet nights (night.py): no AC heating at night, so the outdoor unit
+    # stays quiet, unless a room falls this far (°C) below its target.
+    "night_quiet_ac": False,
+    "night_quiet_ac_margin": 2.0,
     # Full blast (full_blast.py): a heating setpoint above heat_above, or a
     # cooling one below cool_below, runs everything at full until the room
     # reaches the "until" temperature; the setpoint goes back to the limit.
