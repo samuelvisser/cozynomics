@@ -1194,3 +1194,73 @@ async def test_a_radiator_room_stops_calling_while_coasting(
     decision = coordinator.room_decisions["room"]
     assert decision.direction is None
     assert "stored heat" in decision.note
+
+
+async def test_quiet_nights_keep_the_ac_off_for_heating(
+    hass: HomeAssistant, services: Services, freezer
+) -> None:
+    """Quiet nights: radiators heat instead of the AC; a room with only an
+    AC waits unless it falls far behind; by day, nothing changes."""
+    from homeassistant.util import dt as dt_util
+
+    night = dt_util.now().replace(hour=2, minute=0, tzinfo=dt_util.get_default_time_zone())
+    freezer.move_to(night)
+    coordinator = await _hybrid_room(hass)
+    coordinator._config.data["general"].update(
+        night_quiet_ac=True, night_quiet_ac_margin=2.0,
+        night_start="23:00:00", night_end="08:00:00",
+    )
+
+    await _run(hass, coordinator)  # 19 °C, target 21: 2 °C short, the margin
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "ac"  # far enough behind: the AC helps anyway
+
+    _room_temp(hass, 20.0)
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "boiler" and decision.radiator_assist is None
+    assert decision.note.startswith("quiet night: heat comes from the radiator")
+
+    # By day, the AC is back.
+    freezer.move_to(night.replace(hour=12))
+    _room_temp(hass, 20.1)  # a fresh reading
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].source == "ac"
+
+
+def test_quiet_nights_rule() -> None:
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.cozynomics.night import quiet_ac_waits
+
+    general = {
+        "night_quiet_ac": True, "night_quiet_ac_margin": 2.0, "heat_source_floor": 16.0,
+        "night_start": "23:00:00", "night_end": "08:00:00",
+    }
+    night = dt_util.now().replace(hour=1, tzinfo=dt_util.get_default_time_zone())
+    day = night.replace(hour=14)
+    wait = lambda **kw: quiet_ac_waits(general, now=kw.pop("now", night), **kw)  # noqa: E731
+    assert wait(short=1.0, current=19.0, other_source=False)  # an AC-only room waits
+    assert not wait(short=2.0, current=19.0, other_source=False)  # too far behind
+    assert not wait(short=1.0, current=15.5, other_source=False)  # below the floor, nothing else
+    assert wait(short=1.0, current=15.5, other_source=True)  # the radiator can do it
+    assert not wait(short=1.0, current=19.0, other_source=True, now=day)
+    assert not quiet_ac_waits({**general, "night_quiet_ac": False}, short=1, current=19, other_source=True, now=night)
+
+
+def test_a_night_largest_opening() -> None:
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.cozynomics.config_model import with_room_overrides
+    from custom_components.cozynomics.night import valve_settings
+
+    general = {"night_start": "23:00:00", "night_end": "08:00:00"}
+    night = dt_util.now().replace(hour=3, tzinfo=dt_util.get_default_time_zone())
+    day = night.replace(hour=15)
+    boiler = {"valve_max_opening": 100, "valve_max_opening_night": None}
+    bedroom = with_room_overrides(boiler, {"valve_max_opening": 60, "valve_max_opening_night": 30})
+    assert valve_settings(bedroom, general, night)["valve_max_opening"] == 30
+    assert valve_settings(bedroom, general, day)["valve_max_opening"] == 60
+    # No night value: the day's all night.
+    office = with_room_overrides(boiler, {"valve_max_opening": 60})
+    assert valve_settings(office, general, night)["valve_max_opening"] == 60

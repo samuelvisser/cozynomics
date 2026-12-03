@@ -160,6 +160,9 @@ DEFAULT_BOILER: dict = {
     # And never more than this in normal operation (full blast excepted):
     # a cap for a radiator that gets too hot to sit next to.
     "valve_max_opening": 100,
+    # The same at night (general night window, night.py); None follows the
+    # day value.
+    "valve_max_opening_night": None,
     # Radiators stay hot after the heat stops: a room warming fast enough
     # to reach its target on that stored heat stops calling (coast.py).
     "valve_coast_minutes": 10,
@@ -203,6 +206,7 @@ ROOM_VALVE_OVERRIDES: tuple[str, ...] = (
     "valve_full_open_below",
     "valve_min_opening",
     "valve_max_opening",
+    "valve_max_opening_night",
     "valve_coast_minutes",
 )
 
@@ -264,6 +268,10 @@ DEFAULT_GENERAL: dict = {
     # The house's night (night.py), local time; may cross midnight.
     "night_start": "23:00:00",
     "night_end": "08:00:00",
+    # Quiet nights (night.py): no AC heating at night, so the outdoor unit
+    # stays quiet, unless a room falls this far (°C) below its target.
+    "night_quiet_ac": False,
+    "night_quiet_ac_margin": 2.0,
     # Full blast (full_blast.py): a heating setpoint above heat_above, or a
     # cooling one below cool_below, runs everything at full until the room
     # reaches the "until" temperature; the setpoint goes back to the limit.

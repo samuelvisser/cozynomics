@@ -82,11 +82,15 @@
             "name": "Night",
             "data": {
               "night_start": "Night starts at",
-              "night_end": "Night ends at"
+              "night_end": "Night ends at",
+              "night_quiet_ac": "Quiet nights: no AC heating",
+              "night_quiet_ac_margin": "Unless a room is this far below its target"
             },
             "data_description": {
               "night_start": "The house's night. The radiators get cooler water then (boiler settings). Set both times equal for no night.",
-              "night_end": "Can be the next morning: 23:00 to 08:00."
+              "night_end": "Can be the next morning: 23:00 to 08:00.",
+              "night_quiet_ac": "At night the AC doesn't heat, so the outdoor unit stays quiet: rooms with radiators or heaters use those, rooms with only an AC wait. An AC you turn on yourself still runs, and so do full blast and cooling.",
+              "night_quiet_ac_margin": "A room this far below its target gets its AC anyway, and so does a room with nothing else to heat it that drops below the heat source floor."
             }
           },
           "history": {
@@ -218,11 +222,15 @@
             "name": "Night",
             "data": {
               "night_start": "Night starts at",
-              "night_end": "Night ends at"
+              "night_end": "Night ends at",
+              "night_quiet_ac": "Quiet nights: no AC heating",
+              "night_quiet_ac_margin": "Unless a room is this far below its target"
             },
             "data_description": {
               "night_start": "The house's night. The radiators get cooler water then (boiler settings). Set both times equal for no night.",
-              "night_end": "Can be the next morning: 23:00 to 08:00."
+              "night_end": "Can be the next morning: 23:00 to 08:00.",
+              "night_quiet_ac": "At night the AC doesn't heat, so the outdoor unit stays quiet: rooms with radiators or heaters use those, rooms with only an AC wait. An AC you turn on yourself still runs, and so do full blast and cooling.",
+              "night_quiet_ac_margin": "A room this far below its target gets its AC anyway, and so does a room with nothing else to heat it that drops below the heat source floor."
             }
           },
           "history": {
@@ -293,6 +301,7 @@
               "valve_full_open_below": "Fully open at",
               "valve_min_opening": "Smallest opening",
               "valve_max_opening": "Largest opening",
+              "valve_max_opening_night": "Largest opening at night",
               "valve_coast_minutes": "Radiators stay warm for",
               "flow_entity": "Flow temperature control",
               "flow_setpoint": "Flow temperature",
@@ -312,6 +321,7 @@
               "valve_full_open_below": "Position control: how far below its target a room must be for its valves to open fully. Closer to the target they open proportionally less.",
               "valve_min_opening": "Position control: the least a valve opens while its room calls for heat, so water still flows.",
               "valve_max_opening": "Position control: the most a valve opens in normal use, for a radiator that gets too hot to sit next to. Full blast still opens it fully. Rooms can set their own.",
+              "valve_max_opening_night": "Position control: the same during the night (general settings, Night). Empty uses the largest opening above all night.",
               "valve_coast_minutes": "A radiator keeps heating after its valve closes. A room warming fast enough to reach its target in this time on that stored heat stops calling early instead of overshooting. Its heat fades within minutes, so keep this short (10 by default). 0 turns this off.",
               "flow_entity": "Flow temperature only: the number that takes the boiler's flow temperature, such as a Plugwise thermostat's External heat demand (needs External Control) or an OpenTherm gateway's control setpoint.",
               "flow_setpoint": "Flow temperature only: the water temperature asked for while rooms need heat.",
@@ -426,6 +436,7 @@
                 "valve_full_open_below": "Fully open at",
                 "valve_min_opening": "Smallest opening",
                 "valve_max_opening": "Largest opening",
+                "valve_max_opening_night": "Largest opening at night",
                 "valve_coast_minutes": "Radiators stay warm for",
                 "boiler_off_above": "Keep the boiler off above",
                 "valve_idle": "Radiator valves while no heat is needed",
@@ -442,6 +453,7 @@
                 "valve_full_open_below": "Position control: °C below its target where this room's valves open fully. Empty follows the boiler setting.",
                 "valve_min_opening": "Position control: the least this room's valves open while it calls for heat. Empty follows the boiler setting.",
                 "valve_max_opening": "Position control: the most this room's valves open in normal use, for example next to a bed. Full blast still opens them fully. Empty follows the boiler setting.",
+                "valve_max_opening_night": "Position control: the same during the night (general settings, Night), for a radiator next to a cot. Empty follows the boiler's night setting, else this room's largest opening.",
                 "valve_coast_minutes": "Minutes of stored radiator heat this room may finish on before reaching its target. Empty follows the boiler setting; 0 turns coasting off for this room.",
                 "boiler_off_above": "Only for a room with a manual radiator. While this room is warmer than this, the boiler isn't used for other rooms. Empty follows the boiler setting.",
                 "valve_idle": "Frost standby keeps the valves at the boiler's valve standby temperature, so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection.",

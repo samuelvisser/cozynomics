@@ -49,6 +49,7 @@ from .auto_level import device_setpoint
 from .auto_level import level as auto_level
 from .full_blast import DEVICE_SETPOINT as FULL_BLAST_SETPOINT
 from .night import flow_setpoint as night_flow
+from .night import valve_settings
 from .heaters import heater_available, heater_on, is_switched, set_switched
 from .overrides import OWN_COMMANDS, climate_target
 from .roomtemp import room_current, room_sources
@@ -617,7 +618,9 @@ class Drivers:
             room_temp = room_current(hass, room)
             measured_by = [s.entity for s in room_sources(room) if s.weight > 0]
             control = room.get("valve_control") or boiler.get("valve_control")
-            room_boiler = with_room_overrides(boiler, room)
+            room_boiler = valve_settings(
+                with_room_overrides(boiler, room), config.get("general", {})
+            )
             if not wants_heat:
                 opening = 0.0
             elif decision.full_blast == DIRECTION_HEAT:
