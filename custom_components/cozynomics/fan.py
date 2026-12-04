@@ -39,13 +39,16 @@ def radiator_power_entity_id(valve: str) -> str:
     return f"fan.{DOMAIN}_{valve.split('.', 1)[1]}_power"
 
 
-def _radiator_name(hass: HomeAssistant, valve: str) -> str:
-    """"Office radiator valve" -> "Office radiator power"."""
+def _radiator_name(hass: HomeAssistant, valve: str, room_name: str) -> str:
+    """The name under the room's device: "Office radiator valve" in room
+    "Office" -> "radiator power", shown as "Office radiator power"."""
     state = hass.states.get(valve)
     name = (state.attributes.get("friendly_name") if state else None) or valve.split(".", 1)[1]
-    name = str(name).replace("_", " ")
+    name = str(name).replace("_", " ").strip()
     if name.lower().endswith(" valve"):
         name = name[: -len(" valve")]
+    if room_name and name.lower().startswith(f"{room_name.lower()} "):
+        name = name[len(room_name) + 1 :]
     return f"{name} power"
 
 
@@ -53,7 +56,7 @@ class CozyNomicsRadiatorPower(FanEntity):
     """One radiator's opening, shown and set as a fan speed."""
 
     _attr_should_poll = False
-    _attr_has_entity_name = False
+    _attr_has_entity_name = True
     _attr_icon = "mdi:radiator"
     _attr_speed_count = 100 // POWER_STEP
     _attr_preset_modes = [PRESET_AUTO]
@@ -71,7 +74,7 @@ class CozyNomicsRadiatorPower(FanEntity):
         self._valve = valve
         self.entity_id = radiator_power_entity_id(valve)
         self._attr_unique_id = f"{DOMAIN}_radiator_power_{valve}"
-        self._attr_name = _radiator_name(hass, valve)
+        self._attr_name = _radiator_name(hass, valve, room.get("name") or "")
         self._shown: tuple[Any, ...] | None = None
         self.update_room(room, write_state=False)
 

@@ -164,7 +164,7 @@ and the room heats with its radiators only, still by opening.
 
 Each such radiator also gets its **power**,
 `fan.cozynomics_<valve>_power` (for `climate.office_radiator_valve`:
-`fan.cozynomics_office_radiator_valve_power`, named "Office radiator power"):
+`fan.cozynomics_office_radiator_valve_power`, named "Office radiator power" under the room):
 how far the valve is open, as a fan speed in steps of 5 %, so the Home app
 shows it as a fan with a speed slider. Setting it is a change by hand like
 setting a target: the radiator is held at that opening whatever the room
