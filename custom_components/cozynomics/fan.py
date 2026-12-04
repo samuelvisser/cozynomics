@@ -22,6 +22,7 @@ from typing import Any
 
 from homeassistant.components.fan import FanEntity, FanEntityFeature
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -39,7 +40,16 @@ def radiator_power_entity_id(valve: str) -> str:
     return f"fan.{DOMAIN}_{valve.split('.', 1)[1]}_power"
 
 
-def _radiator_name(hass: HomeAssistant, valve: str, room_name: str) -> str:
+def _room_names(hass: HomeAssistant, room: dict) -> list[str]:
+    """The room's name, and the name its device shows (renamed by hand, say)."""
+    names = [room.get("name") or ""]
+    device = dr.async_get(hass).async_get_device(identifiers={(DOMAIN, f"room_{room['id']}")})
+    if device is not None:
+        names += [device.name_by_user or "", device.name or ""]
+    return sorted({n for n in names if n}, key=len, reverse=True)
+
+
+def _radiator_name(hass: HomeAssistant, valve: str, room: dict) -> str:
     """The name under the room's device: "Office radiator valve" in room
     "Office" -> "radiator power", shown as "Office radiator power"."""
     state = hass.states.get(valve)
@@ -47,8 +57,10 @@ def _radiator_name(hass: HomeAssistant, valve: str, room_name: str) -> str:
     name = str(name).replace("_", " ").strip()
     if name.lower().endswith(" valve"):
         name = name[: -len(" valve")]
-    if room_name and name.lower().startswith(f"{room_name.lower()} "):
-        name = name[len(room_name) + 1 :]
+    for room_name in _room_names(hass, room):
+        if name.lower().startswith(f"{room_name.lower()} "):
+            name = name[len(room_name) + 1 :]
+            break
     return f"{name} power"
 
 
@@ -74,7 +86,7 @@ class CozyNomicsRadiatorPower(FanEntity):
         self._valve = valve
         self.entity_id = radiator_power_entity_id(valve)
         self._attr_unique_id = f"{DOMAIN}_radiator_power_{valve}"
-        self._attr_name = _radiator_name(hass, valve, room.get("name") or "")
+        self._attr_name = _radiator_name(hass, valve, room)
         self._shown: tuple[Any, ...] | None = None
         self.update_room(room, write_state=False)
 

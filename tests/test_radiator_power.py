@@ -240,3 +240,20 @@ async def test_radiator_entities(hass: HomeAssistant, services: Services) -> Non
     assert coordinator.valve_power == {}
     assert hass.states.get(POWER).state == "off"
     assert hass.states.get(CONTROL).attributes["hvac_action"] == "idle"
+
+
+def test_radiator_name_under_a_renamed_room(hass: HomeAssistant) -> None:
+    """The room "Bedroom" whose device was renamed "Master bedroom"."""
+    from homeassistant.helpers import device_registry as dr
+
+    from custom_components.cozynomics.fan import _radiator_name
+
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "room_bedroom")}, name="Bedroom"
+    )
+    dr.async_get(hass).async_update_device(device.id, name_by_user="Master bedroom")
+    hass.states.async_set(VALVE, "heat", {"friendly_name": "Master bedroom radiator valve"})
+    room = {"id": "bedroom", "name": "Bedroom"}
+    assert _radiator_name(hass, VALVE, room) == "radiator power"
