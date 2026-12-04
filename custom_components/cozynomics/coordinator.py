@@ -30,7 +30,7 @@ from homeassistant.core import (
     HomeAssistant,
     callback,
 )
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
@@ -58,7 +58,7 @@ from .const import (
     SOURCE_HEATER,
 )
 from .decision import BoilerStatus, RoomDecision, float_state
-from .drivers import Drivers, boiler_available, capped_opening, target_data
+from .drivers import Drivers, boiler_available, capped_opening, max_opening, target_data
 from .guard import BoilerGuard
 from .auto_level import DEFAULT_LEVEL
 from .auto_level import level as auto_level
@@ -96,6 +96,8 @@ LEARNING_STARTUP_DELAY = 300.0
 # Temporary states that end at the schedule (schedule.py).
 TEMP_AUTO_LEVEL = "auto_level"
 TEMP_FULL_BLAST = "full_blast"
+# A radiator's power set by hand (fan.py), one per valve: "valve_power:<valve>".
+TEMP_VALVE_POWER = "valve_power:"
 # How a room's reasoning names each source.
 _SOURCE_WORDS = {SOURCE_BOILER: "radiator", SOURCE_HEATER: "electric heater", SOURCE_AC: "AC"}
 
@@ -305,6 +307,131 @@ class CozyNomicsCoordinator:
         self._heating_checks: dict[str, HeatingCheck] = {}
         # One set-and-leave setting per manual radiator (manual_radiator.py).
         self.radiator_advice = RadiatorAdvisor(hass)
+        # Radiator valves whose power (opening, %) was set by hand (fan.py),
+        # held until the schedule moves on like any change by hand.
+        self.valve_power: dict[str, float] = {}
+
+    # -- Radiators ----------------------------------------------------------------
+
+    @property
+    def valve_openings(self) -> dict[str, float | None]:
+        """How far (%) CozyNomics holds each radiator valve open now; None for
+        a valve that regulates itself. See `Drivers.valve_openings`."""
+        return self._drivers.valve_openings
+
+    def valve_room(self, valve: str) -> dict | None:
+        """The room a radiator valve heats."""
+        return next(
+            (
+                r
+                for r in self._config.data.get("rooms", [])
+                if valve in r.get("radiator_entities", [])
+            ),
+            None,
+        )
+
+    def positions_valve(self, valve: str) -> bool:
+        """Whether CozyNomics sets this valve's opening (position control)."""
+        room = self.valve_room(valve)
+        if room is None:
+            return False
+        control = room.get("valve_control") or self._config.data.get("boiler", {}).get(
+            "valve_control"
+        )
+        return (
+            control == VALVE_CONTROL_POSITION
+            and find_position_control(self._hass, valve) is not None
+        )
+
+    def valve_max_opening(self, valve: str) -> float:
+        """The most CozyNomics itself opens this radiator now (the room's
+        maximum, day or night)."""
+        room = self.valve_room(valve) or {}
+        config = self._config.data
+        return max_opening(
+            valve_settings(
+                with_room_overrides(config.get("boiler", {}), room), config.get("general", {})
+            )
+        )
+
+    def room_heat_target(self, room_id: str) -> float | None:
+        """The temperature a room heats to now (its heating edge)."""
+        room = self._room(room_id)
+        return _room_target(self._hass, room) if room is not None else None
+
+    def room_temperature(self, room_id: str) -> float | None:
+        room = self._room(room_id)
+        return _room_current(self._hass, room) if room is not None else None
+
+    def _radiator_room(self, valve: str) -> dict:
+        """The room of a radiator a person changes, if it may be changed now."""
+        room = self.valve_room(valve)
+        if room is None:
+            raise ServiceValidationError(f"{valve} isn't a radiator of a CozyNomics room")
+        if self.away:
+            raise ServiceValidationError("Everyone is away, so the radiators stay off")
+        if room.get("mode") == MODE_OFF and self.heat_source == HEAT_SOURCE_AUTO:
+            raise ServiceValidationError(f"{room.get('name', room['id'])} is off")
+        return room
+
+    async def async_set_radiator_target(self, valve: str, target: float) -> None:
+        """A person set a position-controlled radiator's target (its
+        CozyNomics climate entity): the same as turning the valve itself to
+        that setpoint. It becomes the room's target, the room heats with its
+        radiators only, and CozyNomics still sets how far they open. Ends a
+        power set by hand on that radiator."""
+        room = self._radiator_room(valve)
+        self._release_valve_power(room["id"], valve)
+        self._pin_device(room, valve, KIND_VALVE, "heat", target)
+
+    async def async_set_valve_power(self, valve: str, opening: float | None) -> None:
+        """A person set a radiator's power (its opening, %): held there,
+        whatever the room needs, until the schedule moves on (as a target set
+        by hand: the next schedule change, or the one after if it is within
+        the override window). Above the room's maximum opening too: that is
+        what was asked. None gives the radiator back to CozyNomics."""
+        room = self._radiator_room(valve)
+        if opening is None:
+            self._release_valve_power(room["id"], valve)
+        else:
+            self.valve_power[valve] = float(min(100.0, max(0.0, round(opening))))
+            self.schedule.set_temporary(
+                room["id"], f"{TEMP_VALVE_POWER}{valve}", dt_util.utcnow()
+            )
+        await self.async_run_once()
+
+    def _release_valve_power(self, room_id: str, valve: str) -> None:
+        if self.valve_power.pop(valve, None) is not None:
+            self.schedule.clear_temporary(room_id, f"{TEMP_VALVE_POWER}{valve}")
+
+    def _drop_room_valve_power(self, room_id: str, valves: list[str]) -> None:
+        for valve in valves:
+            self._release_valve_power(room_id, valve)
+
+    def _apply_valve_power(self, decisions: list[RoomDecision]) -> None:
+        """Hold the radiators whose power was set by hand. A room switched
+        off (or Away) ends them; an open window pauses them."""
+        for decision in decisions:
+            held = {v: self.valve_power[v] for v in decision.radiator_entities if v in self.valve_power}
+            if not held:
+                continue
+            if decision.mode == MODE_OFF:
+                self._drop_room_valve_power(decision.room_id, list(held))
+                continue
+            if decision.window_open:
+                continue
+            decision.valve_power = held
+            hold = self.schedule.room(decision.room_id).temporary
+            for valve, power in held.items():
+                temp = hold.get(f"{TEMP_VALVE_POWER}{valve}")
+                until = (
+                    "the schedule after next"
+                    if temp is not None and temp.carried
+                    else "the next schedule change"
+                )
+                decision.note = (
+                    f"{decision.note}; " if decision.note else ""
+                ) + f"{_friendly_name(self._hass, valve)} held at {power:.0f}% by hand until {until}"
 
     async def async_setup(self) -> None:
         """Load what the drivers remember across restarts."""
@@ -415,6 +542,7 @@ class CozyNomicsCoordinator:
             self._unsub_devices()
             self._unsub_devices = None
         self._device_rooms = rooms
+        self.valve_power = {v: p for v, p in self.valve_power.items() if v in rooms}
         if rooms:
             self._unsub_devices = async_track_state_change_event(
                 self._hass, list(rooms), self._handle_device_change
@@ -448,11 +576,19 @@ class CozyNomicsCoordinator:
             kind = KIND_HEATER
         else:
             kind = KIND_VALVE
-        target = climate_target(new)
+            # The valve's own setpoint replaces a power set by hand.
+            self._release_valve_power(room["id"], entity_id)
+        self._pin_device(room, entity_id, kind, new.state, climate_target(new))
+
+    @callback
+    def _pin_device(
+        self, room: dict, entity_id: str, kind: str, mode: str, target: float | None
+    ) -> None:
+        """A person set a device of the room: the room follows it (overrides.py)."""
         now = dt_util.utcnow()
         self.schedule.manual_change(room["id"], now)
         pin = ManualOverride(
-            room_id=room["id"], device=entity_id, kind=kind, mode=new.state, target=target, since=now
+            room_id=room["id"], device=entity_id, kind=kind, mode=mode, target=target, since=now
         )
         existing = self.overrides.get(room["id"])
         if existing is not None and existing.mode != "off" and entity_id != existing.device:
@@ -460,24 +596,24 @@ class CozyNomicsCoordinator:
             # The first keeps the lead (and the room's target); this one
             # helps, or is dropped when switched off.
             existing.helpers = [h for h in existing.helpers if h.device != entity_id]
-            if new.state != "off":
+            if mode != "off":
                 existing.helpers.append(pin)
             _LOGGER.debug("%s changed by hand: helps %s", entity_id, existing.device)
             return
         if existing is not None and entity_id == existing.device:
-            if new.state == "off" and existing.helpers:
+            if mode == "off" and existing.helpers:
                 # The leading device off: the first helper leads now.
                 pin, *rest = existing.helpers
                 pin.helpers = rest
                 state = self._hass.states.get(pin.device)
                 target = climate_target(state) if state is not None else pin.target
-                new = state or new
+                mode = state.state if state is not None else pin.mode
             else:
                 pin.helpers = existing.helpers
         self.overrides[room["id"]] = pin
         _LOGGER.debug("%s changed by hand: %s follows it", pin.device, room["id"])
         self._hass.async_create_task(
-            self._async_follow_device(room, new.state, target), "cozynomics_follow_device"
+            self._async_follow_device(room, mode, target), "cozynomics_follow_device"
         )
 
     async def _async_follow_device(self, room: dict, mode: str, target: float | None) -> None:
@@ -527,6 +663,7 @@ class CozyNomicsCoordinator:
             # Temporary states end: back home, rooms start on level 2.
             self.full_blasts.clear()
             self.auto_levels.clear()
+            self.valve_power.clear()
             for room in self._config.data.get("rooms", []):
                 self.schedule.clear_temporary(room["id"])
         else:
@@ -657,6 +794,8 @@ class CozyNomicsCoordinator:
                 self.auto_levels.pop(room_id, None)
             elif name == TEMP_FULL_BLAST:
                 self.full_blasts.pop(room_id, None)
+            elif name.startswith(TEMP_VALVE_POWER):
+                self.valve_power.pop(name.removeprefix(TEMP_VALVE_POWER), None)
         self.schedule.ended.clear()
 
     async def async_scheduled_preset(self, room_id: str, preset: str) -> None:
@@ -766,6 +905,7 @@ class CozyNomicsCoordinator:
             await self._async_hold_away(config.get("boiler", {}))
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
+        self._apply_valve_power(decisions)
         self._check_heating(config, decisions)
         self._served_by = {d.room_id: d.source for d in decisions}
         self._compute_reasoning(decisions)
@@ -791,6 +931,7 @@ class CozyNomicsCoordinator:
                     for room_id, advice in self.radiator_advice.rooms.items()
                 },
                 boiler_firing=self.boiler_status.firing,
+                valve_openings=self.valve_openings,
             )
         except Exception:  # metering must never stop heating
             _LOGGER.exception("Updating the room meters failed")

@@ -53,6 +53,7 @@ The architecture behind this, and the steps still to come, are in
 | Electric space heaters (smart, or on a smart plug), used when cheapest or needed | ✅ 0.4.0 |
 | Auto level 1/2/3 and a Full blast switch per room, reset by the schedule | ✅ 0.4.0 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
+| Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
 | Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
 | Boiler flow temperature (Plugwise External Control), with minimum on/off times | ✅ 0.3.1 |
@@ -152,6 +153,29 @@ temperature and action, and offers only off, heat, cool, heat/cool and auto
 and a target temperature: no fan, no swing, no dry. That makes it safe to
 share with HomeKit in place of the device's own entity. A change made through
 it is a change by hand, as described above.
+
+A radiator valve whose opening CozyNomics sets (position control, see
+Radiator valves) reports itself idle at a 35 °C setpoint while its radiator
+heats, so its control shows the radiator as it really is instead: the room's
+heating target and temperature, **heating** whenever CozyNomics holds the
+valve open, idle when it is closed, and off when the room is off. Setting its
+target is the same as turning the valve itself: it becomes the room's target
+and the room heats with its radiators only, still by opening.
+
+Each such radiator also gets its **power**,
+`fan.cozynomics_<valve>_power` (for `climate.office_radiator_valve`:
+`fan.cozynomics_office_radiator_valve_power`, named "Office radiator power" under the room):
+how far the valve is open, as a fan speed in steps of 5 %, so the Home app
+shows it as a fan with a speed slider. Setting it is a change by hand like
+setting a target: the radiator is held at that opening whatever the room
+needs, until the next schedule change, or the one after it when that comes
+within the room's override window (2 hours by default). An opening above the
+room's maximum opening is honoured, since that's what was asked. Off holds
+the radiator closed; on without a speed opens it to the room's maximum; the
+preset **auto** gives it back to CozyNomics straight away. Away and switching
+the room off end it, an open window pauses it, and a new target on the
+radiator replaces it. The room's gas meter counts the opening CozyNomics
+holds, not the valve's own (idle) action.
 
 ### Open windows
 

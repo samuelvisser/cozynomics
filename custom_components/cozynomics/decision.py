@@ -42,6 +42,9 @@ class RoomDecision:
     # Served by the AC, with the room's radiator valves held at this opening
     # (%) as a base: radiator heat that lingers after the AC stops.
     radiator_assist: float | None = None
+    # Radiator valves whose power (opening, %) was set by hand (fan.py):
+    # held there until the schedule moves on, whatever the room needs.
+    valve_power: dict[str, float] = field(default_factory=dict)
     # Something a person should look at, e.g. heating that doesn't warm the
     # room (see coordinator.HeatingCheck). Turns the attention sensor on.
     problem: str | None = None

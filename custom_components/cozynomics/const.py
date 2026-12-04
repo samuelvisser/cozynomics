@@ -45,6 +45,7 @@ PLATFORMS: list[Platform] = [
     Platform.NUMBER,
     Platform.SELECT,
     Platform.SWITCH,
+    Platform.FAN,
 ]
 
 # House-wide heat source (select.cozynomics_heat_source): which source may
