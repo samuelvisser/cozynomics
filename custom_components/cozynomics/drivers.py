@@ -430,6 +430,11 @@ class Drivers:
         self._switched_off: set[str] = set()
         # Electric heaters CozyNomics switched on, released like the ACs.
         self._driven_heaters: set[str] = set()
+        # How far (%) CozyNomics holds each radiator valve open, as of the
+        # last cycle; None for a valve that regulates itself (no position
+        # control, or set by hand to its own setpoint). The radiator's
+        # true state: a valve held open reports itself idle.
+        self.valve_openings: dict[str, float | None] = {}
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
@@ -608,6 +613,7 @@ class Drivers:
         boiler = config.get("boiler", {})
         standby = boiler.get("valve_standby_temp")
         rooms = {room["id"]: room for room in config.get("rooms", [])}
+        openings: dict[str, float | None] = {}
         for decision in decisions:
             room = rooms.get(decision.room_id, {})
             ctx = contexts.get(decision.room_id)
@@ -656,7 +662,11 @@ class Drivers:
                     and valve not in decision.helper_devices
                     else (room_wants_heat, room_opening)
                 )
-                if valve == decision.pinned_device and not valve_leads:
+                held_power = decision.valve_power.get(valve)
+                if held_power is not None:
+                    # Its power was set by hand (fan.py): held there.
+                    wants_heat, opening = held_power > 0, held_power
+                elif valve == decision.pinned_device and not valve_leads:
                     # Set by hand: it regulates itself on the setpoint it was
                     # given, so any opening CozyNomics held is let go.
                     if held := find_position_control(hass, valve):
@@ -664,16 +674,17 @@ class Drivers:
                         if held.closing_entity:
                             await self._set_number(held.closing_entity, 100.0, ctx)
                     continue
-                if not wants_heat and room.get("valve_idle") == VALVE_IDLE_OFF:
-                    # The room asked for its valves off while it needs no
-                    # heat (a room aired all day, say): no frost standby.
-                    await set_climate(hass, valve, None, None, ctx)
-                    continue
                 position = (
                     find_position_control(hass, valve)
                     if control == VALVE_CONTROL_POSITION
                     else None
                 )
+                openings[valve] = (opening if wants_heat else 0.0) if position else None
+                if not wants_heat and room.get("valve_idle") == VALVE_IDLE_OFF:
+                    # The room asked for its valves off while it needs no
+                    # heat (a room aired all day, say): no frost standby.
+                    await set_climate(hass, valve, None, None, ctx)
+                    continue
                 if position is not None:
                     await self._position_valve(valve, position, opening, standby, ctx)
                 else:
@@ -697,6 +708,7 @@ class Drivers:
                     await self._feed_valve(valve, room_temp, ctx)
                 else:
                     await self._unfeed_valve(valve, ctx)
+        self.valve_openings = openings
 
     async def _position_valve(
         self,
@@ -833,7 +845,9 @@ class Drivers:
         status.room_ids = [
             d.room_id
             for d in decisions
-            if d.source == SOURCE_BOILER or d.radiator_assist is not None
+            if d.source == SOURCE_BOILER
+            or d.radiator_assist is not None
+            or any(power > 0 for power in d.valve_power.values())
         ]
         status.valve_entities = [
             valve

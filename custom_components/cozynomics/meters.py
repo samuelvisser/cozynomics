@@ -115,8 +115,17 @@ def heater_watts(hass: HomeAssistant, config: Mapping[str, Any]) -> dict[tuple[s
     return watts
 
 
-def valve_opening(hass: HomeAssistant, entity_id: str) -> float:
-    """How far (0 to 1) a radiator valve lets heat through right now."""
+def valve_opening(
+    hass: HomeAssistant, entity_id: str, held: float | None = None, boiler_firing: bool = False
+) -> float:
+    """How far (0 to 1) a radiator valve lets heat through right now.
+
+    `held` is the opening (%) CozyNomics holds the valve at, if it does: such
+    a valve reports itself idle (its setpoint is pushed out of the way), so
+    the opening, while the boiler fires, is what counts. Otherwise the
+    valve's own `hvac_action` says whether it lets heat through."""
+    if held is not None:
+        return max(0.0, min(1.0, held / 100)) if boiler_firing else 0.0
     state = hass.states.get(entity_id)
     if state is None or state.attributes.get("hvac_action") != "heating":
         return 0.0
@@ -132,6 +141,7 @@ def radiator_weights(
     config: Mapping[str, Any],
     manual_settings: Mapping[str, float],
     boiler_firing: bool,
+    valve_openings: Mapping[str, float | None] | None = None,
 ) -> dict[str, float]:
     """How much of the gas each room's radiators take right now: opening
     times volume. Manual radiators count at their advised setting (0 to 1)
@@ -141,7 +151,10 @@ def radiator_weights(
         volume = float(room.get("volume") or 1.0)
         valves = room.get("radiator_entities") or []
         if valves:
-            opening = sum(valve_opening(hass, v) for v in valves) / len(valves)
+            held = valve_openings or {}
+            opening = sum(
+                valve_opening(hass, v, held.get(v), boiler_firing) for v in valves
+            ) / len(valves)
             if opening > 0:
                 weights[room["id"]] = opening * volume
         elif room.get("manual_radiator") and boiler_firing:
@@ -193,6 +206,7 @@ class RoomMeters:
         *,
         manual_settings: Mapping[str, float] | None = None,
         boiler_firing: bool = False,
+        valve_openings: Mapping[str, float | None] | None = None,
         now: datetime | None = None,
     ) -> None:
         """Add what was used since the last update. Call every cycle."""
@@ -207,7 +221,9 @@ class RoomMeters:
                 self._add(*room_key, average * hours / 1000)
         self._last_watts = watts
         # Gas: weigh the radiators over time, split each rise by that.
-        weights = radiator_weights(self._hass, config, manual_settings or {}, boiler_firing)
+        weights = radiator_weights(
+            self._hass, config, manual_settings or {}, boiler_firing, valve_openings
+        )
         for room_id, weight in weights.items():
             self._gas_weights[room_id] += weight * step.total_seconds()
         self._split_gas(config)

@@ -11,11 +11,20 @@ A change made through it goes to the device under the caller's context, so
 CozyNomics sees it as a change made by hand (see overrides.py): the room's
 thermostat takes the device's mode and target, and that device alone serves
 the room until the room's thermostat gets its next target.
+
+A radiator valve under position control is different: CozyNomics pushes its
+own setpoint out of the way and sets how far it opens, so the valve itself
+says "35 °C, idle" while its radiator heats. Its control shows the radiator
+as it really is instead: the room's heating target and temperature, heating
+whenever CozyNomics holds the valve open, idle when it is closed, and off
+when the room is off. Setting its target is setting the valve's target by
+hand (see `CozyNomicsCoordinator.async_set_radiator_target`). How far it is
+open is shown and set on the radiator's power (fan.py).
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.components.climate import (
     ClimateEntity,
@@ -35,9 +44,12 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.event import async_track_state_change_event
 
-from .const import DIRECTION_COOL, DIRECTION_HEAT, DOMAIN, NAME
+from .const import DIRECTION_COOL, DIRECTION_HEAT, DOMAIN, MODE_OFF, NAME
 from .drivers import target_data
 from .overrides import climate_target
+
+if TYPE_CHECKING:
+    from .coordinator import CozyNomicsCoordinator
 
 # The modes a device control offers, when its device has them. Fan-only and
 # dry stay on the device's own entity.
@@ -68,8 +80,17 @@ class CozyNomicsDeviceControl(ClimateEntity):
     _attr_should_poll = False
     _attr_has_entity_name = False
 
-    def __init__(self, hass: HomeAssistant, room: dict, device: str) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        room: dict,
+        device: str,
+        coordinator: CozyNomicsCoordinator | None = None,
+    ) -> None:
         self._device = device
+        self._coordinator = coordinator
+        self._room_id: str = room["id"]
+        self._radiator = device in room.get("radiator_entities", [])
         self.entity_id = device_control_entity_id(device)
         self._attr_unique_id = f"{DOMAIN}_device_control_{device}"
         self._attr_temperature_unit = hass.config.units.temperature_unit
@@ -83,6 +104,8 @@ class CozyNomicsDeviceControl(ClimateEntity):
         self._mirror(hass.states.get(device))
 
     def update_room(self, room: dict, *, write_state: bool = True) -> None:
+        self._room_id = room["id"]
+        self._radiator = self._device in room.get("radiator_entities", [])
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"room_{room['id']}")},
             name=room.get("name") or "Room",
@@ -90,11 +113,23 @@ class CozyNomicsDeviceControl(ClimateEntity):
             model="Room",
         )
         if write_state and self.hass is not None:
+            self._mirror(self.hass.states.get(self._device))
             self.async_write_ha_state()
+
+    @property
+    def _positioned(self) -> bool:
+        """A radiator valve whose opening CozyNomics sets."""
+        return (
+            self._radiator
+            and self._coordinator is not None
+            and self.hass is not None
+            and self._coordinator.positions_valve(self._device)
+        )
 
     @callback
     def _mirror(self, state: State | None) -> None:
         """Take the device's mode, target, temperature and action."""
+        self._attr_extra_state_attributes = {"device_entity_id": self._device}
         self._attr_available = state is not None and state.state not in _NO_DATA
         if not self._attr_available:
             return
@@ -120,6 +155,39 @@ class CozyNomicsDeviceControl(ClimateEntity):
         if len(modes) > 1:
             features |= ClimateEntityFeature.TURN_ON
         self._attr_supported_features = features
+        if self._positioned:
+            self._show_radiator(state)
+
+    @callback
+    def _show_radiator(self, state: State) -> None:
+        """The radiator as it is, not the valve's pushed-away setpoint."""
+        coordinator = self._coordinator
+        assert coordinator is not None
+        decision = coordinator.room_decisions.get(self._room_id)
+        room_off = coordinator.away or (decision is not None and decision.mode == MODE_OFF)
+        off = state.state == HVACMode.OFF or room_off
+        self._attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
+        self._attr_hvac_mode = HVACMode.OFF if off else HVACMode.HEAT
+        if (target := coordinator.room_heat_target(self._room_id)) is not None:
+            self._attr_target_temperature = target
+        if (current := coordinator.room_temperature(self._room_id)) is not None:
+            self._attr_current_temperature = current
+        opening = coordinator.valve_openings.get(self._device)
+        if off:
+            self._attr_hvac_action = HVACAction.OFF
+        elif opening is not None:
+            self._attr_hvac_action = HVACAction.HEATING if opening > 0 else HVACAction.IDLE
+        self._attr_extra_state_attributes = {
+            "device_entity_id": self._device,
+            "opening": opening,
+        }
+
+    @callback
+    def _decisions_changed(self) -> None:
+        if self.hass is None:
+            return
+        self._mirror(self.hass.states.get(self._device))
+        self.async_write_ha_state()
 
     @callback
     def _device_changed(self, event: Event[EventStateChangedData]) -> None:
@@ -130,9 +198,13 @@ class CozyNomicsDeviceControl(ClimateEntity):
         self._unsub = async_track_state_change_event(
             self.hass, [self._device], self._device_changed
         )
+        if self._coordinator is not None:
+            self._coordinator.add_listener(self._decisions_changed)
         self._mirror(self.hass.states.get(self._device))
 
     async def async_will_remove_from_hass(self) -> None:
+        if self._coordinator is not None:
+            self._coordinator.remove_listener(self._decisions_changed)
         if self._unsub is not None:
             self._unsub()
             self._unsub = None
@@ -152,6 +224,12 @@ class CozyNomicsDeviceControl(ClimateEntity):
         if (mode := kwargs.get("hvac_mode")) is not None:
             await self.async_set_hvac_mode(HVACMode(mode))
         if (target := kwargs.get(ATTR_TEMPERATURE)) is None:
+            return
+        if self._positioned:
+            # Its target is the room's: the valve's own setpoint stays
+            # where CozyNomics keeps it.
+            assert self._coordinator is not None
+            await self._coordinator.async_set_radiator_target(self._device, float(target))
             return
         direction = DIRECTION_COOL if self.hvac_mode == HVACMode.COOL else DIRECTION_HEAT
         data = target_data(self.hass, self._device, float(target), direction)
@@ -177,9 +255,15 @@ class CozyNomicsDeviceControl(ClimateEntity):
 class DeviceControlManager:
     """Keeps one device control per room device, as rooms change."""
 
-    def __init__(self, hass: HomeAssistant, async_add_entities) -> None:
+    def __init__(
+        self,
+        hass: HomeAssistant,
+        async_add_entities,
+        coordinator: CozyNomicsCoordinator | None = None,
+    ) -> None:
         self._hass = hass
         self._async_add_entities = async_add_entities
+        self._coordinator = coordinator
         self._entities: dict[str, CozyNomicsDeviceControl] = {}
 
     @callback
@@ -200,7 +284,7 @@ class DeviceControlManager:
             if existing := self._entities.get(device):
                 existing.update_room(room)
             else:
-                entity = CozyNomicsDeviceControl(self._hass, room, device)
+                entity = CozyNomicsDeviceControl(self._hass, room, device, self._coordinator)
                 self._entities[device] = entity
                 new.append(entity)
         if new:

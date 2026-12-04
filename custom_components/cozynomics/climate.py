@@ -261,10 +261,16 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
             and not decision.helper_devices
             and self.hass is not None
         ):
-            # Whatever the device someone set by hand is doing.
+            # Whatever the device someone set by hand is doing. A radiator
+            # CozyNomics holds open says idle, so its opening tells.
+            opening = self._coordinator.valve_openings.get(decision.pinned_device)
+            if opening is not None:
+                return HVACAction.HEATING if opening > 0 else HVACAction.IDLE
             device = self.hass.states.get(decision.pinned_device)
             action = device.attributes.get("hvac_action") if device else None
             return HVACAction(action) if action in HVACAction._value2member_map_ else HVACAction.IDLE
+        if decision is not None and any(power > 0 for power in decision.valve_power.values()):
+            return HVACAction.HEATING  # a radiator's power set by hand
         if decision is None or decision.source is None:
             return HVACAction.IDLE
         if decision.direction == DIRECTION_HEAT:
@@ -473,7 +479,7 @@ async def async_setup_entry(
     config = entry.runtime_data.config
     manager = _VirtualThermostatManager(hass, async_add_entities, entry.runtime_data.coordinator)
 
-    devices = DeviceControlManager(hass, async_add_entities)
+    devices = DeviceControlManager(hass, async_add_entities, entry.runtime_data.coordinator)
 
     for sync in (manager.sync, devices.sync):
         sync(config.data)
