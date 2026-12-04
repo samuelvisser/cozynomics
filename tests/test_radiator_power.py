@@ -29,7 +29,6 @@ from .test_decision_loop import (
     _room_temp,
     _run,
     _thermostat,
-    _valve,
 )
 
 POWER = "fan.cozynomics_room_valve_power"
@@ -172,7 +171,18 @@ def test_meters_count_a_held_valve_while_the_boiler_fires(hass: HomeAssistant) -
 async def _setup(hass: HomeAssistant) -> MockConfigEntry:
     _register_trvzb(hass, position=True)
     _thermostat(hass, 21)
-    _valve(hass, target=35.0)
+    hass.states.async_set(
+        VALVE,
+        "heat",
+        {
+            "friendly_name": "Room radiator valve",
+            "temperature": 35.0,
+            "hvac_action": "idle",
+            "hvac_modes": ["off", "auto", "heat"],
+            "min_temp": 4,
+            "max_temp": 35,
+        },
+    )
     _emma(hass, own=20.0)
     _room_temp(hass, 19.0)
     entry = MockConfigEntry(
@@ -205,7 +215,7 @@ async def test_radiator_entities(hass: HomeAssistant, services: Services) -> Non
     assert power.state == "on"
     assert power.attributes["percentage"] == 100
     assert power.attributes["preset_mode"] == "auto"
-    assert power.attributes["friendly_name"] == "room power"
+    assert power.attributes["friendly_name"] == "Room radiator power"
 
     await hass.services.async_call(
         "fan", "set_percentage", {"entity_id": POWER, "percentage": 45}, blocking=True
