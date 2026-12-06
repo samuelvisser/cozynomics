@@ -148,6 +148,10 @@ the thermostat CozyNomics created for it, so the two act as one:
 A Plugwise Emma with External Control still fires the boiler on its own
 while its room is below its setpoint: it only follows Home Assistant while it
 has no heat demand of its own.
+So whenever the boiler's own thermostat calls for heat, the radiator valves of
+its room (the room whose thermostat or linked wall thermostat it is) open,
+whatever CozyNomics would choose: the hot water always has somewhere to go,
+and it goes to the room that asked.
 
 ### Changing a device by hand
 

@@ -50,6 +50,7 @@ from .auto_level import level as auto_level
 from .full_blast import DEVICE_SETPOINT as FULL_BLAST_SETPOINT
 from .night import flow_setpoint as night_flow
 from .night import valve_settings
+from .guard import thermostat_calling, thermostat_rooms
 from .heaters import heater_available, heater_on, is_switched, set_switched
 from .overrides import OWN_COMMANDS, climate_target
 from .roomtemp import room_current, room_sources
@@ -614,6 +615,14 @@ class Drivers:
         standby = boiler.get("valve_standby_temp")
         rooms = {room["id"]: room for room in config.get("rooms", [])}
         openings: dict[str, float | None] = {}
+        # The boiler's own thermostat calling for heat fires the boiler
+        # whatever CozyNomics wants: its room's radiators open, so the hot
+        # water always has somewhere to go and reaches the room that asked.
+        forced = (
+            thermostat_rooms(list(rooms.values()), boiler)
+            if boiler.get("enabled") and thermostat_calling(hass, boiler.get("climate_entity"))
+            else set()
+        )
         for decision in decisions:
             room = rooms.get(decision.room_id, {})
             ctx = contexts.get(decision.room_id)
@@ -663,7 +672,12 @@ class Drivers:
                     else (room_wants_heat, room_opening)
                 )
                 held_power = decision.valve_power.get(valve)
-                if held_power is not None:
+                forced_open = decision.room_id in forced and not (
+                    (held_power if held_power is not None else opening if wants_heat else 0) > 0
+                )
+                if forced_open:
+                    wants_heat, opening = True, max_opening(room_boiler)
+                elif held_power is not None:
                     # Its power was set by hand (fan.py): held there.
                     wants_heat, opening = held_power > 0, held_power
                 elif valve == decision.pinned_device and not valve_leads:
@@ -689,7 +703,7 @@ class Drivers:
                     await self._position_valve(valve, position, opening, standby, ctx)
                 else:
                     target = decision.target if wants_heat else standby
-                    if wants_heat and decision.full_blast == DIRECTION_HEAT:
+                    if forced_open or (wants_heat and decision.full_blast == DIRECTION_HEAT):
                         # As high as the valve goes.
                         target = FULL_BLAST_SETPOINT[DIRECTION_HEAT]
                     elif wants_heat and assist is not None and target is not None:
