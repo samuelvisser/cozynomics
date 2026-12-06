@@ -949,7 +949,7 @@ class CozyNomicsCoordinator:
             self.meters.update(
                 config,
                 manual_settings={
-                    room_id: advice.setting / 100
+                    room_id: advice.base / 100
                     for room_id, advice in self.radiator_advice.rooms.items()
                 },
                 boiler_firing=self.boiler_status.firing,
@@ -1072,7 +1072,15 @@ class CozyNomicsCoordinator:
         # Boiler only: the radiators are all there is, so the guard for
         # manual radiators doesn't hand rooms to their ACs.
         self.boiler_guard = (
-            self._guard.check(hass, config.get("rooms", []), boiler)
+            self._guard.check(
+                hass,
+                config.get("rooms", []),
+                boiler,
+                {
+                    r["id"]: self.radiator_advice.current_setting(r["id"])
+                    for r in config.get("rooms", [])
+                },
+            )
             if can_use_boiler and house != HEAT_SOURCE_BOILER_ONLY
             else None
         )
@@ -1112,6 +1120,7 @@ class CozyNomicsCoordinator:
                 ac_unit_ids=list(room.get("ac_unit_ids", [])),
                 radiator_entities=list(room.get("radiator_entities", [])),
                 manual_radiator=bool(room.get("manual_radiator", False)),
+                manual_setting=self.radiator_advice.current_setting(room_id),
                 heater_entities=list(room.get("heater_entities", [])),
             )
             decisions.append(decision)
@@ -1240,7 +1249,7 @@ class CozyNomicsCoordinator:
             coasting = (
                 direction == DIRECTION_HEAT
                 and self._served_by.get(room_id) != SOURCE_AC
-                and (room.get("radiator_entities") or room.get("manual_radiator"))
+                and decision.radiator_wired
                 and will_coast_to(low, current, trend.rate(), coast_minutes)
             )
             if coasting:
@@ -1264,9 +1273,10 @@ class CozyNomicsCoordinator:
             # A manual radiator gets heat from the boiler at the setting a
             # person left it on (manual_radiator.py advises which), so it
             # counts as "has a radiator" the same as a smart one for every
-            # routing decision below; only the drivers (which only ever
-            # touch radiator_entities) know the difference.
-            radiator_wired = bool(decision.radiator_entities) or decision.manual_radiator
+            # routing decision below, unless it is set to off; only the
+            # drivers (which only ever touch radiator_entities) know the
+            # difference.
+            radiator_wired = decision.radiator_wired
             # An AC that is offline can't heat: the room falls back to its
             # radiator rather than going cold.
             has_ac = any(
@@ -1531,7 +1541,7 @@ class CozyNomicsCoordinator:
         ) and self._group_supports(decision.ac_unit_ids, ac_units_by_id, groups_by_id, direction)
         radiators = (
             direction == DIRECTION_HEAT
-            and bool(decision.radiator_entities or decision.manual_radiator)
+            and decision.radiator_wired
             and can_use_boiler
         )
         if ac_ok:
@@ -1710,7 +1720,7 @@ class CozyNomicsCoordinator:
                 decision.radiator_assist = None
                 if (
                     decision.direction == DIRECTION_HEAT
-                    and (decision.radiator_entities or decision.manual_radiator)
+                    and decision.radiator_wired
                     and can_use_boiler
                     and decision.mode in (MODE_AUTO, MODE_BOILER)
                 ):

@@ -418,7 +418,8 @@ class CozyNomicsLearningProgressSensor(SensorEntity):
 
 class CozyNomicsRadiatorSettingSensor(SensorEntity):
     """Where to leave a room's manual radiator valve (manual_radiator.py).
-    Changes rarely: at most once a week, or in an emergency."""
+    Changes rarely: at most once a week, or in an emergency. Equal to what
+    the radiator is set to, except while a new advice awaits the person."""
 
     _attr_has_entity_name = True
     _attr_name = "Radiator setting"
@@ -450,6 +451,8 @@ class CozyNomicsRadiatorSettingSensor(SensorEntity):
         value = advice.setting if advice else None
         attributes = (
             {
+                # What the radiator is really at (number.*_radiator_set_to).
+                "set_to": advice.base,
                 "reason": advice.reason,
                 "since": advice.since,
                 "next_review": advice.next_review.isoformat() if advice.next_review else None,

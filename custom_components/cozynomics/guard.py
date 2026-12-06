@@ -10,7 +10,8 @@ need heat use their AC.
 The limit is the room's `boiler_off_above`, or the boiler's house-wide
 `boiler_off_above` for every room with a manual radiator; empty means no
 limit. It stops applying by itself once a room's radiators are controlled
-(its manual radiator switched off). Once the room has cooled
+(its manual radiator switched off), and for a manual radiator set to off
+(0 %), which the boiler's heat doesn't reach. Once the room has cooled
 `GUARD_RELEASE` below the limit, the boiler is available again.
 
 The boiler's own thermostat still wins: when it calls for heat itself (its
@@ -20,6 +21,7 @@ lets CozyNomics use it too.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -62,9 +64,12 @@ def thermostat_rooms(rooms: list[dict[str, Any]], boiler: dict[str, Any]) -> set
     }
 
 
-def guard_limit(room: dict[str, Any], boiler: dict[str, Any]) -> float | None:
-    """The temperature above which this room keeps the boiler off, or None."""
-    if not room.get("manual_radiator"):
+def guard_limit(
+    room: dict[str, Any], boiler: dict[str, Any], setting: int | None = None
+) -> float | None:
+    """The temperature above which this room keeps the boiler off, or None.
+    `setting` is what the room's manual radiator is set to (%), if known."""
+    if not room.get("manual_radiator") or (setting is not None and setting <= 0):
         return None
     limit = room.get("boiler_off_above")
     return boiler.get("boiler_off_above") if limit is None else limit
@@ -76,12 +81,18 @@ class BoilerGuard:
     active: set[str] = field(default_factory=set)
 
     def check(
-        self, hass: HomeAssistant, rooms: list[dict[str, Any]], boiler: dict[str, Any]
+        self,
+        hass: HomeAssistant,
+        rooms: list[dict[str, Any]],
+        boiler: dict[str, Any],
+        manual_settings: Mapping[str, int | None] | None = None,
     ) -> str | None:
-        """Why the boiler is held off right now, or None."""
+        """Why the boiler is held off right now, or None. `manual_settings`
+        maps rooms to what their manual radiator is set to (%)."""
         reasons = []
+        settings = manual_settings or {}
         for room in rooms:
-            limit = guard_limit(room, boiler)
+            limit = guard_limit(room, boiler, settings.get(room["id"]))
             temperature = room_current(hass, room) if limit is not None else None
             if temperature is None:
                 self.active.discard(room["id"])

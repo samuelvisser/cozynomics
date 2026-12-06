@@ -26,6 +26,8 @@ class RoomDecision:
     ac_unit_ids: list[str] = field(default_factory=list)
     radiator_entities: list[str] = field(default_factory=list)
     manual_radiator: bool = False  # room has a radiator CozyNomics can't control
+    # What that manual radiator is set to (%, 0 = off; manual_radiator.py).
+    manual_setting: int | None = None
     heater_entities: list[str] = field(default_factory=list)  # electric heaters
     note: str = ""
     # A device someone changed by hand (see overrides.py): it alone serves
@@ -54,6 +56,17 @@ class RoomDecision:
     # `_compute_reasoning` once arbitration has had its say — see reasoning.py.
     reason: str = ""  # the human sentence explaining `source`/`note` above
     blocked: bool = False  # room wants a direction but nothing is serving it
+
+    @property
+    def manual_radiator_open(self) -> bool:
+        """A manual radiator that the boiler's heat reaches (not set to off)."""
+        return self.manual_radiator and (self.manual_setting is None or self.manual_setting > 0)
+
+    @property
+    def radiator_wired(self) -> bool:
+        """Whether the boiler can heat this room: a smart valve, or a manual
+        radiator that isn't off."""
+        return bool(self.radiator_entities) or self.manual_radiator_open
 
 
 @dataclass

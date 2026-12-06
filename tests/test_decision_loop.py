@@ -1313,3 +1313,40 @@ async def test_the_boiler_thermostat_satisfied_leaves_the_valves_to_cozynomics(
     assert services.to("climate.set_temperature", VALVE) == [
         {"entity_id": VALVE, "temperature": standby}
     ]
+
+
+async def test_manual_radiator_set_to_off_means_ac_only(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A manual radiator set to 0 % gets no heat from the boiler: the room is
+    the AC's, and it doesn't keep the boiler off for being warm."""
+    coordinator = await _coordinator(
+        hass, _room(ac_entities=[AC], manual_radiator=True), boiler=_emma_boiler()
+    )
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _ac(hass)
+    _emma(hass, own=20.0)
+    coordinator.radiator_advice.set_current("room", 0)
+
+    await coordinator.async_set_heat_source("boiler_only")
+    await hass.async_block_till_done()
+    decision = coordinator.room_decisions["room"]
+    assert decision.manual_setting == 0
+    assert not decision.radiator_wired
+    assert decision.source != "boiler"
+
+    coordinator.radiator_advice.set_current("room", 50)
+    await coordinator.async_run_once()
+    assert coordinator.room_decisions["room"].source == "boiler"
+
+
+async def test_a_manual_radiator_set_to_off_lifts_the_guard(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _guarded(hass)
+    coordinator.radiator_advice.set_current("living", 0)
+
+    await _run(hass, coordinator)
+
+    assert coordinator.boiler_guard is None

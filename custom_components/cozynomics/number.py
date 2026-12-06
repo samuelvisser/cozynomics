@@ -14,12 +14,17 @@ house settings (Comfort, Eco, ...): `number.cozynomics_<room>_<preset>_temperatu
 and, for rooms that can cool, `..._<preset>_cooling_temperature`. They are
 settings (on the room's device page); changing the preset the schedule is on
 moves the room along, unless a change by hand holds it.
+
+Rooms with a manual radiator (one only a person can turn) also get
+`number.cozynomics_<room>_radiator_set_to`: what that radiator is set to
+now, in percent, 0 for off. The person keeps it up to date; CozyNomics uses
+it to know where the boiler's heat goes (see manual_radiator.py).
 """
 
 from __future__ import annotations
 
-from homeassistant.components.number import NumberMode, RestoreNumber
-from homeassistant.const import EntityCategory, UnitOfTemperature
+from homeassistant.components.number import NumberEntity, NumberMode, RestoreNumber
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfTemperature
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -153,6 +158,52 @@ class CozyNomicsPresetTemperature(_RoomTemperatureNumber):
         await self._coordinator.async_preset_changed(self._room_id, self._preset)
 
 
+class CozyNomicsRadiatorSetTo(NumberEntity):
+    """What a room's manual radiator is set to now (%, 0 = off). Kept by
+    the radiator advisor, which stores it across restarts."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_name = "Radiator set to"
+    _attr_icon = "mdi:radiator"
+    _attr_mode = NumberMode.SLIDER
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_native_min_value = 0
+    _attr_native_max_value = 100
+    _attr_native_step = 5
+
+    def __init__(self, coordinator: CozyNomicsCoordinator, room: dict) -> None:
+        self._coordinator = coordinator
+        self._room_id = room["id"]
+        self.entity_id = f"number.{DOMAIN}_{self._room_id}_radiator_set_to"
+        self._attr_unique_id = f"{DOMAIN}_{self._room_id}_radiator_set_to"
+        self.update_room(room, write_state=False)
+
+    def update_room(self, room: dict, *, write_state: bool = True) -> None:
+        self._attr_device_info = _room_device(self._room_id, room)
+        if write_state and self.hass is not None:
+            self.async_write_ha_state()
+
+    @property
+    def native_value(self) -> float | None:
+        return self._coordinator.radiator_advice.current_setting(self._room_id)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self._coordinator.add_listener(self._handle_cycle)
+        self.async_on_remove(lambda: self._coordinator.remove_listener(self._handle_cycle))
+
+    @callback
+    def _handle_cycle(self) -> None:
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+    async def async_set_native_value(self, value: float) -> None:
+        self._coordinator.radiator_advice.set_current(self._room_id, round(value))
+        self.async_write_ha_state()
+        await self._coordinator.async_run_once()
+
+
 class _RoomNumberManager:
     """Keeps the room numbers in step with the rooms and preset names."""
 
@@ -165,14 +216,18 @@ class _RoomNumberManager:
         self._hass = hass
         self._coordinator = coordinator
         self._async_add_entities = async_add_entities
-        self._entities: dict[tuple[str, ...], _RoomTemperatureNumber] = {}
+        self._entities: dict[
+            tuple[str, ...], _RoomTemperatureNumber | CozyNomicsRadiatorSetTo
+        ] = {}
 
     @callback
     def sync(self, config: dict) -> None:
         rooms = {room["id"]: room for room in config.get("rooms", [])}
         presets = config.get("general", {}).get("schedule_presets", [])
-        wanted: dict[tuple[str, ...], tuple[str, str | None, str]] = {}
+        wanted: dict[tuple[str, ...], tuple[str, str | None, str | None]] = {}
         for room_id, room in rooms.items():
+            if room.get("manual_radiator"):
+                wanted[("radiator", room_id)] = (room_id, None, None)
             for edge in room_edges(room):
                 wanted[("scheduled", room_id, edge)] = (room_id, None, edge)
                 for preset in presets:
@@ -183,13 +238,15 @@ class _RoomNumberManager:
                 entity.async_remove(force_remove=True), f"cozynomics_remove_number_{key}"
             )
         self._coordinator.presets.keep(set(rooms), set(presets))
-        new: list[_RoomTemperatureNumber] = []
+        new: list[_RoomTemperatureNumber | CozyNomicsRadiatorSetTo] = []
         for key, (room_id, preset, edge) in wanted.items():
             if (entity := self._entities.get(key)) is not None:
                 entity.update_room(rooms[room_id])
                 continue
             entity = (
-                CozyNomicsScheduledTemperature(self._coordinator, rooms[room_id], edge)
+                CozyNomicsRadiatorSetTo(self._coordinator, rooms[room_id])
+                if edge is None
+                else CozyNomicsScheduledTemperature(self._coordinator, rooms[room_id], edge)
                 if preset is None
                 else CozyNomicsPresetTemperature(self._coordinator, rooms[room_id], preset, edge)
             )
