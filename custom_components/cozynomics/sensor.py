@@ -31,7 +31,8 @@ from homeassistant.const import (
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
+from homeassistant.util import dt as dt_util
 
 from . import CozyNomicsConfigEntry
 from .backfill import MAX_BACKFILL_WEIGHT
@@ -54,6 +55,7 @@ from .channels import FUEL_GAS, Channel, meter_entity_id, room_channels, unit_gr
 from .cost import fuel_prices
 from .projection import warmth_overview
 from .history import TrustPolicy
+from .solar import EXPECTED_CLOUD_UNIQUE_ID
 from .roomtemp import reading, room_max_age, room_sources, room_temperature
 
 _LOGGER = logging.getLogger(__name__)
@@ -385,6 +387,50 @@ def _round(value: float | None, digits: int) -> float | None:
     return None if value is None else round(value, digits)
 
 
+class CozyNomicsExpectedCloudSensor(SensorEntity):
+    """The cloud cover the weather forecast expected for this hour, as
+    forecast about half a day ahead (solar.ExpectedCloud). Its long-term
+    statistics are what the solar model learns from: what the panels made
+    under each forecast sky, so a forecast that tends to be off is learned
+    along with it."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Expected cloud cover"
+    _attr_should_poll = False
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_icon = "mdi:weather-cloudy-clock"
+    _attr_unique_id = EXPECTED_CLOUD_UNIQUE_ID
+    _attr_device_info = DeviceInfo(
+        identifiers={(DOMAIN, "system")}, name=NAME, manufacturer=NAME, model="System"
+    )
+
+    def __init__(self, coordinator: CozyNomicsCoordinator) -> None:
+        self._coordinator = coordinator
+        self._attr_native_value: float | None = None
+        self._attr_extra_state_attributes: dict = {}
+
+    @callback
+    def refresh(self) -> None:
+        kept = self._coordinator.expected_cloud.at(dt_util.utcnow())
+        value = None if kept is None else round(kept[1], 1)
+        attributes = {"forecast_hours_ahead": None if kept is None else round(kept[0], 1)}
+        if value == self._attr_native_value and attributes == self._attr_extra_state_attributes:
+            return
+        self._attr_native_value = value
+        self._attr_extra_state_attributes = attributes
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+    async def async_added_to_hass(self) -> None:
+        self.refresh()
+        # A new hour starts on the hour, not on the next coordinator cycle.
+        self.async_on_remove(
+            async_track_time_change(self.hass, lambda _now: self.refresh(), minute=0, second=1)
+        )
+
+
 class CozyNomicsLearningProgressSensor(SensorEntity):
     """How far CozyNomics is through its learning period: 0 % on the day its
     data starts counting, 100 % once older data from Home Assistant no longer
@@ -534,6 +580,7 @@ class _StatusSensorManager:
         self._system_reasoning_entity: CozyNomicsSystemReasoningSensor | None = None
         self._learning_entity: CozyNomicsLearningProgressSensor | None = None
         self._heat_cost_entity: CozyNomicsHeatCostSensor | None = None
+        self._expected_cloud_entity: CozyNomicsExpectedCloudSensor | None = None
         self._config: dict = {}
 
     @callback
@@ -639,6 +686,10 @@ class _StatusSensorManager:
             self._heat_cost_entity = CozyNomicsHeatCostSensor()
             new_entities.append(self._heat_cost_entity)
 
+        if self._expected_cloud_entity is None:
+            self._expected_cloud_entity = CozyNomicsExpectedCloudSensor(self._coordinator)
+            new_entities.append(self._expected_cloud_entity)
+
         if new_entities:
             self._async_add_entities(new_entities)
 
@@ -662,6 +713,8 @@ class _StatusSensorManager:
             )
         if self._learning_entity is not None:
             self._learning_entity.update_from_config(self._config)
+        if self._expected_cloud_entity is not None:
+            self._expected_cloud_entity.refresh()
         if self._heat_cost_entity is not None:
             self._heat_cost_entity.update_from_yield(
                 self._coordinator, self._config.get("general", {})

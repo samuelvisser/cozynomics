@@ -347,6 +347,9 @@ async def async_energy_defaults(hass: HomeAssistant) -> dict[str, Any]:
         "electricity_price_entity": [],
         "gas_static_price": None,
         "electricity_static_price": None,
+        # Solar panels: each source's power (preferred: precise per hour)
+        # and its energy meter, side by side.
+        "solar": [],
     }
     try:
         from homeassistant.components.energy.data import async_get_manager
@@ -382,7 +385,12 @@ async def async_energy_defaults(hass: HomeAssistant) -> dict[str, Any]:
 
     for source in data.get("energy_sources", []):
         stype = source.get("type")
-        if stype == "gas":
+        if stype == "solar":
+            energy, power = source.get("stat_energy_from"), source.get("stat_rate")
+            valid = [e if isinstance(e, str) and "." in e and ":" not in e else None for e in (energy, power)]
+            if any(valid):
+                result["solar"].append({"energy": valid[0], "power": valid[1]})
+        elif stype == "gas":
             add_flow("gas", "gas_cost", "gas_price_entity", "gas_static_price", source)
         elif stype == "grid":
             flows_from = source.get("flow_from")

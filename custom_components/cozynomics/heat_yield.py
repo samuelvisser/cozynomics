@@ -510,6 +510,9 @@ class HeatYield:
     house_volume: float = 0.0
     # How much of each house figure (by source) is measured, 0 to 1.
     measured: dict[str, float] = field(default_factory=dict)
+    # The house's fuel per source, hour by hour, over the recent days: what
+    # solar (solar.py) is matched against.
+    hourly: dict[str, dict[datetime, float]] = field(default_factory=dict)
 
     def get(self, source: str) -> float | None:
         return self.per_unit.get(source)
@@ -631,8 +634,14 @@ async def async_measure(
 
     result = HeatYield(updated=dt_util.utcnow(), house_volume=inputs.house_volume)
     days_by_room: dict[str, dict[date, RoomDay]] = {}
+    recent_from = dt_util.start_of_local_day(now) - timedelta(days=RECENT_DAYS)
     for room in inputs.rooms:
         meters = {c.key: await series(c.request) for c in room.channels}
+        for key, samples in meters.items():
+            hourly = result.hourly.setdefault(BY_KEY[key].source, {})
+            for sample in samples:
+                if sample.start >= recent_from:
+                    hourly[sample.start] = hourly.get(sample.start, 0.0) + max(0.0, sample.value)
         days = room_days(room, temperatures, outdoor, meters, neighbour_temperatures)
         days_by_room[room.room_id] = days
         result.volumes[room.room_id] = room.volume

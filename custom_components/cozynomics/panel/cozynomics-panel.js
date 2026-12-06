@@ -48,6 +48,8 @@ const money = (value, currency, digits = 2) => {
   }
 };
 
+const kwh = (value) => (value === null || value === undefined ? "–" : `${Number(value).toFixed(value >= 10 ? 1 : 2)} kWh`);
+
 const temp = (value) => (value === null || value === undefined ? "–" : `${Number(value).toFixed(1)} °C`);
 
 class CozyNomicsPanel extends HTMLElement {
@@ -371,15 +373,63 @@ class CozyNomicsPanel extends HTMLElement {
         </div>
         ${sources.length
           ? sources
-              .map((s) => this._row(`${SOURCE_LABELS[s] || s} only`, `<span class="${s === cheapest ? "strong" : ""}">${esc(money(only[s], c.currency))}</span>`))
+              .map((s) => {
+                const after = next.cost_if_only_after_solar?.[s];
+                const fuel = next.fuel_if_only?.[s];
+                const parts = [`<span class="${s === cheapest && after === undefined ? "strong" : ""}">${esc(money(only[s], c.currency))}</span>`];
+                if (after !== undefined) {
+                  parts.push(`<span class="dim">if all bought;</span><span class="strong">${esc(money(after, c.currency))}</span><span class="dim">after solar</span>`);
+                }
+                if (s !== "boiler" && fuel !== undefined) parts.push(`<span class="dim">${esc(`(${kwh(fuel)}${next.solar_covers?.[s] ? `, ${kwh(next.solar_covers[s])} from the panels` : ""})`)}</span>`);
+                return this._row(`${SOURCE_LABELS[s] || s} only`, parts.join(""));
+              })
               .join("")
           : `<div class="reason">Costs appear once each source is measured (${esc(c.measured.reason || "not yet")}).</div>`}
-        <div class="dim">${esc(`${next.degree_hours} degree-hours, ${next.free_degree_hours} of them free (sun, people, appliances). CozyNomics' mix lands between these.`)}</div>`;
+        ${this._solarComingRow(c)}
+        <div class="dim">${esc(`${next.degree_hours} degree-hours, ${next.free_degree_hours} of them free (sun through the windows, people, appliances). CozyNomics' mix lands between these.`)}</div>`;
     }
     return `
       <div class="card" data-key="coming">
         <div class="card-head"><div class="room-name">The coming day</div></div>
         ${body}
+      </div>`;
+  }
+
+  _solarComingRow(c) {
+    const sun = c.solar;
+    if (!sun) return "";
+    if (!sun.coming) return this._row("Solar", `<span class="dim">${esc(sun.reason || "No solar forecast yet")}</span>`);
+    const cloud = sun.coming.cloud === null || sun.coming.cloud === undefined ? "" : `with ${sun.coming.cloud}% clouds forecast in daylight`;
+    return this._row("Solar", `<span>${esc(`${kwh(sun.coming.expected_kwh)} expected`)}</span><span class="dim">${esc(cloud)}</span>`);
+  }
+
+  // What the panels make under each band of forecast cloud cover, learned
+  // from your own production (solar.py).
+  _solarCard(c) {
+    const sun = c.solar;
+    if (!sun) return "";
+    const m = sun.model;
+    let body;
+    if (!m) {
+      body = `<div class="reason">${esc(sun.reason || "Not learned yet.")}</div>`;
+    } else {
+      const bands = m.bands
+        .map((b) => {
+          const share = Math.round(100 * b.measured);
+          const how = share >= 95 ? "measured" : share > 0 ? `${share}% measured` : "estimate";
+          return this._row(`${b.low}–${b.high}% clouds`, `<span>${esc(`${kwh(b.midday_kwh)} an hour at midday`)}</span><span class="dim">${esc(how)}</span>`);
+        })
+        .join("");
+      body = `
+        <div class="reason">${esc(`What your panels make at midday today, by the cloud cover the forecast expected. Learned from ${Math.round(m.hours)} daylight hours of your own production, so the forecast's own misses are in it too.`)}</div>
+        ${bands}`;
+    }
+    const used = sun.entities?.length ? `<div class="dim">${esc(`From ${sun.entities.join(", ")}.`)}</div>` : "";
+    return `
+      <div class="card" data-key="solar">
+        <div class="card-head"><div class="room-name">Solar panels</div><span class="dim">free electricity, used by the AC first</span></div>
+        ${body}
+        ${used}
       </div>`;
   }
 
@@ -393,33 +443,55 @@ class CozyNomicsPanel extends HTMLElement {
         </div>`;
     }
     const sources = ["boiler", "ac"].filter((s) => days.some((d) => d.cost[s] !== undefined));
+    // Bought: after solar where it is known, else all of it.
+    const bought = (d, s) => d.cost_after_solar?.[s] ?? d.cost[s] ?? 0;
+    const fromSun = (d, s) => Math.max(0, (d.cost[s] || 0) - bought(d, s));
     const total = (d) => sources.reduce((sum, s) => sum + (d.cost[s] || 0), 0);
+    const totalAfter = (d) => sources.reduce((sum, s) => sum + bought(d, s), 0);
+    const hasSolar = days.some((d) => d.solar);
     const max = Math.max(...days.map(total), 0.01);
     const label = (d) => new Date(`${d.day}T12:00:00`).toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
     const bars = days
       .map((d) => {
-        const tip = `${label(d)}: ${sources.map((s) => `${SOURCE_LABELS[s]} ${money(d.cost[s], c.currency)}`).join(", ")}, total ${money(total(d), c.currency)}; outside ${temp(d.outside)}`;
-        const segments = sources
-          .map((s) => {
-            const h = ((d.cost[s] || 0) / max) * 100;
-            return h > 0 ? `<div class="seg ${SOURCE_CLASS[s]}" style="height:${h}%"></div>` : "";
+        const sunPart = sources.reduce((sum, s) => sum + fromSun(d, s), 0);
+        const tip = `${label(d)}: ${sources.map((s) => `${SOURCE_LABELS[s]} ${money(d.cost[s], c.currency)}`).join(", ")}, total ${money(total(d), c.currency)}${hasSolar ? `, ${money(totalAfter(d), c.currency)} after solar` : ""}; outside ${temp(d.outside)}`;
+        const segments = [
+          ...sources.map((s) => [SOURCE_CLASS[s], bought(d, s)]),
+          ["s3", sunPart],
+        ]
+          .map(([cls, value]) => {
+            const h = (value / max) * 100;
+            return h > 0 ? `<div class="seg ${cls}" style="height:${h}%"></div>` : "";
           })
           .join("");
         return `<div class="bar" title="${esc(tip)}"><div class="stack">${segments}</div><div class="tick">${esc(String(new Date(`${d.day}T12:00:00`).getDate()))}</div></div>`;
       })
       .join("");
+    const solarCols = hasSolar ? ["AC kWh", "From solar", "Solar made"] : [];
+    const num = (v) => (v === null || v === undefined ? "–" : Number(v).toFixed(2));
     const rows = days
-      .map((d) => `<tr><td>${esc(label(d))}</td><td>${esc(temp(d.outside))}</td>${sources.map((s) => `<td>${esc(money(d.cost[s], c.currency))}</td>`).join("")}<td>${esc(money(total(d), c.currency))}</td></tr>`)
+      .map((d) => {
+        const sunny = hasSolar
+          ? [num(d.fuel?.ac), num(d.solar?.covered?.ac ?? (d.solar ? 0 : null)), num(d.solar?.produced)]
+          : [];
+        const after = hasSolar ? [money(totalAfter(d), c.currency)] : [];
+        return `<tr><td>${esc(label(d))}</td><td>${esc(temp(d.outside))}</td>${sources.map((s) => `<td>${esc(money(d.cost[s], c.currency))}</td>`).join("")}${sunny.map((v) => `<td>${esc(v)}</td>`).join("")}<td>${esc(money(total(d), c.currency))}</td>${after.map((v) => `<td class="strong">${esc(v)}</td>`).join("")}</tr>`;
+      })
       .join("");
     const sum = days.reduce((acc, d) => acc + total(d), 0);
+    const sumAfter = days.reduce((acc, d) => acc + totalAfter(d), 0);
+    const head = hasSolar
+      ? `${money(sum, c.currency)} if all bought, ${money(sumAfter, c.currency)} after solar, over ${days.length} days at today's prices`
+      : `${money(sum, c.currency)} over ${days.length} days, at today's prices`;
+    const legend = [...sources.map((s) => [SOURCE_CLASS[s], SOURCE_LABELS[s]]), ...(hasSolar ? [["s3", "Paid by solar"]] : [])];
     return `
       <div class="card wide" data-key="days">
-        <div class="card-head"><div class="room-name">What heating cost</div><span class="dim">${esc(`${money(sum, c.currency)} over ${days.length} days, at today's prices`)}</span></div>
-        <div class="legend">${sources.map((s) => `<span><i class="key ${SOURCE_CLASS[s]}"></i>${esc(SOURCE_LABELS[s])}</span>`).join("")}</div>
+        <div class="card-head"><div class="room-name">What heating cost</div><span class="dim">${esc(head)}</span></div>
+        <div class="legend">${legend.map(([cls, name]) => `<span><i class="key ${cls}"></i>${esc(name)}</span>`).join("")}</div>
         <div class="bars" style="--top:'${esc(money(max, c.currency))}'">${bars}</div>
         <details>
           <summary>Table</summary>
-          <table><thead><tr><th>Day</th><th>Outside</th>${sources.map((s) => `<th>${esc(SOURCE_LABELS[s])}</th>`).join("")}<th>Total</th></tr></thead><tbody>${rows}</tbody></table>
+          <div class="scroll"><table><thead><tr><th>Day</th><th>Outside</th>${sources.map((s) => `<th>${esc(SOURCE_LABELS[s])}</th>`).join("")}${solarCols.map((h) => `<th>${esc(h)}</th>`).join("")}<th>Total</th>${hasSolar ? "<th>After solar</th>" : ""}</tr></thead><tbody>${rows}</tbody></table></div>
         </details>
       </div>`;
   }
@@ -469,6 +541,7 @@ class CozyNomicsPanel extends HTMLElement {
         ${this._priceCard(costs)}
         ${this._comingCard(costs)}
         ${this._measureCard(costs)}
+        ${this._solarCard(costs)}
         ${this._daysCard(costs)}
       </div>`
       : "";
@@ -690,7 +763,7 @@ class CozyNomicsPanel extends HTMLElement {
       </div>
       ${this._lineChart(r.current.hours, series, cur, width)}
       <div class="legend">${series.map((s) => `<span><i class="key ${s.cls}${s.dash ? " dashed" : ""}"></i>${esc(s.name)}</span>`).join("")}</div>
-      <div class="dim">A model: the heat the house needs follows the forecast, shared by room volume; a radiator at X% under the AC gives X% of that room's heat. AC heat costs ${esc(Math.round(now.ratio * 100))}% of gas heat over the coming day.</div>`;
+      <div class="dim">A model: the heat the house needs follows the forecast, shared by room volume; a radiator at X% under the AC gives X% of that room's heat. AC heat costs ${esc(Math.round(now.ratio * 100))}% of gas heat over the coming day.${now.solar_kwh ? ` The panels are expected to pay for ${esc(kwh(now.solar_kwh))} of the AC's electricity (${esc(money(now.ac_if_bought - now.ac, cur))}).` : ""}</div>`;
   }
 
   // Drawn at the width it is shown at, so its text stays readable on a phone.
@@ -835,9 +908,11 @@ CozyNomicsPanel.styles = `
   .strong { font-weight: 600; }
   .s1 { background: #257de0; }
   .s2 { background: #f47230; }
+  .s3 { background: #d9a300; }
   @media (prefers-color-scheme: dark) {
     .s1 { background: #338ced; }
     .s2 { background: #e76624; }
+    .s3 { background: #e8b923; }
     .s1-stroke { stroke: #338ced; }
     .s2-stroke { stroke: #e76624; }
   }
@@ -851,6 +926,8 @@ CozyNomicsPanel.styles = `
   .seg { width: 100%; max-width: 40px; margin: 0 auto; }
   .stack .seg:last-child { border-radius: 4px 4px 0 0; }
   .tick { font-size: 10px; color: var(--secondary-text-color); text-align: center; white-space: nowrap; overflow: hidden; margin-top: 4px; height: 14px; }
+  .scroll { overflow-x: auto; }
+  td { white-space: nowrap; }
   table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
   th, td { text-align: right; padding: 4px 6px; border-top: 1px solid var(--divider-color, #eee); }
   th:first-child, td:first-child { text-align: left; }

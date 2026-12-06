@@ -95,6 +95,7 @@ GENERAL_SECTIONS = (
     Section("defaults"),
     Section("windows"),
     Section("night"),
+    Section("solar"),
     Section("history"),
     Section("estimates"),
 )
@@ -161,6 +162,8 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["night_quiet_ac"]),
     Field("night_quiet_ac_margin", number(0.5, 5, 0.5, "°C"), section="night",
           default=DEFAULT_GENERAL["night_quiet_ac_margin"]),
+    Field("solar_entities", entity("sensor", device_class=["power", "energy"], multiple=True), section="solar"),
+    Field("cloud_cover_entity", entity("sensor"), section="solar"),
     Field("data_trusted_from", DATE, section="history"),
     Field("learning_days", number(0, 1095, 1, "d"), section="history",
           default=DEFAULT_GENERAL["learning_days"]),

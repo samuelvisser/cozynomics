@@ -93,6 +93,17 @@
               "night_quiet_ac_margin": "A room this far below its target gets its AC anyway, and so does a room with nothing else to heat it that drops below the heat source floor."
             }
           },
+          "solar": {
+            "name": "Solar panels",
+            "data": {
+              "solar_entities": "Solar power or energy sensors",
+              "cloud_cover_entity": "Earlier cloud cover forecasts"
+            },
+            "data_description": {
+              "solar_entities": "What your panels produce, for the costs after solar. A power sensor (W) is best: it is precise hour by hour. Leave empty to use the solar panels on the Energy dashboard.",
+              "cloud_cover_entity": "CozyNomics learns what your panels make under the cloud cover the forecast expected, and keeps its own record of that from now on (Expected cloud cover sensor). If you kept such a record before, a sensor showing each hour the cloud cover forecast for it in %, pick it here to learn from that time too."
+            }
+          },
           "history": {
             "name": "Learning from history",
             "data": {
@@ -247,6 +258,17 @@
               "night_end": "Can be the next morning: 23:00 to 08:00.",
               "night_quiet_ac": "At night the AC doesn't heat, so the outdoor unit stays quiet: rooms with radiators or heaters use those, rooms with only an AC wait. An AC you turn on yourself still runs, and so do full blast and cooling.",
               "night_quiet_ac_margin": "A room this far below its target gets its AC anyway, and so does a room with nothing else to heat it that drops below the heat source floor."
+            }
+          },
+          "solar": {
+            "name": "Solar panels",
+            "data": {
+              "solar_entities": "Solar power or energy sensors",
+              "cloud_cover_entity": "Earlier cloud cover forecasts"
+            },
+            "data_description": {
+              "solar_entities": "What your panels produce, for the costs after solar. A power sensor (W) is best: it is precise hour by hour. Leave empty to use the solar panels on the Energy dashboard.",
+              "cloud_cover_entity": "CozyNomics learns what your panels make under the cloud cover the forecast expected, and keeps its own record of that from now on (Expected cloud cover sensor). If you kept such a record before, a sensor showing each hour the cloud cover forecast for it in %, pick it here to learn from that time too."
             }
           },
           "history": {

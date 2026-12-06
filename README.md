@@ -65,6 +65,7 @@ The architecture behind this, and the steps still to come, are in
 | Away switch: everything off, boiler thermostat lowered, restored afterwards | ✅ 0.3.1 |
 | Manual radiators: one set-and-leave setting, revised at most weekly | ✅ 0.4.0 |
 | Manual radiators know what they're set to (0 % = off: the room's other sources only) | ✅ 0.7.0 |
+| Costs after solar, past and coming day: the panels pay for the AC first, hour by hour | ✅ 0.9.0 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
@@ -491,6 +492,34 @@ card and each room's under **Cost per degree-hour**. The diagnostic sensor
 **AC heat cost vs gas** (`sensor.cozynomics_ac_heat_cost_vs_gas`) has the
 house ratio over the coming day, every room's, and the figures and
 neighbour couplings as attributes.
+
+### Solar panels
+
+The panels' electricity is free, so every cost comes twice on the CozyNomics
+page: **if all bought**, and **after solar** (`solar.py`).
+
+**The past.** Hour by hour, what the panels made goes to the electric heat
+first (the AC, then electric heaters), up to what each used that hour; that
+part costs nothing. Matching per hour matters: an AC that heats at night
+gets nothing from the panels, however sunny the afternoon was. The panels
+are read from the Energy dashboard's solar sources (their power sensor where
+they have one, since an energy meter often counts in steps of 0.1 kWh), or
+from **Solar power or energy sensors** in the house settings.
+
+**The coming day.** CozyNomics learns what your panels make under the cloud
+cover *the forecast expected*, not the cloud cover there turned out to be,
+so a forecast that tends to be off is learned along with it. For that it
+reads the weather forecast every hour and keeps, for each hour, the cloud
+cover forecast about half a day before it: the **Expected cloud cover**
+sensor (`sensor.cozynomics_expected_cloud_cover`), whose history is what it
+learns from. Each daylight hour's production is compared with what a clear
+sky gives at that sun position, in cloud bands (0–25 %, …, 98–100 %), recent
+weeks counting most. If you kept such a record before CozyNomics did (a
+sensor that shows each hour the cloud cover the forecast gave for it), pick
+it as **Earlier cloud cover forecasts** to learn from that time too. The
+coming day's forecast cloud cover then gives the panels' expected kWh per
+hour, which pays for the AC's expected use hour by hour, and the
+preferences preview shows its cost after solar too.
 
 ### Boiler guard
 

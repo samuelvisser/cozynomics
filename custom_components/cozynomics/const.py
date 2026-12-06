@@ -251,6 +251,11 @@ DEFAULT_GENERAL: dict = {
     # Outside conditions — no reliable auto-detection yet, user picks them.
     "outside_temp_entity": None,
     "weather_entity": None,
+    # Solar panels (solar.py): their power or energy sensors; empty reads
+    # them from the Energy dashboard. cloud_cover_entity: an earlier record
+    # of the forecast's cloud cover (%), from before CozyNomics kept its own.
+    "solar_entities": [],
+    "cloud_cover_entity": None,
     # Behavioural defaults, inherited by rooms unless overridden
     "default_comfort_band": 0.4,
     "default_window_override_minutes": 120,
