@@ -416,24 +416,37 @@ class CozyNomicsExpectedWeatherSensor(SensorEntity):
         self._attr_icon = "mdi:weather-cloudy-clock" if series.variable == VAR_CLOUD else "mdi:weather-sunny-alert"
         self._attr_native_value: float | None = None
         self._attr_extra_state_attributes: dict = {}
+        # Whether the values above reached Home Assistant.
+        self._written = False
 
     @callback
     def refresh(self) -> None:
         kept = self._coordinator.expected_weather.at(self._series, dt_util.utcnow())
         value = None if kept is None else round(kept[1], 1)
         attributes = {"forecast_hours_ahead": None if kept is None else round(kept[0], 1)}
-        if value == self._attr_native_value and attributes == self._attr_extra_state_attributes:
+        if (
+            value == self._attr_native_value
+            and attributes == self._attr_extra_state_attributes
+            and self._written
+        ):
             return
         self._attr_native_value = value
         self._attr_extra_state_attributes = attributes
         if self.hass is not None:
             self.async_write_ha_state()
+            self._written = True
+
+    @callback
+    def _hour_started(self, _now) -> None:
+        self.refresh()
 
     async def async_added_to_hass(self) -> None:
         self.refresh()
         # A new hour starts on the hour, not on the next coordinator cycle.
+        # (A @callback, so it runs in the event loop: a plain lambda would
+        # run in a worker thread, where writing the state is refused.)
         self.async_on_remove(
-            async_track_time_change(self.hass, lambda _now: self.refresh(), minute=0, second=1)
+            async_track_time_change(self.hass, self._hour_started, minute=0, second=1)
         )
 
 
