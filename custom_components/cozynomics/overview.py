@@ -52,6 +52,7 @@ def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
     rooms = []
     for room in config.get("rooms", []):
         decision = decisions.get(room["id"])
+        manual_setting = coordinator.radiator_advice.current_setting(room["id"])
         rooms.append(
             {
                 "id": room["id"],
@@ -64,9 +65,10 @@ def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
                 ],
                 "radiator_entities": room.get("radiator_entities", []),
                 "manual_radiator": room.get("manual_radiator", False),
+                "manual_radiator_setting": manual_setting,
                 "window_entities": room.get("window_entities", []),
                 "temperature_sources": room.get("temperature_sources", []),
-                "boiler_off_above": guard_limit(room, boiler),
+                "boiler_off_above": guard_limit(room, boiler, manual_setting),
                 "decision": asdict(decision) if decision else None,
             }
         )

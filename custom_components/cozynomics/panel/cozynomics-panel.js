@@ -199,7 +199,15 @@ class CozyNomicsPanel extends HTMLElement {
       .join("");
     const radiators = [
       ...room.radiator_entities.map((v) => this._entity(v)),
-      room.manual_radiator ? '<span class="chip plain">Manual radiator</span>' : "",
+      room.manual_radiator
+        ? `<span class="chip plain">Manual radiator${
+            room.manual_radiator_setting === 0
+              ? ", off"
+              : room.manual_radiator_setting !== null && room.manual_radiator_setting !== undefined
+                ? `, ${esc(room.manual_radiator_setting)}%`
+                : ""
+          }</span>`
+        : "",
     ].join("");
     const sources = room.temperature_sources
       .map((s) => {
