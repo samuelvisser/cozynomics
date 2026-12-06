@@ -405,6 +405,7 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("thermostat_source", choice(THERMOSTAT_SOURCES, "thermostat_source"), required=True,
           default=THERMOSTAT_SOURCE_VIRTUAL),
     Field("thermostat_entity", entity(["climate", "number", "input_number"])),
+    Field("linked_thermostat", entity("climate")),
     Field("temperature_entities", entity(["sensor", "climate"], multiple=True)),
     Field("window_entities", WINDOW_SENSORS),
     Field("window_drop_detection", TOGGLE, required=True, default=False),

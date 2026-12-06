@@ -101,6 +101,8 @@ areas (an open-plan kitchen and living room), or none.
 3. Choose its thermostat. By default CozyNomics creates one
    (`climate.cozynomics_<room>`); you can also point it at an existing
    `climate`, `number` or `input_number` entity, such as an ESP32 display.
+   A room with a thermostat CozyNomics created can also get a **Linked wall
+   thermostat** (see below).
 4. Tick **Has a radiator that must be opened by hand** for a radiator that
    isn't smart yet.
 5. If you picked more than one temperature sensor, the last form calibrates
@@ -123,6 +125,29 @@ The result is `sensor.cozynomics_<room>_temperature`, which the room's
 thermostat shows and the decision loop works with. Its attributes list every
 source with its reading, weight and correction. Unavailable sensors are left
 out until they come back.
+
+### A wall thermostat linked to the room
+
+The plan for every room is a thermostat on the wall. A room can link one to
+the thermostat CozyNomics created for it, so the two act as one:
+
+- The room's setpoint, from a schedule, the Home app or a dashboard, shows on
+  the wall thermostat. Turning the wall thermostat to a new setpoint sets the
+  room, and turns a room that was off back on.
+- Only setpoints are shared, never on or off. Switching the room off leaves
+  the wall thermostat in its own mode, at the standby temperature (the
+  boiler's valve standby), so it doesn't heat the room by itself. Switching
+  the wall thermostat off leaves the room as it is; what that means for the
+  device itself still holds (a Plugwise Emma switched off stops the boiler).
+- When the wall thermostat is the boiler's own thermostat, CozyNomics leaves
+  it alone while it holds it lowered (Away, heat source AC only).
+- If Home Assistant stops, the wall thermostat keeps the last setpoint. One
+  that drives heat itself, like the Emma, keeps the room warm. At startup, a
+  setpoint someone put on it meanwhile becomes the room's.
+
+A Plugwise Emma with External Control still fires the boiler on its own
+while its room is below its setpoint: it only follows Home Assistant while it
+has no heat demand of its own.
 
 ### Changing a device by hand
 
@@ -855,6 +880,7 @@ history.py        reads history: trusted data from the trusted-from date, backfi
 backfill/         older data Home Assistant already has, weighted below trusted data
 samples.py        the shapes history is passed around in
 climate.py        virtual thermostats
+linked_thermostat.py  a wall thermostat linked to a virtual one
 device_control.py mode-and-target controls for each AC and valve
 sensor.py         room status and reasoning, boiler status, house reasoning
 binary_sensor.py  attention needed, per room and for the house

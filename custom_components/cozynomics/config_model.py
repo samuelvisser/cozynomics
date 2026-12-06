@@ -291,6 +291,14 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "mode": mode,
         "thermostat_source": thermostat_source,
         "thermostat_entity": thermostat_entity,
+        # A physical thermostat that shows and sets the setpoint of a room
+        # with a virtual thermostat (linked_thermostat.py).
+        "linked_thermostat": (
+            linked
+            if thermostat_source == THERMOSTAT_SOURCE_VIRTUAL
+            and (linked := as_entity(raw.get("linked_thermostat"))) != thermostat_entity
+            else None
+        ),
         **temperature_sources(raw),
         "window_entities": as_entity_list(raw.get("window_entities")),
         "radiator_entities": as_entity_list(raw.get("radiator_entities")),

@@ -40,6 +40,8 @@ from homeassistant.util import dt as dt_util
 from . import reasoning
 from .config_model import RuntimeConfig, with_room_overrides
 from .const import (
+    BOILER_DEMAND_THERMOSTAT_SETPOINT,
+    DEFAULT_BOILER,
     VALVE_CONTROL_POSITION,
     COORDINATOR_UPDATE_INTERVAL_SECONDS,
     DIRECTION_COOL,
@@ -687,6 +689,26 @@ class CozyNomicsCoordinator:
         while away, and while only the ACs may heat (its own room calling
         would fire the boiler)."""
         return self.away or self.heat_source == HEAT_SOURCE_AC_ONLY
+
+    def thermostat_link_paused(self, entity_id: str) -> bool:
+        """Whether a room's linked thermostat (linked_thermostat.py) must be
+        left alone now: it is the boiler's own thermostat, and CozyNomics
+        holds it lowered (Away, AC only) or raises it to fire the boiler."""
+        boiler = self._config.data.get("boiler", {})
+        if entity_id != boiler.get("climate_entity"):
+            return False
+        return (
+            self.thermostat_lowered
+            or boiler.get("demand_strategy") == BOILER_DEMAND_THERMOSTAT_SETPOINT
+        )
+
+    @property
+    def standby_setpoint(self) -> float:
+        """The setpoint a switched-off room leaves on heating devices it
+        doesn't control the mode of: the house's frost standby."""
+        boiler = self._config.data.get("boiler", {})
+        value = boiler.get("valve_standby_temp")
+        return float(value if value is not None else DEFAULT_BOILER["valve_standby_temp"])
 
     async def async_set_heat_source(self, source: str) -> None:
         """Which source may heat the house (select.py). AC only lowers the
