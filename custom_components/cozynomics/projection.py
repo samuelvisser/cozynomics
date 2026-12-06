@@ -6,11 +6,15 @@ the weather forecast's outside temperature and the inside temperature of the
 last days, turns them into degree-hours, takes off the free heat the house
 gets, and prices what is left as if one source supplied it all. That is the
 range CozyNomics plays in: its real mix lands between the two.
+
+Both come twice: as if all electricity were bought, and after solar, where
+the panels' production pays for the electric heat hour by hour (solar.py).
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -23,6 +27,7 @@ from .channels import CHANNELS
 from .cost import FUEL, prefers_gas, price_outlook, room_radiator_base
 from .config_model import with_room_overrides
 from .heat_yield import DaySummary, HeatYield
+from .solar import ELECTRIC, SolarOutlook
 from .tuning import resolve
 
 _LOGGER = logging.getLogger(__name__)
@@ -42,6 +47,8 @@ class Forecast:
     fetched: datetime
     # Hour by hour: (start, °C). A daily forecast repeats its mean.
     hourly: tuple[tuple[datetime, float], ...] = ()
+    # Hour by hour: (start, cloud cover %), where the forecast has it.
+    cloud: tuple[tuple[datetime, float], ...] = ()
 
 
 async def async_forecast(hass: HomeAssistant, weather_entity: str | None) -> Forecast | None:
@@ -65,6 +72,7 @@ async def async_forecast(hass: HomeAssistant, weather_entity: str | None) -> For
         entries = (response or {}).get(weather_entity, {}).get("forecast") or []
         temps: list[float] = []
         hourly: list[tuple[datetime, float]] = []
+        cloud: list[tuple[datetime, float]] = []
         for entry in entries:
             when = dt_util.parse_datetime(str(entry.get("datetime", "")))
             if when is None or not now <= dt_util.as_utc(when) < now + timedelta(hours=24):
@@ -75,44 +83,81 @@ async def async_forecast(hass: HomeAssistant, weather_entity: str | None) -> For
             value = (float(high) + float(low)) / 2 if kind == "daily" and low is not None else float(high)
             temps.append(value)
             hourly.append((dt_util.as_utc(when), value))
+            if (cover := entry.get("cloud_coverage")) is not None:
+                cloud.append((dt_util.as_utc(when), float(cover)))
         if temps:
             mean = sum(temps) / len(temps)
             if kind == "daily":
                 hourly = [(now + timedelta(hours=h), mean) for h in range(24)]
-            return Forecast(mean, len(temps), now, tuple(sorted(hourly)))
+                cover = sum(c for _, c in cloud) / len(cloud) if cloud else None
+                cloud = [] if cover is None else [(start, cover) for start, _ in hourly]
+            return Forecast(mean, len(temps), now, tuple(sorted(hourly)), tuple(sorted(cloud)))
     return None
 
 
-def day_cost(day: DaySummary, prices: dict[str, float | None]) -> dict[str, float | None]:
-    """What a day's metered fuel costs per source, at `prices`."""
+def day_cost(
+    day: DaySummary, prices: dict[str, float | None], solar_share: Mapping[str, float] | None = None
+) -> dict[str, float | None]:
+    """What a day's metered fuel costs per source, at `prices`; with
+    `solar_share` (per source, 0 to 1), only the part that was bought."""
+    share = solar_share or {}
     return {
-        source: (amount * prices[source]) if prices.get(source) is not None else None
+        source: (amount * (1 - share.get(source, 0.0)) * prices[source])
+        if prices.get(source) is not None
+        else None
         for source, amount in day.fuel.items()
     }
 
 
+def solar_cover(kwh: Mapping[datetime, float], solar: Mapping[datetime, float]) -> float:
+    """How many of `kwh` (per hour) the panels' `solar` (per hour) covers."""
+    return sum(min(amount, solar.get(hour, 0.0)) for hour, amount in kwh.items())
+
+
 def coming_day(
-    heat_yield: HeatYield | None, forecast: Forecast | None, prices: dict[str, float | None]
+    heat_yield: HeatYield | None,
+    forecast: Forecast | None,
+    prices: dict[str, float | None],
+    solar: SolarOutlook | None = None,
 ) -> dict[str, Any] | None:
     """The coming day's heat, and what it costs from each measured source
-    alone. None without a forecast or recent days to go on."""
+    alone, bought and after solar. None without a forecast or recent days
+    to go on."""
     if heat_yield is None or forecast is None or not heat_yield.recent:
         return None
     recent = heat_yield.recent[-INSIDE_FROM_DAYS:]
     inside = sum(d.inside for d in recent) / len(recent)
     degree_hours = max(0.0, (inside - forecast.outside) * 24)
-    needed = max(0.0, degree_hours - (heat_yield.free or 0.0))
+    free = heat_yield.free or 0.0
+    needed = max(0.0, degree_hours - free)
+    # How the need spreads over the hours: colder hours need more.
+    spread = {start: max(0.0, inside - outside - free / 24) for start, outside in forecast.hourly}
+    spread_total = sum(spread.values())
+    sun = solar.coming_by_hour() if solar else {}
     if_only: dict[str, float] = {}
+    after_solar: dict[str, float] = {}
+    fuel: dict[str, float] = {}
+    covered: dict[str, float] = {}
     for source, per_unit in heat_yield.per_unit.items():
         price = prices.get(source)
-        if price is not None and per_unit > 0:
-            if_only[source] = needed / per_unit * price
+        if price is None or per_unit <= 0:
+            continue
+        amount = needed / per_unit
+        if_only[source] = amount * price
+        fuel[source] = amount
+        if source in ELECTRIC and sun and spread_total > 0:
+            hourly = {h: amount * n / spread_total for h, n in spread.items()}
+            covered[source] = solar_cover(hourly, sun)
+            after_solar[source] = (amount - covered[source]) * price
     return {
         "outside": round(forecast.outside, 1),
         "inside": round(inside, 1),
         "degree_hours": round(degree_hours),
-        "free_degree_hours": round(heat_yield.free or 0.0),
+        "free_degree_hours": round(free),
         "cost_if_only": {k: round(v, 2) for k, v in if_only.items()},
+        "cost_if_only_after_solar": {k: round(v, 2) for k, v in after_solar.items()},
+        "fuel_if_only": {k: round(v, 2) for k, v in fuel.items()},
+        "solar_covers": {k: round(v, 2) for k, v in covered.items()},
     }
 
 
@@ -159,17 +204,31 @@ def cost_overview(
     ratio: float | None,
     basis: str,
     radiator_base: float,
+    solar: SolarOutlook | None = None,
 ) -> dict[str, Any]:
     """Everything the overview page shows about cost, as plain JSON."""
     prices = {source: price_outlook(hass, general, fuel) for source, fuel in _FUEL.items()}
     days = []
+
+    def rounded(values: Mapping[str, float | None], digits: int = 2) -> dict[str, float | None]:
+        return {k: None if v is None else round(v, digits) for k, v in values.items()}
+
     for day in heat_yield.recent if heat_yield else []:
-        costs = day_cost(day, prices)
+        sunny = solar.days.get(day.day) if solar else None
+        share = {s: sunny.share(s) for s in ELECTRIC} if sunny else {}
         days.append(
             {
-                **{k: v for k, v in asdict(day).items() if k != "day"},
+                **{k: v for k, v in asdict(day).items() if k not in ("day", "fuel")},
+                "fuel": rounded(day.fuel),
                 "day": day.day.isoformat(),
-                "cost": {k: None if v is None else round(v, 2) for k, v in costs.items()},
+                "cost": rounded(day_cost(day, prices)),
+                "cost_after_solar": rounded(day_cost(day, prices, share)),
+                "solar": {
+                    "produced": round(sunny.produced, 2),
+                    "covered": rounded({s: day.fuel[s] * share[s] for s in ELECTRIC if s in day.fuel}),
+                }
+                if sunny
+                else None,
             }
         )
     return {
@@ -188,7 +247,8 @@ def cost_overview(
             "updated": heat_yield.updated.isoformat() if heat_yield and heat_yield.updated else None,
         },
         "days": days,
-        "coming_day": coming_day(heat_yield, forecast, prices),
+        "coming_day": coming_day(heat_yield, forecast, prices, solar),
+        "solar": solar.as_dict() if solar else None,
     }
 
 
@@ -257,6 +317,7 @@ def simulate(
     prices: dict[str, float | None],
     rooms: list[RoomShare],
     tuning: dict[str, Any],
+    sun: Mapping[datetime, float] | None = None,
 ) -> dict[str, Any] | None:
     """The coming day hour by hour under `tuning` ({house, rooms}):
     cumulative cost, and the choices CozyNomics would make.
@@ -265,7 +326,8 @@ def simulate(
     degree-hours, shared by volume; rooms with only radiators use gas, rooms
     with only an AC the AC; in a room with both, a radiator held at X % under
     the AC supplies X % of that room's heat, and once gas is the cheaper
-    heat, all of it.
+    heat, all of it. The AC's electricity comes from the panels first,
+    where `sun` (kWh per hour) has any.
     """
     gas_price, ac_price = prices.get(SOURCE_BOILER), prices.get(SOURCE_AC)
     per_gas, per_ac = yields.get(SOURCE_BOILER), yields.get(SOURCE_AC)
@@ -292,11 +354,16 @@ def simulate(
             )
             bases[room.room_id] = base
             gas_share += room.share * base / 100
-    hours, cumulative, gas_total, ac_total = [], [], 0.0, 0.0
+    sun = sun or {}
+    hours, cumulative, gas_total, ac_total, ac_bought, from_sun = [], [], 0.0, 0.0, 0.0, 0.0
     for start, outside in forecast.hourly:
         need = max(0.0, inside - outside - free_per_day / 24)
         gas_total += need * gas_share * gas_cost
-        ac_total += need * (1 - gas_share) * ac_cost
+        ac_kwh = need * (1 - gas_share) / per_ac
+        covered = min(ac_kwh, sun.get(start, 0.0))
+        ac_bought += ac_kwh * ac_price
+        from_sun += covered
+        ac_total += (ac_kwh - covered) * ac_price
         hours.append(start.isoformat())
         cumulative.append(round(gas_total + ac_total, 3))
     return {
@@ -305,6 +372,8 @@ def simulate(
         "total": round(gas_total + ac_total, 2),
         "gas": round(gas_total, 2),
         "ac": round(ac_total, 2),
+        "ac_if_bought": round(ac_bought, 2),
+        "solar_kwh": round(from_sun, 2),
         "ratio": round(ratio, 3),
         "radiator_bases": bases,
         "gas_first": gas_first,
@@ -319,6 +388,7 @@ def preview(
     forecast: Forecast | None,
     current: dict[str, Any],
     proposed: dict[str, Any],
+    solar: SolarOutlook | None = None,
 ) -> dict[str, Any]:
     """The coming day under the current and the proposed preferences."""
     effective = effective_yields(heat_yield)
@@ -332,8 +402,9 @@ def preview(
     recent = heat_yield.recent[-INSIDE_FROM_DAYS:]
     inside = sum(d.inside for d in recent) / len(recent)
     shares = room_shares(config.get("rooms", []), config.get("boiler", {}))
-    now = simulate(forecast, inside, yields, free, prices, shares, current)
-    then = simulate(forecast, inside, yields, free, prices, shares, proposed)
+    sun = solar.coming_by_hour() if solar else None
+    now = simulate(forecast, inside, yields, free, prices, shares, current, sun)
+    then = simulate(forecast, inside, yields, free, prices, shares, proposed, sun)
     if now is None or then is None:
         return {"available": False, "reason": "gas and electricity prices are needed"}
     return {

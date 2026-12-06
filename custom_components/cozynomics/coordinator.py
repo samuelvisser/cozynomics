@@ -77,6 +77,8 @@ from .meters import RoomMeters
 from .history import TrustPolicy
 from .night import quiet_ac_waits, valve_settings
 from .projection import Forecast, async_forecast
+from .forecast_record import SOURCE_WEATHER, VAR_CLOUD, ExpectedWeather, ForecastSeries, async_open_meteo, forecast_series
+from .solar import SolarOutlook, async_solar
 from .tuning import Tuning
 from .full_blast import MANUAL_MARGIN, RULE_BY_DIRECTION, RULES, FullBlast
 from .heaters import heater_available
@@ -93,6 +95,10 @@ _LOGGER = logging.getLogger(__name__)
 # How often the heat sources are measured again, and how long after startup
 # the first measurement waits.
 LEARNING_INTERVAL = timedelta(hours=6)
+# The weather forecasts are read this often, so what they expected
+# (forecast_record.ExpectedWeather) is kept from a forecast made about the
+# right time ahead of each hour.
+FORECAST_INTERVAL = timedelta(hours=1)
 LEARNING_STARTUP_DELAY = 300.0
 
 # Temporary states that end at the schedule (schedule.py).
@@ -272,6 +278,11 @@ class CozyNomicsCoordinator:
         self.tuning = Tuning(hass)
         # The outside temperature expected over the coming day (projection.py).
         self.forecast: Forecast | None = None
+        # What the weather forecasts expected for each hour, and the solar
+        # panels' past days and coming day (forecast_record.py, solar.py).
+        self.expected_weather = ExpectedWeather(hass)
+        self.solar: SolarOutlook | None = None
+        self._unsub_forecast = None
         self._calling: dict[str, str | None] = {}
         # Which source served each room last cycle; an AC keeps its room
         # until the room overshoots (see `_hysteresis_direction`).
@@ -441,6 +452,7 @@ class CozyNomicsCoordinator:
         await self.radiator_advice.async_load()
         await self.tuning.async_load()
         await self.meters.async_load()
+        await self.expected_weather.async_load()
 
     def add_listener(self, callback_fn) -> None:
         self._listeners.append(callback_fn)
@@ -474,6 +486,9 @@ class CozyNomicsCoordinator:
         self._hass.async_create_background_task(
             self._async_learn(None, delay=LEARNING_STARTUP_DELAY), "cozynomics_initial_learning"
         )
+        self._unsub_forecast = async_track_time_interval(
+            self._hass, self._async_refresh_forecast, FORECAST_INTERVAL
+        )
 
     def _min_opening(self, room: dict[str, Any]) -> float:
         """The smallest useful opening of a room's valves (its own, else the
@@ -488,21 +503,60 @@ class CozyNomicsCoordinator:
             return " (no prices to weigh)"
         return f" (AC heat costs {ratio:.0%} of gas heat here, {basis})"
 
+    async def _async_refresh_forecast(self, _now: datetime | None = None) -> None:
+        """Read the weather forecasts, and keep what they expect per hour."""
+        general = self._config.data.get("general", {})
+        fetched = dt_util.utcnow()
+        try:
+            forecast = await async_forecast(self._hass, general.get("weather_entity"))
+        except Exception:  # a forecast is a nice-to-have
+            _LOGGER.exception("Reading the weather forecast failed")
+            forecast = None
+        if forecast is not None:
+            self.forecast = forecast
+            self.expected_weather.record(
+                ForecastSeries(SOURCE_WEATHER, VAR_CLOUD), forecast.cloud, forecast.fetched
+            )
+        try:
+            models = await async_open_meteo(self._hass, forecast_series(general))
+        except Exception:  # noqa: BLE001 - so is this one
+            _LOGGER.exception("Reading the Open-Meteo forecast failed")
+            models = {}
+        for series, values in models.items():
+            self.expected_weather.record(series, values, fetched)
+        if _now is not None:
+            self._notify_listeners()
+
     async def _async_learn(self, _now: datetime | None, *, delay: float = 0) -> None:
         """Measure what each heat source delivers per unit of fuel."""
         if delay:
             await asyncio.sleep(delay)
         config = self._config.data
+        await self._async_refresh_forecast()
         try:
-            self.forecast = await async_forecast(
-                self._hass, config.get("general", {}).get("weather_entity")
+            await self._async_learn_yield(config)
+        finally:
+            await self._async_learn_solar(config)
+            self._notify_listeners()
+
+    async def _async_learn_solar(self, config: dict[str, Any]) -> None:
+        """The solar panels: what they paid for, and the coming day."""
+        general = config.get("general", {})
+        try:
+            self.solar = await async_solar(
+                self._hass,
+                TrustPolicy.from_general(general),
+                general,
+                self.heat_yield.hourly if self.heat_yield else {},
+                self.expected_weather,
             )
-        except Exception:  # a forecast is a nice-to-have
-            _LOGGER.exception("Reading the weather forecast failed")
+        except Exception:  # learning must never stop heating
+            _LOGGER.exception("Learning the solar panels failed")
+
+    async def _async_learn_yield(self, config: dict[str, Any]) -> None:
         inputs = heat_inputs(config)
         if inputs is None:
             self.heat_yield = prior_yield(heat_inputs(config, measuring=False))
-            self._notify_listeners()
             return
         try:
             self.heat_yield = await async_measure(
@@ -510,8 +564,6 @@ class CozyNomicsCoordinator:
             )
         except Exception:  # learning must never stop heating
             _LOGGER.exception("Measuring the heat sources failed")
-            return
-        self._notify_listeners()
 
     @callback
     def async_stop(self) -> None:
@@ -521,6 +573,9 @@ class CozyNomicsCoordinator:
         if self._unsub_learning is not None:
             self._unsub_learning()
             self._unsub_learning = None
+        if self._unsub_forecast is not None:
+            self._unsub_forecast()
+            self._unsub_forecast = None
         if self._unsub_devices is not None:
             self._unsub_devices()
             self._unsub_devices = None

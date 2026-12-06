@@ -86,6 +86,7 @@ def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
             ratio=coordinator.ac_cost_ratio,
             basis=coordinator.ac_cost_basis,
             radiator_base=coordinator.radiator_base,
+            solar=coordinator.solar,
         ),
         # The preferences the page tunes (tuning.py).
         "tuning": {
@@ -188,6 +189,7 @@ def ws_tuning_preview(
             coordinator.forecast,
             tuning.as_dict(),
             proposed,
+            coordinator.solar,
         ),
     )
 

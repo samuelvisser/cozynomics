@@ -25,13 +25,15 @@ from homeassistant.const import (
     PERCENTAGE,
     EntityCategory,
     UnitOfEnergy,
+    UnitOfIrradiance,
     UnitOfTemperature,
     UnitOfVolume,
 )
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_track_state_change_event, async_track_time_change
+from homeassistant.util import dt as dt_util
 
 from . import CozyNomicsConfigEntry
 from .backfill import MAX_BACKFILL_WEIGHT
@@ -54,6 +56,7 @@ from .channels import FUEL_GAS, Channel, meter_entity_id, room_channels, unit_gr
 from .cost import fuel_prices
 from .projection import warmth_overview
 from .history import TrustPolicy
+from .forecast_record import VAR_CLOUD, ForecastSeries, forecast_series
 from .roomtemp import reading, room_max_age, room_sources, room_temperature
 
 _LOGGER = logging.getLogger(__name__)
@@ -385,6 +388,55 @@ def _round(value: float | None, digits: int) -> float | None:
     return None if value is None else round(value, digits)
 
 
+class CozyNomicsExpectedWeatherSensor(SensorEntity):
+    """What one weather forecast expected for this hour (cloud cover or
+    sunlight), as forecast about a day ahead (forecast_record.py). Its
+    long-term statistics are what the solar model learns from: what the
+    panels made under each forecast, so a forecast that tends to be off is
+    learned along with it."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_device_info = DeviceInfo(
+        identifiers={(DOMAIN, "system")}, name=NAME, manufacturer=NAME, model="System"
+    )
+
+    def __init__(self, coordinator: CozyNomicsCoordinator, series: ForecastSeries) -> None:
+        self._coordinator = coordinator
+        self._series = series
+        self._attr_unique_id = series.unique_id
+        self._attr_name = f"Expected {series.label}"
+        self._attr_native_unit_of_measurement = (
+            PERCENTAGE if series.variable == VAR_CLOUD else UnitOfIrradiance.WATTS_PER_SQUARE_METER
+        )
+        if series.variable != VAR_CLOUD:
+            self._attr_device_class = SensorDeviceClass.IRRADIANCE
+        self._attr_icon = "mdi:weather-cloudy-clock" if series.variable == VAR_CLOUD else "mdi:weather-sunny-alert"
+        self._attr_native_value: float | None = None
+        self._attr_extra_state_attributes: dict = {}
+
+    @callback
+    def refresh(self) -> None:
+        kept = self._coordinator.expected_weather.at(self._series, dt_util.utcnow())
+        value = None if kept is None else round(kept[1], 1)
+        attributes = {"forecast_hours_ahead": None if kept is None else round(kept[0], 1)}
+        if value == self._attr_native_value and attributes == self._attr_extra_state_attributes:
+            return
+        self._attr_native_value = value
+        self._attr_extra_state_attributes = attributes
+        if self.hass is not None:
+            self.async_write_ha_state()
+
+    async def async_added_to_hass(self) -> None:
+        self.refresh()
+        # A new hour starts on the hour, not on the next coordinator cycle.
+        self.async_on_remove(
+            async_track_time_change(self.hass, lambda _now: self.refresh(), minute=0, second=1)
+        )
+
+
 class CozyNomicsLearningProgressSensor(SensorEntity):
     """How far CozyNomics is through its learning period: 0 % on the day its
     data starts counting, 100 % once older data from Home Assistant no longer
@@ -534,6 +586,7 @@ class _StatusSensorManager:
         self._system_reasoning_entity: CozyNomicsSystemReasoningSensor | None = None
         self._learning_entity: CozyNomicsLearningProgressSensor | None = None
         self._heat_cost_entity: CozyNomicsHeatCostSensor | None = None
+        self._expected_entities: dict[str, CozyNomicsExpectedWeatherSensor] = {}
         self._config: dict = {}
 
     @callback
@@ -639,6 +692,18 @@ class _StatusSensorManager:
             self._heat_cost_entity = CozyNomicsHeatCostSensor()
             new_entities.append(self._heat_cost_entity)
 
+        wanted_series = {s.key: s for s in forecast_series(config.get("general", {}))}
+        for key in set(self._expected_entities) - set(wanted_series):
+            stale_expected = self._expected_entities.pop(key)
+            self._hass.async_create_task(
+                stale_expected.async_remove(force_remove=True), f"cozynomics_remove_expected_{key}"
+            )
+        for key, series in wanted_series.items():
+            if key not in self._expected_entities:
+                expected = CozyNomicsExpectedWeatherSensor(self._coordinator, series)
+                self._expected_entities[key] = expected
+                new_entities.append(expected)
+
         if new_entities:
             self._async_add_entities(new_entities)
 
@@ -662,6 +727,8 @@ class _StatusSensorManager:
             )
         if self._learning_entity is not None:
             self._learning_entity.update_from_config(self._config)
+        for expected in self._expected_entities.values():
+            expected.refresh()
         if self._heat_cost_entity is not None:
             self._heat_cost_entity.update_from_yield(
                 self._coordinator, self._config.get("general", {})

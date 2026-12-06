@@ -26,6 +26,7 @@ from homeassistant.core import HomeAssistant, State
 from homeassistant.util import dt as dt_util
 
 from .backfill import (
+    BACKFILL_SOURCES,
     StartingEstimate,
     async_backfill,
     backfill_weight,
@@ -194,10 +195,19 @@ def hourly_changes(
 
 
 class RecorderReader(HourlyReader):
-    """Reads Home Assistant's recorder: long-term statistics and states."""
+    """Reads Home Assistant's recorder: long-term statistics and states.
+    Also an online archive of past weather forecasts, for the sensors that
+    record them (backfill.sources.PastForecasts)."""
 
     def __init__(self, hass: HomeAssistant) -> None:
         self._hass = hass
+
+    async def past_forecast(
+        self, source: str, variable: str, start: datetime, end: datetime
+    ) -> dict[datetime, float]:
+        from .forecast_record import ForecastSeries, async_past_forecasts
+
+        return await async_past_forecasts(self._hass, ForecastSeries(source, variable), start, end)
 
     def _recorder(self):
         from homeassistant.helpers.recorder import get_instance
@@ -289,6 +299,15 @@ async def async_series(
         for hour, value in sorted(trusted.items())
         if split <= hour < end
     ]
+
+    # An archive of the very same record fills what the entity missed
+    # since (a forecast sensor added after the trusted-from moment).
+    if request.past_forecast and split < end:
+        have = {s.start for s in samples}
+        archives = tuple(s for s in BACKFILL_SOURCES if s.fills_gaps)
+        for hour in await async_backfill(reader, request, split, end, archives):
+            if hour.start not in have:
+                samples.append(Sample(hour.start, hour.value, hour.quality, hour.source, trusted=True))
 
     for hour in await async_backfill(reader, request, start, split):
         weight = policy.sample_weight(

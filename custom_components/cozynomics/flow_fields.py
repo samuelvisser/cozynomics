@@ -95,12 +95,15 @@ def entity(
     return selector.EntitySelector(config)
 
 
-def choice(options: Sequence[str], translation_key: str) -> selector.SelectSelector:
+def choice(
+    options: Sequence[str], translation_key: str, *, multiple: bool = False
+) -> selector.SelectSelector:
     return selector.SelectSelector(
         selector.SelectSelectorConfig(
             options=list(options),
             translation_key=translation_key,
-            mode=selector.SelectSelectorMode.DROPDOWN,
+            mode=selector.SelectSelectorMode.LIST if multiple else selector.SelectSelectorMode.DROPDOWN,
+            multiple=multiple,
         )
     )
 
