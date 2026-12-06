@@ -1266,6 +1266,55 @@ def test_a_night_largest_opening() -> None:
     assert valve_settings(office, general, night)["valve_max_opening"] == 60
 
 
+async def test_the_boiler_thermostat_calling_opens_its_rooms_radiators(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """The Emma fires the boiler on its own while its room is below its
+    setpoint. Its room's valves open then, even if CozyNomics wants no heat
+    there, so the hot water always has somewhere to go."""
+    _register_trvzb(hass, position=True)
+    coordinator = await _coordinator(
+        hass,
+        _room(thermostat_entity=EMMA, radiator_entities=[VALVE]),
+        boiler=_emma_boiler(valve_control="position", demand_strategy="flow_setpoint",
+                            flow_entity="number.flow"),
+    )
+    hass.states.async_set("number.flow", "0")
+    _valve(hass)
+    _room_temp(hass, 21.0)  # the room itself is warm enough
+    _emma(hass, own=19.0, target=20.0)  # but the Emma's own reading is below its setpoint
+
+    await _run(hass, coordinator)
+
+    assert services.to("number.set_value", VALVE_CLOSING) == [
+        {"entity_id": VALVE_CLOSING, "value": 0.0}
+    ]
+    assert services.to("climate.set_temperature", VALVE) == [{"entity_id": VALVE, "temperature": 35}]
+
+
+async def test_the_boiler_thermostat_satisfied_leaves_the_valves_to_cozynomics(
+    hass: HomeAssistant, services: Services
+) -> None:
+    _register_trvzb(hass, position=True)
+    coordinator = await _coordinator(
+        hass,
+        _room(thermostat_entity=EMMA, radiator_entities=[VALVE]),
+        boiler=_emma_boiler(valve_control="position", demand_strategy="flow_setpoint",
+                            flow_entity="number.flow"),
+    )
+    hass.states.async_set("number.flow", "0")
+    _valve(hass, target=35)
+    _room_temp(hass, 21.0)
+    _emma(hass, own=20.5, target=20.0)
+
+    await _run(hass, coordinator)
+
+    standby = DEFAULT_BOILER["valve_standby_temp"]
+    assert services.to("climate.set_temperature", VALVE) == [
+        {"entity_id": VALVE, "temperature": standby}
+    ]
+
+
 async def test_manual_radiator_set_to_off_means_ac_only(
     hass: HomeAssistant, services: Services
 ) -> None:

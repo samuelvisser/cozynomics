@@ -412,6 +412,7 @@
           "data": {
             "thermostat_source": "Thermostat",
             "thermostat_entity": "Existing thermostat",
+            "linked_thermostat": "Linked wall thermostat",
             "temperature_entities": "Temperature sensors",
             "window_entities": "Window and door sensors",
             "ac_entities": "AC units",
@@ -424,6 +425,7 @@
           "data_description": {
             "thermostat_source": "Let CozyNomics create a thermostat for this room, or use one you already have.",
             "thermostat_entity": "Only used when the thermostat is an existing one.",
+            "linked_thermostat": "Only with a thermostat created by CozyNomics: a thermostat on the wall that shows this room's setpoint, and sets it when someone turns it. Only the setpoint is shared, never on or off: switching the room off puts it at the standby temperature, and switching it off leaves the room as it is. If Home Assistant stops, it keeps the last setpoint.",
             "temperature_entities": "Everything in this room that measures its temperature: sensors, the AC, a radiator valve. The next step sets how much each counts. Leave empty to use the thermostat's own temperature.",
             "window_entities": "Climate pauses while any of these is open.",
             "ac_entities": "Ductless split units (wall or ceiling units with their own remote), one per indoor unit. Ducted and central air systems aren't supported yet.",

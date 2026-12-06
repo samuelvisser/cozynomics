@@ -28,6 +28,7 @@ rather than only running once at startup.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -42,7 +43,7 @@ from homeassistant.components.climate import (
     HVACMode,
 )
 from homeassistant.const import ATTR_TEMPERATURE
-from homeassistant.core import Event, EventStateChangedData, HomeAssistant, callback
+from homeassistant.core import Context, Event, EventStateChangedData, HomeAssistant, callback
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -69,6 +70,7 @@ from .const import (
 )
 from .coordinator import CozyNomicsCoordinator
 from .device_control import DeviceControlManager
+from .linked_thermostat import Setpoints, ThermostatLink, available
 from .roomtemp import TemperatureSource, room_max_age, room_sources, room_temperature
 
 _LOGGER = logging.getLogger(__name__)
@@ -168,6 +170,15 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._remove_temp_tracker = None
         self._attr_hvac_action = HVACAction.OFF
         self._shown: tuple[HVACAction, HVACMode] | None = None
+        # A physical thermostat that shows and sets this room's setpoint
+        # (linked_thermostat.py).
+        self._link_hass = hass
+        self._link: ThermostatLink | None = None
+        self._remove_link_tracker = None
+        self._link_key: tuple[bool, HVACMode] | None = None
+        # One send at a time, each with the setpoints of the moment it runs,
+        # so the device always ends on the latest.
+        self._link_lock = asyncio.Lock()
         self.update_room(room, write_state=False)
 
     def update_room(self, room: dict, *, write_state: bool = True) -> None:
@@ -204,8 +215,138 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
             self._subscribe_current_temp()
         self._read_current_temp()
 
+        linked = room.get("linked_thermostat")
+        if linked != (self._link.entity_id if self._link else None):
+            self._link = ThermostatLink(self._link_hass, linked) if linked else None
+            self._subscribe_link()
+            if self.hass is not None:
+                self.hass.async_create_task(
+                    self._async_sync_link(), f"cozynomics_link_{self._room_id}"
+                )
+
         if write_state and self.hass is not None:
             self.async_write_ha_state()
+
+    # -- Linked thermostat (linked_thermostat.py) -------------------------------
+
+    @callback
+    def _subscribe_link(self) -> None:
+        if self._remove_link_tracker is not None:
+            self._remove_link_tracker()
+            self._remove_link_tracker = None
+        if self.hass is None or self._link is None:
+            return
+        self._remove_link_tracker = async_track_state_change_event(
+            self.hass, [self._link.entity_id], self._handle_link_change
+        )
+
+    def _link_paused(self) -> bool:
+        """No link, or CozyNomics holds the linked device itself right now
+        (the boiler's thermostat during Away or AC only)."""
+        return self._link is None or (
+            self._coordinator is not None
+            and self._coordinator.thermostat_link_paused(self._link.entity_id)
+        )
+
+    def _wanted_setpoints(self) -> Setpoints:
+        """What the linked thermostat should show: the room's setpoints, or
+        the house's standby while the room is off (so a thermostat that heats
+        on its own leaves the room alone; its own mode is never touched)."""
+        assert self._link is not None
+        if self.hvac_mode == HVACMode.OFF:
+            standby = (
+                self._coordinator.standby_setpoint
+                if self._coordinator is not None
+                else VIRTUAL_THERMOSTAT_MIN_TEMP
+            )
+            return Setpoints(standby)
+        if not self._range:
+            return Setpoints(self._attr_target_temperature)
+        if not self._link.ranged():
+            # One setpoint on the wall: the edge the room's mode uses.
+            return Setpoints(
+                self._attr_target_temperature_high
+                if self._attr_hvac_mode == HVACMode.COOL
+                else self._attr_target_temperature_low
+            )
+        return Setpoints(self._attr_target_temperature_low, self._attr_target_temperature_high)
+
+    async def _async_push_link(self) -> None:
+        async with self._link_lock:
+            if self._link_paused():
+                return
+            assert self._link is not None
+            self._link_key = (False, self.hvac_mode)
+            await self._link.async_send(self._wanted_setpoints())
+
+    @callback
+    def _schedule_link_push(self) -> None:
+        if self._link is not None and self.hass is not None:
+            self.hass.async_create_task(
+                self._async_push_link(), f"cozynomics_link_push_{self._room_id}"
+            )
+
+    async def _async_sync_link(self) -> None:
+        """The link (re)starts: at startup, when it is configured, and when the
+        device comes back online. While the room is on, a setpoint someone
+        put on the device meanwhile (Home Assistant was down, say) becomes
+        the room's; otherwise the device gets the room's."""
+        if self._link_paused():
+            return
+        assert self._link is not None
+        shown = self._link.read()
+        if shown is None:
+            return
+        if self.hvac_mode != HVACMode.OFF and not shown.same_as(
+            self._link.fitted(self._wanted_setpoints())
+        ):
+            self._adopt(shown, Context())
+            return
+        await self._async_push_link()
+
+    @callback
+    def _handle_link_change(self, event: Event[EventStateChangedData]) -> None:
+        """A person turned the linked thermostat to a new setpoint: the
+        room takes it. Its mode changing (switched off, say) is ignored."""
+        new, old = event.data["new_state"], event.data["old_state"]
+        if self._link is None or not available(new):
+            return
+        if not available(old):
+            self.hass.async_create_task(
+                self._async_sync_link(), f"cozynomics_link_{self._room_id}"
+            )
+            return
+        if self._link_paused() or self._away:
+            return
+        shown = self._link.read(new)
+        if shown is None or shown.same_as(self._link.read(old)) or self._link.is_echo(new):
+            return
+        self._adopt(shown, new.context)
+
+    @callback
+    def _adopt(self, shown: Setpoints, context: Context) -> None:
+        """Take the linked thermostat's setpoints as the room's. A room that
+        was off comes on: turning a wall thermostat up means heat."""
+        assert self._link is not None
+        if self._attr_hvac_mode == HVACMode.OFF:
+            self._attr_hvac_mode = _closest_mode(HVACMode.HEAT, self._attr_hvac_modes)
+        clamp = lambda value: max(self.min_temp, min(self.max_temp, float(value)))  # noqa: E731
+        if not self._range:
+            self._attr_target_temperature = clamp(shown.heat)
+        elif not self._link.ranged() and self._attr_hvac_mode == HVACMode.COOL:
+            self._attr_target_temperature_high = clamp(shown.heat)
+            self._order_range(prefer_low=False)
+        else:
+            self._attr_target_temperature_low = clamp(shown.heat)
+            if shown.cool is not None:
+                self._attr_target_temperature_high = clamp(shown.cool)
+            self._order_range(prefer_low=True)
+        self.async_set_context(context)
+        self._thermostat_changed()
+        self.async_write_ha_state()
+        self._request_decision()
+        # Back to the device only where the room couldn't take it as shown.
+        self._schedule_link_push()
 
     @callback
     def _subscribe_current_temp(self) -> None:
@@ -297,6 +438,12 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
 
     @callback
     def _handle_decisions(self) -> None:
+        if self._link is not None:
+            # Away starting or ending, or the boiler's thermostat released.
+            link_key = (self._link_paused(), self.hvac_mode)
+            if link_key != self._link_key:
+                self._link_key = link_key
+                self._schedule_link_push()
         shown = (self.hvac_action, self.hvac_mode)
         if self.hass is not None and shown != self._shown:
             self._shown = shown
@@ -341,12 +488,22 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
             if last_preset in self._attr_preset_modes:
                 self._attr_preset_mode = last_preset
 
+        if self._link is not None:
+            self._subscribe_link()
+            self._link_key = (self._link_paused(), self.hvac_mode)
+            self.hass.async_create_task(
+                self._async_sync_link(), f"cozynomics_link_{self._room_id}"
+            )
+
     async def async_will_remove_from_hass(self) -> None:
         if self._coordinator is not None:
             self._coordinator.remove_listener(self._handle_decisions)
         if self._remove_temp_tracker is not None:
             self._remove_temp_tracker()
             self._remove_temp_tracker = None
+        if self._remove_link_tracker is not None:
+            self._remove_link_tracker()
+            self._remove_link_tracker = None
         await super().async_will_remove_from_hass()
 
     async def async_set_temperature(self, **kwargs: Any) -> None:
@@ -373,6 +530,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._thermostat_changed()
         self.async_write_ha_state()
         self._request_decision()
+        self._schedule_link_push()
 
     def _order_range(self, *, prefer_low: bool) -> None:
         """Never a range that asks for heat and cool at once: the edge just
@@ -394,6 +552,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._thermostat_changed()
         self.async_write_ha_state()
         self._request_decision()
+        self._schedule_link_push()
 
     async def async_set_preset_mode(self, preset_mode: str) -> None:
         """Which source this room should ask for — off/ac/boiler/auto's

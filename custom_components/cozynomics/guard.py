@@ -49,6 +49,21 @@ def thermostat_calling(hass: HomeAssistant, entity_id: str | None) -> bool:
     return current is not None and target is not None and current < target
 
 
+def thermostat_rooms(rooms: list[dict[str, Any]], boiler: dict[str, Any]) -> set[str]:
+    """The rooms the boiler's own thermostat stands in: their thermostat, or
+    the wall thermostat linked to it (linked_thermostat.py), is that one.
+    When it calls for heat it fires the boiler itself, whatever CozyNomics
+    asks, and these are the rooms that heat must reach."""
+    entity_id = boiler.get("climate_entity")
+    if not entity_id:
+        return set()
+    return {
+        room["id"]
+        for room in rooms
+        if entity_id in (room.get("thermostat_entity"), room.get("linked_thermostat"))
+    }
+
+
 def guard_limit(
     room: dict[str, Any], boiler: dict[str, Any], setting: int | None = None
 ) -> float | None:
