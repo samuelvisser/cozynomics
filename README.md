@@ -64,6 +64,7 @@ The architecture behind this, and the steps still to come, are in
 | Preferences on the sidebar page, previewed on the coming day's cost | ✅ 0.4.0 |
 | Away switch: everything off, boiler thermostat lowered, restored afterwards | ✅ 0.3.1 |
 | Manual radiators: one set-and-leave setting, revised at most weekly | ✅ 0.4.0 |
+| Manual radiators know what they're set to (0 % = off: the room's other sources only) | ✅ 0.7.0 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
 | Per-device control mode: direct, advisory, none | ⏳ step 4 |
@@ -415,7 +416,7 @@ outdoor unit, so CozyNomics keeps a meter per room and channel and splits the
 house's meters as they run: an outdoor unit's power over the indoor units
 that are heating or cooling at that moment, each rise of the heating gas
 meter over the radiators that were heating (by valve opening times room
-volume; a manual radiator at its advised setting). Radiators outside your
+volume; a manual radiator at what it is set to). Radiators outside your
 rooms take their part too (**Space heated by other radiators**, boiler
 settings). The meters are sensors (`sensor.cozynomics_<room>_<channel>_energy`
 or `_gas`), so Home Assistant keeps their history.
@@ -471,7 +472,7 @@ above** (boiler settings, or per room under Advanced) stops that from
 overheating them: while a room with a manual radiator is warmer than this,
 CozyNomics doesn't ask the boiler for heat, and rooms that still need heat
 use their AC. It stops applying to a room once its radiators are controlled
-(manual radiator switched off). The boiler's own thermostat still wins: when
+(manual radiator switched off), or while its manual radiator is set to 0 %. The boiler's own thermostat still wins: when
 it calls for heat for its own room, the boiler fires anyway. The guard lifts
 once the room is 0.3 °C under the limit. The boiler status sensor's `guard`
 attribute says why the boiler is held off.
@@ -535,22 +536,34 @@ room switching off turns heaters CozyNomics (or anyone) switched on back off.
 CozyNomics never asks you to open or close a manual radiator as heat comes and
 goes. Instead each room with a manual radiator gets one advised valve setting,
 `sensor.<room>_radiator_setting` (in %). Set the valve there once and leave
-it; the boiler and the room's other heat sources do the rest. It starts at
-50 %, and a notification in Home Assistant tells you once.
+it; the boiler and the room's other heat sources do the rest.
+
+**What it is set to.** Every manual radiator also has
+`number.cozynomics_<room>_radiator_set_to` (**Radiator set to**, on the room's
+device): what the valve is really at, 0 % for off. Keep it up to date when you
+turn the valve, so CozyNomics knows where the boiler's heat goes (room meters,
+boiler guard, which rooms the boiler can heat). A radiator at 0 % is off: the
+room is heated by its AC or other sources only, but the weekly advice and the
+emergency below still run, so a room its AC can't keep warm is told to turn
+the radiator on. Setting it by hand also makes it the advice: your choice
+stands until a review or an emergency asks for something else. Until you set
+it, CozyNomics assumes 50 % and a notification asks you once.
 
 CozyNomics looks back at most once a week, and only changes the advice when
-the week clearly asks for it:
+the week clearly asks for it, one step from what the radiator is set to:
 
 - **one step down** (25 %) when the room got too warm while the boiler ran
-  (more than 30 % of that time, with at least 3 hours of boiler time), or
+  with the radiator open (more than 30 % of that time, with at least 3 hours
+  of boiler time), or
   when it asked for heat less than 5 % of the time it was on;
 - **one step up** when it asked for heat at least 30 % of the time and stayed
   more than 0.5 °C below its target for at least 30 % of that, so the
   radiator can help the AC or the other radiators out.
 
 A week needs at least a day with the room switched on to count; otherwise it
-runs on. The advice never goes below 25 %, so the radiator keeps the room
-frost-safe. Each change shows once as a notification (replacing the last one
+runs on. The advice never goes below 25 % by itself, so the radiator keeps
+the room frost-safe; only you can set it lower (off). Advice you don't follow
+is withdrawn once a week shows the setting the radiator is at works. Each change shows once as a notification (replacing the last one
 for that room) and as a `cozynomics_radiator_advice` event. The sensor's
 attributes say why, since when, and when the next review is.
 

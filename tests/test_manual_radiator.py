@@ -155,3 +155,84 @@ async def test_sensor_shows_the_setting(hass: HomeAssistant) -> None:
     state = hass.states.get("sensor.living_room_radiator_setting")
     assert state is not None and state.state == "50"
     assert "next_review" in state.attributes
+
+    # What the radiator is set to: a number the person keeps up to date.
+    number = "number.cozynomics_living_radiator_set_to"
+    assert hass.states.get(number).state == "50"
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": number, "value": 0}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(number).state == "0"
+    assert hass.states.get("sensor.living_room_radiator_setting").state == "0"
+    assert entry.runtime_data.coordinator.room_decisions["living"].manual_setting == 0
+
+
+async def test_set_by_hand_becomes_the_advice(hass: HomeAssistant) -> None:
+    advisor = RadiatorAdvisor(hass)
+    end = _run(advisor, T0, 1, _room(20.0))
+    advisor.set_current("living", 0, end)
+    advice = advisor.rooms["living"]
+    assert (advice.current, advice.setting, advice.base) == (0, 0, 0)
+    assert advice.reason == "set by hand"
+    assert advice.is_off
+
+
+async def test_an_off_radiator_still_gets_the_emergency(hass: HomeAssistant) -> None:
+    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+    advisor = RadiatorAdvisor(hass)
+    advisor.set_current("living", 0, T0)
+    cold = _room(17.5, heat=True, source="ac")
+    _run(advisor, T0, 3.5, cold, notify_services=["notify.mobile_app_phone"])
+    await hass.async_block_till_done()
+    advice = advisor.rooms["living"]
+    assert advice.setting == 25 and advice.current == 0  # advised, not yet done
+    assert len(calls) == 1 and "on, to 25%" in calls[0].data["message"]
+
+
+async def test_an_off_radiator_is_advised_on_when_the_room_stays_cold(
+    hass: HomeAssistant,
+) -> None:
+    advisor = RadiatorAdvisor(hass)
+    advisor.set_current("living", 0, T0)
+    _run(advisor, T0, 7 * 24 + 1, _room(19.0, heat=True, source="ac"))
+    assert advisor.rooms["living"].setting == 25
+
+
+async def test_an_off_radiator_is_not_too_warm_from_the_boiler(hass: HomeAssistant) -> None:
+    advisor = RadiatorAdvisor(hass)
+    advisor.set_current("living", 25, T0)
+    end = _run(advisor, T0, 3.5 * 24, _room(19.8, heat=True, source="ac"), firing=True)
+    advisor.set_current("living", 0, end)
+    # Warm while the boiler runs, but the radiator is off: not its doing,
+    # and there's nothing lower to advise anyway.
+    _run(advisor, end, 7 * 24 + 1, _room(21.0), firing=True)
+    advice = advisor.rooms["living"]
+    assert advice.boiler == 0
+    assert advice.setting == 0
+
+
+async def test_unfollowed_advice_is_withdrawn_when_the_setting_works(
+    hass: HomeAssistant,
+) -> None:
+    advisor = RadiatorAdvisor(hass)
+    advisor.set_current("living", 50, T0)
+    end = _run(advisor, T0, 7 * 24 + 1, _room(19.0, heat=True, source="ac"))
+    assert advisor.rooms["living"].setting == 75  # advised up, never done
+    # A week that asks for nothing new: the advice falls back to what it's at.
+    _run(advisor, end, 7 * 24 + 1, _room(20.0, heat=True, source="ac"))
+    advice = advisor.rooms["living"]
+    assert (advice.setting, advice.current) == (50, 50)
+
+
+async def test_older_stores_assume_the_advice_was_followed(
+    hass: HomeAssistant, hass_storage
+) -> None:
+    hass_storage["cozynomics.manual_radiators"] = {
+        "version": 1,
+        "key": "cozynomics.manual_radiators",
+        "data": {"rooms": {"living": {"setting": 75, "told": True}}},
+    }
+    advisor = RadiatorAdvisor(hass)
+    await advisor.async_load()
+    assert advisor.current_setting("living") == 75

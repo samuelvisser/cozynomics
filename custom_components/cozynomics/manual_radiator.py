@@ -5,18 +5,28 @@ advised valve setting, in percent, instead of being asked to open or close
 the valve as heat comes and goes. The person sets it once and leaves it;
 the boiler and the room's other heat sources do the rest.
 
+Every manual radiator also has the setting it is really at (`current`,
+`number.cozynomics_<room>_radiator_set_to`), which the person keeps up to
+date. CozyNomics uses it to know where the boiler's heat goes, and judges
+the advice against it. At 0 the radiator is off: the room is heated by its
+other heat sources only, but the advice and the emergency below still run,
+so a room the AC can't keep warm is told to turn its radiator on. Setting
+the value by hand makes it the advice as well: the person's choice stands
+until a review or an emergency asks for something else.
+
 The advice is reviewed at most once per review period (a week by default)
 and only changes when the past period clearly asks for it:
 
-* down a step when the room got too warm while the boiler ran (the radiator
-  gives more than the room needs), or when the room hardly ever asked for
-  heat at all;
+* down a step when the room got too warm while the boiler ran with the
+  radiator open (it gives more than the room needs), or when the room hardly
+  ever asked for heat at all;
 * up a step when the room asked for heat a lot and often stayed below its
   target (the radiator could help the AC or the other radiators out).
 
 A review needs enough time with the room switched on to say anything (see
 `MIN_ON`); without it the period simply runs on. The advice never goes
-below `ADVICE_MIN`, so the radiator keeps the room frost-safe.
+below `ADVICE_MIN` by itself, so the radiator keeps the room frost-safe;
+only a person can set a radiator lower (off).
 
 Each change is told once: a `cozynomics_radiator_advice` event and a
 notification in Home Assistant, replaced by the next one for that room.
@@ -50,6 +60,7 @@ EVENT_RADIATOR_ADVICE = f"{DOMAIN}_radiator_advice"
 ADVICE_START = 50
 ADVICE_STEP = 25
 ADVICE_MIN = 25
+SETTING_OFF = 0
 ADVICE_MAX = 100
 REVIEW_PERIOD = timedelta(days=7)
 # Time with the room on before a review may judge the period.
@@ -78,6 +89,9 @@ class RadiatorAdvice:
     The durations are in minutes."""
 
     setting: int = ADVICE_START
+    # What the radiator is really set to, as the person said; None until
+    # they have (the estimates then assume the advice was followed).
+    current: int | None = None
     since: str | None = None
     reason: str = "a starting point; CozyNomics revises it from how the room behaves"
     period_start: str | None = None
@@ -102,15 +116,24 @@ class RadiatorAdvice:
         start = dt_util.parse_datetime(self.period_start) if self.period_start else None
         return start + REVIEW_PERIOD if start else None
 
+    @property
+    def base(self) -> int:
+        """The setting the radiator is at: as set, else as advised."""
+        return self.setting if self.current is None else self.current
+
+    @property
+    def is_off(self) -> bool:
+        return self.base <= SETTING_OFF
+
     def reset_period(self, now: datetime) -> None:
         self.period_start = now.isoformat()
         self.on = self.heat = self.short = self.boiler = self.warm = 0.0
 
 
 def review(advice: RadiatorAdvice) -> tuple[int, str] | None:
-    """The new setting and why, or None to keep it. Only called once a
-    period has ended."""
-    on, heat, boiler = advice.on, advice.heat, advice.boiler
+    """The new setting and why, or None to keep the one the radiator is at.
+    Only called once a period has ended."""
+    on, heat, boiler, base = advice.on, advice.heat, advice.boiler, advice.base
     down: str | None = None
     up: str | None = None
     if boiler >= MIN_BOILER.total_seconds() / 60 and advice.warm / boiler >= TOO_WARM_SHARE:
@@ -126,10 +149,10 @@ def review(advice: RadiatorAdvice) -> tuple[int, str] | None:
         )
     if down and up:
         return None  # mixed signals: leave it
-    if down and advice.setting > ADVICE_MIN:
-        return max(ADVICE_MIN, advice.setting - ADVICE_STEP), down
-    if up and advice.setting < ADVICE_MAX:
-        return min(ADVICE_MAX, advice.setting + ADVICE_STEP), up
+    if down and base > ADVICE_MIN:
+        return max(ADVICE_MIN, base - ADVICE_STEP), down
+    if up and base < ADVICE_MAX:
+        return min(ADVICE_MAX, base + ADVICE_STEP), up
     return None
 
 
@@ -146,6 +169,36 @@ class RadiatorAdvisor:
         self.rooms = {
             room_id: RadiatorAdvice.from_dict(raw) for room_id, raw in data.get("rooms", {}).items()
         }
+        for advice in self.rooms.values():
+            if advice.current is None and advice.told:
+                # Stored before radiators had a setting of their own: the
+                # person was told the advice, so assume they followed it.
+                advice.current = advice.setting
+
+    def current_setting(self, room_id: str) -> int | None:
+        """What the room's radiator is at (0 to 100), or None for a room
+        without a manual radiator."""
+        advice = self.rooms.get(room_id)
+        return advice.base if advice else None
+
+    def set_current(self, room_id: str, value: int, now: datetime | None = None) -> None:
+        """The person says what the radiator is set to now. Their choice is
+        the advice from here on, judged afresh from the next period."""
+        now = now or dt_util.utcnow()
+        value = max(SETTING_OFF, min(ADVICE_MAX, int(value)))
+        advice = self.rooms.get(room_id)
+        if advice is None:
+            advice = self.rooms[room_id] = RadiatorAdvice(since=now.isoformat())
+        advice.told = True
+        if advice.current == value and advice.setting == value:
+            return
+        if advice.setting != value:
+            self._change(advice, now, value, "set by hand")
+        else:
+            advice.reset_period(now)
+        advice.current = value
+        persistent_notification.async_dismiss(self._hass, _notification_id(room_id))
+        self._save()
 
     def _save(self) -> None:
         self._store.async_delay_save(
@@ -177,9 +230,9 @@ class RadiatorAdvisor:
                 self._tell(decision, advice, None)
             self._count(advice, decision, boiler_firing, now)
             if self._emergency(advice, decision, now):
-                previous = advice.setting
+                previous = advice.base
                 self._change(
-                    advice, now, min(ADVICE_MAX, previous + ADVICE_STEP),
+                    advice, now, max(advice.setting, min(ADVICE_MAX, previous + ADVICE_STEP)),
                     f"{decision.name} has been more than {EMERGENCY_GAP:g}°C below its "
                     f"target for {EMERGENCY_AFTER.total_seconds() / 3600:g} hours",
                 )
@@ -191,11 +244,18 @@ class RadiatorAdvisor:
             if advice.on < MIN_ON.total_seconds() / 60:
                 continue  # not enough to go on: the period runs on
             change = review(advice)
-            previous = advice.setting
+            previous = advice.base
             advice.reset_period(now)
             if change is not None:
                 self._change(advice, now, *change)
                 self._tell(decision, advice, previous)
+            elif advice.setting != previous:
+                # The period judged the setting the radiator is at and found
+                # it right: an earlier advice nobody followed is withdrawn.
+                self._change(advice, now, previous, "the setting it is at works for the room")
+                persistent_notification.async_dismiss(
+                    self._hass, _notification_id(room_id)
+                )
         self._save()
 
     @staticmethod
@@ -226,7 +286,7 @@ class RadiatorAdvisor:
         if advice.cold_since is None:
             advice.cold_since = now.isoformat()
             return False
-        if advice.setting >= ADVICE_MAX:
+        if advice.base >= ADVICE_MAX:
             return False  # nothing more to open
         since = dt_util.parse_datetime(advice.cold_since)
         last = dt_util.parse_datetime(advice.last_emergency) if advice.last_emergency else None
@@ -260,7 +320,7 @@ class RadiatorAdvisor:
             advice.heat += minutes
             if decision.current < decision.target - MARGIN:
                 advice.short += minutes
-        if boiler_firing and decision.source in (SOURCE_BOILER, None):
+        if boiler_firing and not advice.is_off and decision.source in (SOURCE_BOILER, None):
             # The radiator gets hot water whenever the boiler runs; only
             # count it while nothing else (the AC) is warming the room.
             advice.boiler += minutes
@@ -288,21 +348,29 @@ class RadiatorAdvisor:
                 "emergency": push is not None,
             },
         )
+        done = (
+            f" Then set \"{decision.name} radiator set to\" to {advice.setting}%, "
+            "so CozyNomics knows."
+        )
         if push is not None:
             message = (
-                f"Open the radiator in {decision.name} further, to {advice.setting}% "
-                f"(was {previous}%): {advice.reason}."
+                f"Turn the radiator in {decision.name} on, to {advice.setting}%: "
+                f"{advice.reason}." + done
+                if not previous
+                else f"Open the radiator in {decision.name} further, to {advice.setting}% "
+                f"(now {previous}%): {advice.reason}." + done
             )
         elif previous is None:
             message = (
-                f"Set the radiator in {decision.name} to {advice.setting}% and leave it there. "
-                "CozyNomics takes care of the rest, and only suggests a new setting when "
-                "the room clearly needs it (at most once a week)."
+                f"Set \"{decision.name} radiator set to\" to what the radiator in "
+                f"{decision.name} is set to now (0% when it is off). Until then CozyNomics "
+                f"assumes {advice.setting}%. It only suggests a new setting when the room "
+                "clearly needs it (at most once a week)."
             )
         else:
             message = (
                 f"Set the radiator in {decision.name} to {advice.setting}% "
-                f"(was {previous}%): {advice.reason}."
+                f"(now {previous}%): {advice.reason}." + done
             )
         title = f"{decision.name} radiator"
         persistent_notification.async_create(
