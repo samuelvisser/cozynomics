@@ -8,15 +8,16 @@ heats at night gets nothing from the panels, however much they made at noon.
     heaters), up to what each used that hour. That part is free; the rest
     was bought. Whatever is left over went to the rest of the house or the
     grid, which isn't heating's business.
-  * The coming day (`SolarModel`): how much the panels will make each hour,
-    from the weather forecast's cloud cover. It is learned from history:
-    every daylight hour's production next to what a clear sky gives at that
-    sun position (`clear_sky`), sorted by the cloud cover *the forecast
-    expected* for that hour (`ExpectedCloud`), not the cloud cover there
-    turned out to be. So the model also learns how far the forecast tends to
-    be off, and it knows what these panels, at their own angle and with
-    their own shade, make under each kind of forecast sky. Recent days
-    count most, so it keeps up with the seasons.
+  * The coming day: how much the panels will make each hour, from a
+    weather forecast. Learned from history against what the forecasts
+    *expected* for each hour (forecast_record.py), not the weather there
+    turned out to be, so how far a forecast tends to be off is learned too.
+    Each forecast series gets its own model: by cloud cover (`CloudModel`:
+    each daylight hour's production next to what a clear sky gives at that
+    sun position, in bands of cloud cover) or by forecast sunlight
+    (`SunlightModel`). Every model is scored on how well it would have
+    predicted each past day without knowing it (`skill`), and the coming day
+    uses the best. Recent days count most, so it keeps up with the seasons.
 
 History is read through `history.async_series` like everything else, so
 the install's trust date and backfill apply here too.
@@ -33,11 +34,11 @@ from datetime import date, datetime, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, SOURCE_AC, SOURCE_HEATER
+from .const import SOURCE_AC, SOURCE_HEATER
 from .cost import FUEL
+from .forecast_record import VAR_CLOUD, VAR_SUN, ExpectedWeather, ForecastSeries, forecast_series
 from .history import TrustPolicy, async_series
 from .samples import HourlyReader, Sample, SeriesRequest, Statistic
 
@@ -59,15 +60,6 @@ ELECTRIC = tuple(
 # as hourly growth).
 POWER_UNITS = {"W": 0.001, "kW": 1.0, "MW": 1000.0}
 ENERGY_UNITS = {"Wh": 0.001, "kWh": 1.0, "MWh": 1000.0}
-# The forecast kept for each hour is the one made closest to this long
-# before it: the middle of the coming day the projection looks at.
-TARGET_LEAD = timedelta(hours=12)
-# How long a kept forecast hour stays in storage (the sensor's long-term
-# statistics keep the history).
-KEEP_EXPECTED = timedelta(days=2)
-EXPECTED_CLOUD_UNIQUE_ID = f"{DOMAIN}_expected_cloud_cover"
-_STORAGE_KEY = f"{DOMAIN}.expected_cloud"
-_STORAGE_VERSION = 1
 
 # How far back the model learns from, and how fast old days fade (a day
 # this old counts half).
@@ -191,58 +183,6 @@ async def async_solar_meters(hass: HomeAssistant, general: Mapping[str, Any]) ->
     return meters
 
 
-class ExpectedCloud:
-    """The cloud cover the forecast expected for each hour, as it was
-    forecast about `TARGET_LEAD` before: what the coming day's projection
-    works with. Shown as a sensor (sensor.py) whose long-term statistics are
-    the history the solar model learns from."""
-
-    def __init__(self, hass: HomeAssistant) -> None:
-        self._store: Store[dict[str, Any]] = Store(hass, _STORAGE_VERSION, _STORAGE_KEY)
-        # Hour start -> (lead in hours, cloud cover %).
-        self.hours: dict[datetime, tuple[float, float]] = {}
-
-    async def async_load(self) -> None:
-        stored = await self._store.async_load() or {}
-        for key, (lead, cover) in (stored.get("hours") or {}).items():
-            if (when := dt_util.parse_datetime(key)) is not None:
-                self.hours[dt_util.as_utc(when)] = (float(lead), float(cover))
-
-    def record(self, cloud: Sequence[tuple[datetime, float]], fetched: datetime) -> None:
-        """Keep, per hour, the forecast made closest to `TARGET_LEAD` before
-        it (the newer one on a tie)."""
-        target = TARGET_LEAD.total_seconds() / 3600
-        for start, cover in cloud:
-            lead = (start - fetched).total_seconds() / 3600
-            if lead < 0:
-                continue
-            kept = self.hours.get(start)
-            if kept is None or abs(lead - target) <= abs(kept[0] - target):
-                self.hours[start] = (lead, cover)
-        oldest = fetched - KEEP_EXPECTED
-        self.hours = {h: v for h, v in self.hours.items() if h >= oldest}
-        self._store.async_delay_save(
-            lambda: {"hours": {h.isoformat(): list(v) for h, v in self.hours.items()}}, 60
-        )
-
-    def at(self, moment: datetime) -> tuple[float, float] | None:
-        """(lead in hours, cloud cover %) for the hour holding `moment`."""
-        return self.hours.get(dt_util.as_utc(moment).replace(minute=0, second=0, microsecond=0))
-
-
-def cloud_requests(hass: HomeAssistant, general: Mapping[str, Any]) -> list[SeriesRequest]:
-    """Where the expected cloud cover's history comes from, best first:
-    CozyNomics' own record, then an earlier record the person names."""
-    from homeassistant.helpers import entity_registry as er
-
-    requests = []
-    if own := er.async_get(hass).async_get_entity_id("sensor", DOMAIN, EXPECTED_CLOUD_UNIQUE_ID):
-        requests.append(SeriesRequest(own))
-    if (other := general.get("cloud_cover_entity")) and other != own:
-        requests.append(SeriesRequest(other))
-    return requests
-
-
 async def async_production(
     hass: HomeAssistant,
     policy: TrustPolicy,
@@ -344,9 +284,10 @@ class CloudBand:
 
 
 @dataclass(frozen=True, slots=True)
-class SolarModel:
-    """The panels' production under each cloud band. `plant` is their
-    output under a clear sky, the scale every band starts from."""
+class CloudModel:
+    """The panels' production under each band of forecast cloud cover.
+    `plant` is their output under a clear sky, the scale every band starts
+    from."""
 
     plant: float
     bands: tuple[CloudBand, ...]
@@ -365,16 +306,60 @@ class SolarModel:
                 return lower.factor + t * (upper.factor - lower.factor)
         return bands[-1].factor
 
-    def expected(self, start: datetime, cover: float, latitude: float, longitude: float) -> float:
-        """kWh the panels make in the hour from `start`."""
-        return self.factor(cover) * clear_sky(start, latitude, longitude)
+    def expected(self, sky: float, cover: float) -> float:
+        """kWh the panels make in an hour with `sky` kWh/m² of clear-sky
+        sunlight under `cover` % of forecast clouds."""
+        return self.factor(cover) * sky
+
+    def as_dict(self, midday_sky: float) -> dict[str, Any]:
+        return {
+            "kind": "clouds",
+            "clear_midday_kwh": round(self.plant * midday_sky, 2),
+            "bands": [
+                {
+                    "low": b.low,
+                    "high": b.high,
+                    "midday_kwh": round(b.factor * midday_sky, 2),
+                    "hours": round(b.hours, 1),
+                    "measured": round(b.measured, 2),
+                }
+                for b in self.bands
+            ],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class SunlightModel:
+    """The panels' production as a share of the forecast sunlight on flat
+    ground: kWh per kWh/m², their size, angle and shade together."""
+
+    factor: float
+    hours: float
+    trusted_hours: int
+
+    def expected(self, sky: float, watts: float) -> float:
+        return self.factor * max(0.0, watts) / 1000
+
+    def as_dict(self, midday_sky: float) -> dict[str, Any]:
+        return {"kind": "sunlight", "kwh_per_kwh_m2": round(self.factor, 2)}
+
+
+def fit_sunlight(rows: Sequence[tuple[float, float, float, float]], trusted_hours: int = 0) -> SunlightModel | None:
+    """The sunlight model from (clear sky kWh/m², forecast W/m², kWh made,
+    weight) per daylight hour; None with too few hours."""
+    rows = [r for r in rows if r[0] >= MIN_CLEAR_SKY and r[3] > 0]
+    hours = sum(r[3] for r in rows)
+    den = sum(w * (v / 1000) ** 2 for _, v, _, w in rows)
+    if hours < MIN_MODEL_HOURS or den <= 0:
+        return None
+    return SunlightModel(sum(w * (v / 1000) * y for _, v, y, w in rows) / den, hours, trusted_hours)
 
 
 def fit_model(
     rows: Sequence[tuple[float, float, float, float]], trusted_hours: int = 0
-) -> SolarModel | None:
-    """The model from (clear sky kWh/m², cloud %, kWh made, weight) per
-    daylight hour; None with too few hours."""
+) -> CloudModel | None:
+    """The cloud model from (clear sky kWh/m², cloud %, kWh made, weight)
+    per daylight hour; None with too few hours."""
     rows = [r for r in rows if r[0] >= MIN_CLEAR_SKY and r[3] > 0 and r[2] <= MAX_PLANT_FACTOR * r[0]]
     hours = sum(r[3] for r in rows)
     if hours < MIN_MODEL_HOURS:
@@ -403,7 +388,7 @@ def fit_model(
                 xx / (xx + strength),
             )
         )
-    return SolarModel(plant, tuple(bands), hours, trusted_hours)
+    return CloudModel(plant, tuple(bands), hours, trusted_hours)
 
 
 def _recency(hour: datetime, now: datetime) -> float:
@@ -411,55 +396,107 @@ def _recency(hour: datetime, now: datetime) -> float:
     return 0.5 ** (max(0.0, age) / HALF_LIFE_DAYS)
 
 
-# -- Together ---------------------------------------------------------------------
+# Fitting each kind of forecast series.
+FITTERS = {VAR_CLOUD: fit_model, VAR_SUN: fit_sunlight}
+# A forecast is scored once it could have predicted this many past days.
+MIN_SKILL_DAYS = 3
+# A day counts for scoring with at least this many daylight hours.
+MIN_DAY_HOURS = 4
+
+Row = tuple[datetime, float, float, float, float]  # start, sky, value, made, weight
+
+
+def skill(rows: Sequence[Row], variable: str) -> tuple[float | None, float | None, int]:
+    """How far (kWh a day, recent days counting most) the series' model
+    would have been off on each past day, fitted on the other days; next to
+    that, how far always guessing the other days' average would have been
+    off; and how many days were scored."""
+    fit = FITTERS[variable]
+    by_day: dict[date, list[Row]] = defaultdict(list)
+    for row in rows:
+        by_day[dt_util.as_local(row[0]).date()].append(row)
+    days = {d: r for d, r in by_day.items() if len(r) >= MIN_DAY_HOURS}
+    if len(days) < MIN_SKILL_DAYS:
+        return None, None, len(days)
+    errors = baseline = weights = 0.0
+    for day, held in days.items():
+        others = [r for d, rs in days.items() if d != day for r in rs]
+        model = fit([(x, v, y, w) for _, x, v, y, w in others])
+        if model is None:
+            continue
+        actual = sum(r[3] for r in held)
+        predicted = sum(model.expected(x, v) for _, x, v, _, _ in held)
+        average = sum(sum(r[3] for r in rs) for d, rs in days.items() if d != day) / (len(days) - 1)
+        weight = max(r[4] for r in held)
+        errors += weight * abs(predicted - actual)
+        baseline += weight * abs(average - actual)
+        weights += weight
+    if not weights:
+        return None, None, len(days)
+    return errors / weights, baseline / weights, len(days)
+
+
+@dataclass(slots=True)
+class ForecastFit:
+    """One forecast series: its model and how well it predicts the panels."""
+
+    series: ForecastSeries
+    model: CloudModel | SunlightModel | None
+    error: float | None = None
+    baseline: float | None = None
+    days: int = 0
 
 
 @dataclass(slots=True)
 class SolarOutlook:
-    """Everything solar: the past days, the model and the coming day."""
+    """Everything solar: the past days, every forecast's model and the
+    coming day from the best one."""
 
     entities: list[str] = field(default_factory=list)
     days: dict[date, SolarDay] = field(default_factory=dict)
-    model: SolarModel | None = None
-    # The coming day: (hour start, expected kWh) and the cloud cover used.
+    fits: list[ForecastFit] = field(default_factory=list)
+    best: ForecastFit | None = None
+    # The coming day: (hour start, expected kWh).
     coming: tuple[tuple[datetime, float], ...] = ()
-    coming_cloud: float | None = None
-    # A clear sky's sunlight at today's best hour (kWh/m²), to show the bands
-    # as midday output.
+    # A clear sky's sunlight at today's best hour (kWh/m²), to show cloud
+    # bands as midday output.
     midday_clear_sky: float = 0.0
+    hours: float = 0.0
     reason: str | None = None
     updated: datetime | None = None
+
+    @property
+    def model(self) -> CloudModel | SunlightModel | None:
+        return self.best.model if self.best else None
 
     def coming_by_hour(self) -> dict[datetime, float]:
         return dict(self.coming)
 
     def as_dict(self) -> dict[str, Any]:
         """For the overview page."""
-        model = self.model
+        best = self.best
         return {
             "entities": self.entities,
             "reason": self.reason,
             "updated": self.updated.isoformat() if self.updated else None,
+            "hours": round(self.hours, 1),
+            "forecasts": [
+                {
+                    "key": f.series.key,
+                    "label": f.series.label,
+                    "error": None if f.error is None else round(f.error, 2),
+                    "baseline": None if f.baseline is None else round(f.baseline, 2),
+                    "days": f.days,
+                    "used": f is best,
+                }
+                for f in self.fits
+                if f.model is not None
+            ],
             "model": None
-            if model is None
-            else {
-                "hours": round(model.hours, 1),
-                "trusted_hours": model.trusted_hours,
-                "clear_midday_kwh": round(model.plant * self.midday_clear_sky, 2),
-                "bands": [
-                    {
-                        "low": b.low,
-                        "high": b.high,
-                        "midday_kwh": round(b.factor * self.midday_clear_sky, 2),
-                        "hours": round(b.hours, 1),
-                        "measured": round(b.measured, 2),
-                    }
-                    for b in model.bands
-                ],
-            },
+            if best is None or best.model is None
+            else {"label": best.series.label, **best.model.as_dict(self.midday_clear_sky)},
             "coming": {
                 "expected_kwh": round(sum(v for _, v in self.coming), 2),
-                "cloud": None if self.coming_cloud is None else round(self.coming_cloud),
                 "hourly": [[start.isoformat(), round(v, 3)] for start, v in self.coming],
             }
             if self.coming
@@ -467,13 +504,23 @@ class SolarOutlook:
         }
 
 
-def _cloud_at(cloud: Mapping[datetime, float], hour: datetime) -> float | None:
-    """The forecast's cloud cover for `hour`, else the nearest hour's."""
-    if hour in cloud:
-        return cloud[hour]
-    if not cloud:
+def expected_request(hass: HomeAssistant, series: ForecastSeries, general: Mapping[str, Any]) -> SeriesRequest | None:
+    """Where a forecast series' history comes from: CozyNomics' own sensor,
+    Open-Meteo's archive for its models, and for the weather entity an
+    earlier record the person names."""
+    from homeassistant.helpers import entity_registry as er
+    from .const import DOMAIN
+
+    own = er.async_get(hass).async_get_entity_id("sensor", DOMAIN, series.unique_id)
+    earlier = general.get("cloud_cover_entity") if not series.archived else None
+    entity_id = own or earlier
+    if entity_id is None:
         return None
-    return cloud[min(cloud, key=lambda h: abs((h - hour).total_seconds()))]
+    return SeriesRequest(
+        entity_id,
+        substitutes=(earlier,) if earlier and earlier != entity_id else (),
+        past_forecast=(series.source, series.variable) if series.archived else None,
+    )
 
 
 async def async_solar(
@@ -481,14 +528,14 @@ async def async_solar(
     policy: TrustPolicy,
     general: Mapping[str, Any],
     use: Mapping[str, Mapping[datetime, float]],
-    forecast: Any | None,
+    expected: ExpectedWeather,
     *,
     now: datetime | None = None,
     reader: HourlyReader | None = None,
 ) -> SolarOutlook:
     """The panels' recent days (matched to `use`, the house's fuel per
-    source per hour), the model, and the coming day under `forecast`
-    (projection.Forecast)."""
+    source per hour), a model per forecast series, and the coming day from
+    the series that predicts best."""
     now = now or dt_util.now()
     result = SolarOutlook(updated=dt_util.utcnow())
     meters = await async_solar_meters(hass, general)
@@ -503,40 +550,41 @@ async def async_solar(
 
     today = dt_util.start_of_local_day(now)
     result.midday_clear_sky = max(clear_sky(today + h * HOUR, latitude, longitude) for h in range(24))
+    sky = {hour: clear_sky(hour, latitude, longitude) for hour in production}
 
-    cloud: dict[datetime, Sample] = {}
-    for request in cloud_requests(hass, general):
-        for sample in await async_series(hass, policy, request, MODEL_LOOKBACK, now=now, reader=reader):
-            cloud.setdefault(sample.start, sample)
-    rows: list[tuple[float, float, float, float]] = []
-    trusted = 0
-    for hour, made in production.items():
-        if (cover := cloud.get(hour)) is None:
+    for series in forecast_series(general):
+        if (request := expected_request(hass, series, general)) is None:
             continue
-        sky = clear_sky(hour, latitude, longitude)
-        if sky < MIN_CLEAR_SKY:
-            continue
-        rows.append((sky, cover.value, made.value, min(made.weight, cover.weight) * _recency(hour, now)))
-        trusted += made.trusted and cover.trusted
-    result.model = fit_model(rows, trusted)
-    if result.model is None:
-        result.reason = "not enough daylight hours with solar and cloud cover measured yet"
+        values = {
+            s.start: s
+            for s in await async_series(hass, policy, request, MODEL_LOOKBACK, now=now, reader=reader)
+        }
+        rows: list[Row] = []
+        trusted = 0
+        for hour, made in production.items():
+            if (value := values.get(hour)) is None or sky[hour] < MIN_CLEAR_SKY:
+                continue
+            rows.append((hour, sky[hour], value.value, made.value, min(made.weight, value.weight) * _recency(hour, now)))
+            trusted += made.trusted and value.trusted
+        model = FITTERS[series.variable]([(x, v, y, w) for _, x, v, y, w in rows], trusted)
+        error, baseline, days = await hass.async_add_executor_job(skill, rows, series.variable)
+        result.fits.append(ForecastFit(series, model, error, baseline, days))
+        result.hours = max(result.hours, sum(r[4] for r in rows))
+
+    usable = [f for f in result.fits if f.model is not None]
+    scored = [f for f in usable if f.error is not None]
+    result.best = min(scored, key=lambda f: f.error) if scored else (usable[0] if usable else None)
+    if result.best is None:
+        result.reason = "not enough daylight hours with solar and a forecast to learn from yet"
         return result
 
-    forecast_cloud = dict(getattr(forecast, "cloud", ()) or ())
-    hours = [start for start, _ in getattr(forecast, "hourly", ()) or ()]
-    if not hours or not forecast_cloud:
-        result.reason = "the weather forecast has no cloud cover"
-        return result
-    coming: list[tuple[datetime, float]] = []
-    covers: list[float] = []
-    for start in hours:
-        cover = _cloud_at(forecast_cloud, start)
-        if cover is None:
-            continue
-        coming.append((start, result.model.expected(start, cover, latitude, longitude)))
-        if clear_sky(start, latitude, longitude) >= MIN_CLEAR_SKY:
-            covers.append(cover)
-    result.coming = tuple(coming)
-    result.coming_cloud = sum(covers) / len(covers) if covers else None
+    coming = expected.coming(result.best.series)
+    start = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+    result.coming = tuple(
+        (hour, result.best.model.expected(clear_sky(hour, latitude, longitude), value))
+        for hour, value in sorted(coming.items())
+        if start <= hour < start + timedelta(hours=24)
+    )
+    if not result.coming:
+        result.reason = f"no forecast from {result.best.series.label} for the coming day yet"
     return result

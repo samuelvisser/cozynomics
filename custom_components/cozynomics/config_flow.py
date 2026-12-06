@@ -76,6 +76,7 @@ from .flow_fields import (
     number,
     read_input,
 )
+from .forecast_record import DEFAULT_MODELS as DEFAULT_FORECAST_MODELS, OPEN_METEO_MODELS
 from .migration import CONFIG_ENTRY_VERSION
 
 # Suggestions below this score are too much of a guess to pre-fill.
@@ -163,6 +164,8 @@ GENERAL_FIELDS: tuple[Field, ...] = (
     Field("night_quiet_ac_margin", number(0.5, 5, 0.5, "°C"), section="night",
           default=DEFAULT_GENERAL["night_quiet_ac_margin"]),
     Field("solar_entities", entity("sensor", device_class=["power", "energy"], multiple=True), section="solar"),
+    Field("solar_forecast_models", choice(list(OPEN_METEO_MODELS), "solar_forecast_model", multiple=True),
+          section="solar", default=DEFAULT_FORECAST_MODELS),
     Field("cloud_cover_entity", entity("sensor"), section="solar"),
     Field("data_trusted_from", DATE, section="history"),
     Field("learning_days", number(0, 1095, 1, "d"), section="history",

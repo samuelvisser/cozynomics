@@ -506,20 +506,36 @@ are read from the Energy dashboard's solar sources (their power sensor where
 they have one, since an energy meter often counts in steps of 0.1 kWh), or
 from **Solar power or energy sensors** in the house settings.
 
-**The coming day.** CozyNomics learns what your panels make under the cloud
-cover *the forecast expected*, not the cloud cover there turned out to be,
-so a forecast that tends to be off is learned along with it. For that it
-reads the weather forecast every hour and keeps, for each hour, the cloud
-cover forecast about half a day before it: the **Expected cloud cover**
-sensor (`sensor.cozynomics_expected_cloud_cover`), whose history is what it
-learns from. Each daylight hour's production is compared with what a clear
-sky gives at that sun position, in cloud bands (0–25 %, …, 98–100 %), recent
-weeks counting most. If you kept such a record before CozyNomics did (a
-sensor that shows each hour the cloud cover the forecast gave for it), pick
-it as **Earlier cloud cover forecasts** to learn from that time too. The
-coming day's forecast cloud cover then gives the panels' expected kWh per
-hour, which pays for the AC's expected use hour by hour, and the
-preferences preview shows its cost after solar too.
+**The coming day.** CozyNomics learns what your panels make under the
+weather a forecast *expected*, not the weather there turned out to be, so a
+forecast that tends to be off is learned along with it (`forecast_record.py`).
+Weather models differ a lot in that: in one grey Dutch week, ECMWF saw both
+sunny days coming while KNMI's model and the met.no weather entity said
+100 % cloud every day. So CozyNomics follows several:
+
+- **Open-Meteo models** (**Weather models to learn from**, house settings;
+  ECMWF, ICON and met.no by default): their cloud cover and sunlight (W/m²),
+  read every hour from Open-Meteo, free and without an account. The home's
+  position is sent rounded to about a km.
+- **The weather entity's** cloud cover.
+
+For each, the value forecast about a day before every hour is kept as a
+diagnostic sensor (such as `sensor.cozynomics_expected_ecmwf_clouds` and `_ecmwf_sunlight`), whose
+history is what it learns from. Open-Meteo also keeps its models' past
+day-ahead forecasts, so CozyNomics fetches those to fill the time before
+its sensors existed (backfill) and to learn from months of history on day
+one. If you recorded the weather entity's forecast before (a sensor that
+shows each hour the cloud cover the forecast gave for it), pick it as
+**Earlier cloud cover forecasts**.
+
+Each forecast gets its own model: by cloud cover, each daylight hour's
+production next to what a clear sky gives at that sun position, in cloud
+bands (0–25 %, …, 98–100 %); by sunlight, a share of the forecast W/m².
+Recent weeks count most. Every model is scored on how far off it would have
+been on each past day, fitted without that day, and the coming day uses the
+best. The page lists every forecast's score next to guessing an average
+day. The expected kWh per hour then pays for the AC's expected use hour by
+hour, and the preferences preview shows its cost after solar too.
 
 ### Boiler guard
 

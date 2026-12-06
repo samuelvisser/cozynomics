@@ -147,6 +147,8 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     general["weather_entity"] = as_entity(raw.get("weather_entity"))
     general["solar_entities"] = as_entity_list(raw.get("solar_entities"))
     general["cloud_cover_entity"] = as_entity(raw.get("cloud_cover_entity"))
+    chosen = raw.get("solar_forecast_models")
+    general["solar_forecast_models"] = None if chosen is None else [str(m) for m in chosen if m]
     general["default_comfort_band"] = as_float(
         raw.get("default_comfort_band"), DEFAULT_GENERAL["default_comfort_band"]
     )

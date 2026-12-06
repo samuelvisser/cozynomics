@@ -34,7 +34,10 @@ class SeriesRequest:
     0). `relative_to` is an entity the series moves with (the outside
     temperature for a room's): where the series has no history, it is
     estimated as that entity plus their usual difference. All of these only
-    ever fill backfill.
+    ever fill backfill, except `past_forecast`: (forecast source, variable)
+    of a weather forecast the entity records, whose archive of past
+    forecasts (Open-Meteo's) holds the same record, so it also fills hours
+    the entity missed after the trusted-from moment.
     """
 
     entity_id: str
@@ -43,6 +46,7 @@ class SeriesRequest:
     substitute_scale: float = 1.0
     assumed: float | None = None
     relative_to: str | None = None
+    past_forecast: tuple[str, str] | None = None
 
 
 @dataclass(frozen=True, slots=True)

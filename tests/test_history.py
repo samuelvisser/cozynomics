@@ -256,3 +256,42 @@ async def test_a_newer_room_sensor_is_estimated_from_the_outside(hass: HomeAssis
         now=_local(2026, 12, 3), reader=reader,
     )
     assert all(s.start >= policy.trusted_from for s in plain)
+
+
+class ArchiveReader(FakeReader):
+    """A reader with an archive of past forecasts."""
+
+    def __init__(self, archive, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self._archive = archive
+
+    async def past_forecast(self, source, variable, start, end):
+        return {h: v for h, v in self._archive.items() if start <= h < end}
+
+
+async def test_past_forecasts_fill_a_new_forecast_sensor(hass: HomeAssistant) -> None:
+    """A forecast sensor added after the trusted-from moment: the archive of
+    the same forecasts fills before it and the gap since, nearly in full."""
+    now = _local(2026, 12, 6)
+    added = _local(2026, 12, 5)
+    reader = ArchiveReader(
+        _hours(_local(2026, 11, 28), 8 * 24, 80.0),
+        statistics={"sensor.expected": _hours(added, 24, 60.0)},
+    )
+    request = SeriesRequest("sensor.expected", past_forecast=("ecmwf_ifs025", "cloud_cover"))
+    samples = await history.async_series(hass, _policy(), request, timedelta(days=7), now=now, reader=reader)
+    by_hour = {s.start: s for s in samples}
+    assert by_hour[added].value == 60.0 and by_hour[added].weight == 1.0
+    gap = by_hour[_local(2026, 12, 3)]
+    assert gap.value == 80.0 and gap.source == "past forecasts" and gap.weight == pytest.approx(0.9)
+    before = by_hour[_local(2026, 11, 30)]
+    assert before.value == 80.0 and before.weight < 0.5
+
+
+async def test_other_series_are_not_gap_filled(hass: HomeAssistant) -> None:
+    now = _local(2026, 12, 6)
+    reader = ArchiveReader(_hours(_local(2026, 11, 28), 8 * 24, 80.0))
+    samples = await history.async_series(
+        hass, _policy(), SeriesRequest("sensor.other"), timedelta(days=7), now=now, reader=reader
+    )
+    assert samples == []

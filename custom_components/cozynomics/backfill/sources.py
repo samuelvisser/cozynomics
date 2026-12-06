@@ -35,6 +35,9 @@ class BackfillSource(ABC):
     # How far this source's numbers can be trusted next to the entity's own
     # recorded history (1.0). It scales the sample's weight.
     quality: float
+    # Holds the same record as the entity, so it also fills the entity's
+    # gaps after the trusted-from moment (history.async_series).
+    fills_gaps: bool = False
 
     @abstractmethod
     async def fetch(
@@ -100,6 +103,24 @@ class Assumed(BackfillSource):
         return values
 
 
+class PastForecasts(BackfillSource):
+    """A weather model's archive of its own past forecasts (Open-Meteo
+    keeps the run of the day before), for a sensor that records what that
+    model expected (forecast_record.py). The same numbers the sensor keeps,
+    so it counts nearly as much, and fills the sensor's gaps too."""
+
+    name = "past forecasts"
+    quality = 0.9
+    fills_gaps = True
+
+    async def fetch(self, reader, request, start, end):
+        archive = getattr(reader, "past_forecast", None)
+        if not request.past_forecast or archive is None:
+            return {}
+        source, variable = request.past_forecast
+        return await archive(source, variable, start, end)
+
+
 class UsualDifference(BackfillSource):
     """The series estimated from an entity it moves with: that entity plus
     their usual difference where both were measured. A room's temperature
@@ -139,6 +160,7 @@ async def _read(reader, entity_id, start, end, statistic) -> dict[datetime, floa
 BACKFILL_SOURCES: tuple[BackfillSource, ...] = (
     LongTermStatistics(),
     RecordedStates(),
+    PastForecasts(),
     Substitutes(),
     Assumed(),
     UsualDifference(),

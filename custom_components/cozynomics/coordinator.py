@@ -77,7 +77,8 @@ from .meters import RoomMeters
 from .history import TrustPolicy
 from .night import quiet_ac_waits, valve_settings
 from .projection import Forecast, async_forecast
-from .solar import ExpectedCloud, SolarOutlook, async_solar
+from .forecast_record import SOURCE_WEATHER, VAR_CLOUD, ExpectedWeather, ForecastSeries, async_open_meteo, forecast_series
+from .solar import SolarOutlook, async_solar
 from .tuning import Tuning
 from .full_blast import MANUAL_MARGIN, RULE_BY_DIRECTION, RULES, FullBlast
 from .heaters import heater_available
@@ -94,9 +95,9 @@ _LOGGER = logging.getLogger(__name__)
 # How often the heat sources are measured again, and how long after startup
 # the first measurement waits.
 LEARNING_INTERVAL = timedelta(hours=6)
-# The weather forecast is read this often, so the expected cloud cover
-# (solar.ExpectedCloud) is kept from a forecast made about the right time
-# ahead of each hour.
+# The weather forecasts are read this often, so what they expected
+# (forecast_record.ExpectedWeather) is kept from a forecast made about the
+# right time ahead of each hour.
 FORECAST_INTERVAL = timedelta(hours=1)
 LEARNING_STARTUP_DELAY = 300.0
 
@@ -277,9 +278,9 @@ class CozyNomicsCoordinator:
         self.tuning = Tuning(hass)
         # The outside temperature expected over the coming day (projection.py).
         self.forecast: Forecast | None = None
-        # The cloud cover the forecast expected for each hour, and the solar
-        # panels' past days and coming day (solar.py).
-        self.expected_cloud = ExpectedCloud(hass)
+        # What the weather forecasts expected for each hour, and the solar
+        # panels' past days and coming day (forecast_record.py, solar.py).
+        self.expected_weather = ExpectedWeather(hass)
         self.solar: SolarOutlook | None = None
         self._unsub_forecast = None
         self._calling: dict[str, str | None] = {}
@@ -451,7 +452,7 @@ class CozyNomicsCoordinator:
         await self.radiator_advice.async_load()
         await self.tuning.async_load()
         await self.meters.async_load()
-        await self.expected_cloud.async_load()
+        await self.expected_weather.async_load()
 
     def add_listener(self, callback_fn) -> None:
         self._listeners.append(callback_fn)
@@ -503,18 +504,26 @@ class CozyNomicsCoordinator:
         return f" (AC heat costs {ratio:.0%} of gas heat here, {basis})"
 
     async def _async_refresh_forecast(self, _now: datetime | None = None) -> None:
-        """Read the weather forecast, and keep its cloud cover per hour."""
+        """Read the weather forecasts, and keep what they expect per hour."""
+        general = self._config.data.get("general", {})
+        fetched = dt_util.utcnow()
         try:
-            forecast = await async_forecast(
-                self._hass, self._config.data.get("general", {}).get("weather_entity")
-            )
+            forecast = await async_forecast(self._hass, general.get("weather_entity"))
         except Exception:  # a forecast is a nice-to-have
             _LOGGER.exception("Reading the weather forecast failed")
-            return
-        if forecast is None:
-            return
-        self.forecast = forecast
-        self.expected_cloud.record(forecast.cloud, forecast.fetched)
+            forecast = None
+        if forecast is not None:
+            self.forecast = forecast
+            self.expected_weather.record(
+                ForecastSeries(SOURCE_WEATHER, VAR_CLOUD), forecast.cloud, forecast.fetched
+            )
+        try:
+            models = await async_open_meteo(self._hass, forecast_series(general))
+        except Exception:  # noqa: BLE001 - so is this one
+            _LOGGER.exception("Reading the Open-Meteo forecast failed")
+            models = {}
+        for series, values in models.items():
+            self.expected_weather.record(series, values, fetched)
         if _now is not None:
             self._notify_listeners()
 
@@ -539,7 +548,7 @@ class CozyNomicsCoordinator:
                 TrustPolicy.from_general(general),
                 general,
                 self.heat_yield.hourly if self.heat_yield else {},
-                self.forecast,
+                self.expected_weather,
             )
         except Exception:  # learning must never stop heating
             _LOGGER.exception("Learning the solar panels failed")

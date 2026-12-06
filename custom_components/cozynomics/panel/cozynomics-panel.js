@@ -399,32 +399,54 @@ class CozyNomicsPanel extends HTMLElement {
     const sun = c.solar;
     if (!sun) return "";
     if (!sun.coming) return this._row("Solar", `<span class="dim">${esc(sun.reason || "No solar forecast yet")}</span>`);
-    const cloud = sun.coming.cloud === null || sun.coming.cloud === undefined ? "" : `with ${sun.coming.cloud}% clouds forecast in daylight`;
-    return this._row("Solar", `<span>${esc(`${kwh(sun.coming.expected_kwh)} expected`)}</span><span class="dim">${esc(cloud)}</span>`);
+    const from = sun.model ? `from the ${sun.model.label} forecast` : "";
+    return this._row("Solar", `<span>${esc(`${kwh(sun.coming.expected_kwh)} expected`)}</span><span class="dim">${esc(from)}</span>`);
   }
 
-  // What the panels make under each band of forecast cloud cover, learned
-  // from your own production (solar.py).
+  // How well each weather forecast predicted the panels, and what the one
+  // in use has learned (solar.py).
   _solarCard(c) {
     const sun = c.solar;
     if (!sun) return "";
     const m = sun.model;
+    const forecasts = sun.forecasts || [];
     let body;
     if (!m) {
       body = `<div class="reason">${esc(sun.reason || "Not learned yet.")}</div>`;
     } else {
-      const bands = m.bands
-        .map((b) => {
-          const share = Math.round(100 * b.measured);
-          const how = share >= 95 ? "measured" : share > 0 ? `${share}% measured` : "estimate";
-          return this._row(`${b.low}–${b.high}% clouds`, `<span>${esc(`${kwh(b.midday_kwh)} an hour at midday`)}</span><span class="dim">${esc(how)}</span>`);
-        })
+      const scored = forecasts.filter((f) => f.error !== null);
+      const baseline = scored.length ? Math.max(...scored.map((f) => f.baseline ?? 0)) : null;
+      const rank = forecasts
+        .slice()
+        .sort((a, b) => (a.error ?? 99) - (b.error ?? 99))
+        .map((f) =>
+          this._row(
+            f.label,
+            f.error === null
+              ? `<span class="dim">${esc(`not scored yet (${f.days} days)`)}</span>`
+              : `<span class="${f.used ? "strong" : ""}">${esc(`off by ${kwh(f.error)} a day`)}</span>${f.used ? `<span class="dim">in use</span>` : ""}`,
+          ),
+        )
         .join("");
+      const learned =
+        m.kind === "clouds"
+          ? m.bands
+              .map((b) => {
+                const share = Math.round(100 * b.measured);
+                const how = share >= 95 ? "measured" : share > 0 ? `${share}% measured` : "estimate";
+                return this._row(`${b.low}–${b.high}% clouds`, `<span>${esc(`${kwh(b.midday_kwh)} an hour at midday`)}</span><span class="dim">${esc(how)}</span>`);
+              })
+              .join("")
+          : this._row("Sunlight", `<span>${esc(`${m.kwh_per_kwh_m2} kWh per kWh/m² forecast`)}</span>`);
       body = `
-        <div class="reason">${esc(`What your panels make at midday today, by the cloud cover the forecast expected. Learned from ${Math.round(m.hours)} daylight hours of your own production, so the forecast's own misses are in it too.`)}</div>
-        ${bands}`;
+        <div class="reason">${esc(`Each forecast is scored on how well it would have predicted your panels on each past day, from what it expected a day ahead. ${scored.length ? `Guessing the average day would be off by ${kwh(baseline)}.` : "Scores appear after a few days."}`)}</div>
+        ${rank}
+        <details>
+          <summary>${esc(`What ${m.label} has learned (${Math.round(sun.hours)} daylight hours)`)}</summary>
+          ${learned}
+        </details>`;
     }
-    const used = sun.entities?.length ? `<div class="dim">${esc(`From ${sun.entities.join(", ")}.`)}</div>` : "";
+    const used = sun.entities?.length ? `<div class="dim">${esc(`Production from ${sun.entities.join(", ")}.`)}</div>` : "";
     return `
       <div class="card" data-key="solar">
         <div class="card-head"><div class="room-name">Solar panels</div><span class="dim">free electricity, used by the AC first</span></div>

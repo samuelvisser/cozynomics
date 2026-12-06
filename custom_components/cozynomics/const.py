@@ -256,6 +256,9 @@ DEFAULT_GENERAL: dict = {
     # of the forecast's cloud cover (%), from before CozyNomics kept its own.
     "solar_entities": [],
     "cloud_cover_entity": None,
+    # Open-Meteo weather models to learn the panels from (forecast_record.py);
+    # None follows its defaults, an empty list asks none.
+    "solar_forecast_models": None,
     # Behavioural defaults, inherited by rooms unless overridden
     "default_comfort_band": 0.4,
     "default_window_override_minutes": 120,

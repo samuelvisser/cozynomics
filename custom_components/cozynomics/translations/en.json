@@ -97,11 +97,13 @@
             "name": "Solar panels",
             "data": {
               "solar_entities": "Solar power or energy sensors",
+              "solar_forecast_models": "Weather models to learn from",
               "cloud_cover_entity": "Earlier cloud cover forecasts"
             },
             "data_description": {
               "solar_entities": "What your panels produce, for the costs after solar. A power sensor (W) is best: it is precise hour by hour. Leave empty to use the solar panels on the Energy dashboard.",
-              "cloud_cover_entity": "CozyNomics learns what your panels make under the cloud cover the forecast expected, and keeps its own record of that from now on (Expected cloud cover sensor). If you kept such a record before, a sensor showing each hour the cloud cover forecast for it in %, pick it here to learn from that time too."
+              "solar_forecast_models": "CozyNomics reads these models' forecasts from Open-Meteo (free, no account; your position is sent rounded to about a km), keeps what each expected a day ahead as a sensor, learns what your panels make under each, and uses whichever has predicted your panels best. Their past forecasts are fetched too, so learning starts with history.",
+              "cloud_cover_entity": "The weather entity's cloud cover is learned from too. CozyNomics keeps its own record of it from now on; if you kept one before (a sensor showing each hour the cloud cover forecast for it, in %), pick it here to learn from that time too."
             }
           },
           "history": {
@@ -264,11 +266,13 @@
             "name": "Solar panels",
             "data": {
               "solar_entities": "Solar power or energy sensors",
+              "solar_forecast_models": "Weather models to learn from",
               "cloud_cover_entity": "Earlier cloud cover forecasts"
             },
             "data_description": {
               "solar_entities": "What your panels produce, for the costs after solar. A power sensor (W) is best: it is precise hour by hour. Leave empty to use the solar panels on the Energy dashboard.",
-              "cloud_cover_entity": "CozyNomics learns what your panels make under the cloud cover the forecast expected, and keeps its own record of that from now on (Expected cloud cover sensor). If you kept such a record before, a sensor showing each hour the cloud cover forecast for it in %, pick it here to learn from that time too."
+              "solar_forecast_models": "CozyNomics reads these models' forecasts from Open-Meteo (free, no account; your position is sent rounded to about a km), keeps what each expected a day ahead as a sensor, learns what your panels make under each, and uses whichever has predicted your panels best. Their past forecasts are fetched too, so learning starts with history.",
+              "cloud_cover_entity": "The weather entity's cloud cover is learned from too. CozyNomics keeps its own record of it from now on; if you kept one before (a sensor showing each hour the cloud cover forecast for it, in %), pick it here to learn from that time too."
             }
           },
           "history": {
@@ -638,6 +642,17 @@
         "unknown": "Unknown",
         "off": "Off",
         "on": "On"
+      }
+    },
+    "solar_forecast_model": {
+      "options": {
+        "ecmwf_ifs025": "ECMWF (European Centre)",
+        "icon_seamless": "ICON (Deutscher Wetterdienst)",
+        "metno_seamless": "met.no (Norwegian Meteorological Institute)",
+        "knmi_seamless": "KNMI Harmonie (Dutch)",
+        "gfs_seamless": "GFS (NOAA, USA)",
+        "meteofrance_seamless": "Météo-France",
+        "ukmo_seamless": "UK Met Office"
       }
     }
   },
