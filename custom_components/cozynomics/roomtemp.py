@@ -7,15 +7,11 @@ room's temperature is their weighted average after each is corrected by its
 own offset, both set per room in the room's calibration step. A source with
 weight 0 is shown but not used; a source that is unavailable is left out.
 
-A source that hasn't reported for longer than the house's
-`sensor_max_age_minutes` is left out too, but only while another source of
-the room is still reporting: then a sensor with a flat battery can't pull the
-room's temperature toward its last reading. When every source is that quiet
-the room keeps its readings, because quiet isn't the same as dead. Many
-sensors (a radiator valve, most Zigbee sensors) only report a change, and
-Home Assistant drops a repeated MQTT value without touching the state, so a
-room that holds steady reads as silent for hours. A dead device shows up as
-unavailable instead, through its integration's own availability check.
+A source that hasn't checked in for longer than it normally does is left
+out too (liveness.py learns that per sensor, from its device's heartbeat
+where it has one), so a sensor with a flat battery can't keep a room heating
+on its last reading. A room left with no reliable source has no temperature,
+and CozyNomics keeps its hands off it.
 
 Climate entities count too: their `current_temperature` is the reading.
 """
@@ -27,8 +23,9 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
-from homeassistant.core import HomeAssistant, State
-from homeassistant.util import dt as dt_util
+from homeassistant.core import HomeAssistant
+
+from .liveness import Silence, silence
 
 _NO_DATA = (None, "unknown", "unavailable")
 
@@ -71,9 +68,17 @@ def reading(hass: HomeAssistant, entity_id: str) -> float | None:
         return None
 
 
-def is_quiet(state: State, max_age: timedelta) -> bool:
-    """Whether a state hasn't been reported for longer than `max_age`."""
-    return dt_util.utcnow() - state.last_reported > max_age
+def quiet_sources(
+    hass: HomeAssistant,
+    sources: Iterable[TemperatureSource],
+    max_age: timedelta | None = None,
+) -> list[Silence]:
+    """The sources in use that have been unseen past their limit."""
+    return [
+        quiet
+        for source in sources
+        if source.weight > 0 and (quiet := silence(hass, source.entity, max_age)) is not None
+    ]
 
 
 def room_temperature(
@@ -81,22 +86,17 @@ def room_temperature(
     sources: Iterable[TemperatureSource],
     max_age: timedelta | None = None,
 ) -> float | None:
-    """The weighted, corrected average of the sources that read something:
-    the ones still reporting, or all of them when every one is quiet (see
-    the module docstring)."""
-    used = [source for source in sources if source.weight > 0]
-    readings = [(source, reading(hass, source.entity)) for source in used]
-    readings = [(source, value) for source, value in readings if value is not None]
-    if max_age is not None:
-        fresh = [
-            (source, value)
-            for source, value in readings
-            if (state := hass.states.get(source.entity)) is not None
-            and not is_quiet(state, max_age)
-        ]
-        readings = fresh or readings
+    """The weighted, corrected average of the reliable sources that read
+    something. `max_age` is the limit for a source whose own one isn't
+    learned yet (see liveness.py)."""
+    sources = list(sources)
+    quiet = {q.entity_id for q in quiet_sources(hass, sources, max_age)}
     total = weights = 0.0
-    for source, value in readings:
+    for source in sources:
+        if source.weight <= 0 or source.entity in quiet:
+            continue
+        if (value := reading(hass, source.entity)) is None:
+            continue
         total += (value + source.offset) * source.weight
         weights += source.weight
     return round(total / weights, 2) if weights else None
@@ -107,7 +107,8 @@ def room_sources(room: Mapping[str, Any]) -> list[TemperatureSource]:
 
 
 def room_max_age(room: Mapping[str, Any]) -> timedelta | None:
-    """How long a room's sensors may stay silent (set house-wide)."""
+    """How long a room's sensors may stay unseen until their own limit is
+    learned (set house-wide)."""
     minutes = room.get("sensor_max_age_minutes")
     return timedelta(minutes=minutes) if minutes else None
 
@@ -119,5 +120,7 @@ def room_current(hass: HomeAssistant, room: Mapping[str, Any]) -> float | None:
         return blended
     thermostat = room.get("thermostat_entity") or ""
     if thermostat.startswith("climate.") and room.get("thermostat_source") != "virtual":
+        if silence(hass, thermostat, room_max_age(room)) is not None:
+            return None
         return reading(hass, thermostat)
     return None

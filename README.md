@@ -234,10 +234,17 @@ delays and the 2 hours can also be set per room.
 
 ### Safety checks
 
-- **Silent sensors.** A temperature sensor that hasn't reported for 3 hours
-  is left out of its room's temperature, so a sensor with a flat battery
-  can't keep a room heating on its last reading. With no sensor left, the
-  room stops calling and its valves go to standby.
+- **Silent sensors.** CozyNomics learns how often each temperature sensor
+  checks in, and leaves a sensor out of its room's temperature once it has
+  been unseen for twice its usual longest gap (at least an hour; 3 hours
+  until two days of check-ins are in). So a sensor with a flat battery can't
+  keep a room heating on its last reading. With no sensor left, the room
+  stops calling, its valves go to standby, and its reasoning names the
+  sensor. "Seen" counts every message the device sends, not only a changed
+  value: Home Assistant drops a repeated MQTT value, so a steady room would
+  otherwise look silent. For Zigbee2MQTT devices, turn on Zigbee2MQTT's
+  "last seen" option and enable each sensor device's *Last seen* entity
+  (disabled by default).
 - **Heating that doesn't warm the room.** A room that is heated (or cooled)
   for an hour without getting 0.3 °C warmer (or cooler) is flagged: its
   attention sensor turns on and its reasoning says what's wrong. Nothing is

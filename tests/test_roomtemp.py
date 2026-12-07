@@ -2,16 +2,28 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import pytest
 from homeassistant.config_entries import SOURCE_USER
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.cozynomics.config_model import temperature_sources
 from custom_components.cozynomics.const import SUBENTRY_ROOM
+from custom_components.cozynomics.liveness import (
+    MIN_LIMIT,
+    CheckIns,
+    SensorCheckIns,
+    last_seen,
+)
 from custom_components.cozynomics.roomtemp import (
     TemperatureSource,
+    quiet_sources,
     room_current,
     room_temperature,
 )
@@ -120,14 +132,9 @@ async def test_calibration_step_and_sensor(
     )
 
 
-async def test_quiet_source_left_out_only_while_another_reports(
-    hass: HomeAssistant, freezer
-) -> None:
-    """A sensor that went quiet is dropped while another one still reports,
-    but a room whose sensors are all quiet keeps their readings: a valve or a
-    Zigbee sensor in a steady room only reports a change."""
-    from datetime import timedelta
-
+async def test_unseen_source_left_out(hass: HomeAssistant, freezer) -> None:
+    """A sensor unseen past its limit is left out; a room with none left has
+    no temperature, so CozyNomics keeps its hands off it."""
     hass.states.async_set("climate.valve", "off", {"current_temperature": 18.0})
     hass.states.async_set("sensor.wall", "19.0")
     sources = [TemperatureSource("climate.valve"), TemperatureSource("sensor.wall")]
@@ -135,19 +142,73 @@ async def test_quiet_source_left_out_only_while_another_reports(
     assert room_temperature(hass, sources, max_age) == pytest.approx(18.5)
 
     freezer.tick(timedelta(hours=4))
-    # Both quiet: still a temperature, not none.
-    assert room_temperature(hass, sources, max_age) == pytest.approx(18.5)
+    assert room_temperature(hass, sources, max_age) is None
     room = {
         "temperature_sources": [{"entity": "climate.valve"}],
         "sensor_max_age_minutes": 180,
         "thermostat_source": "virtual",
     }
-    assert room_current(hass, room) == pytest.approx(18.0)
+    assert room_current(hass, room) is None
+    assert [q.entity_id for q in quiet_sources(hass, sources, max_age)] == [
+        "climate.valve",
+        "sensor.wall",
+    ]
 
-    # The wall sensor reports again: the quiet valve is left out.
     hass.states.async_set("sensor.wall", "19.0", force_update=True)
     assert room_temperature(hass, sources, max_age) == pytest.approx(19.0)
 
-    # Unavailable is left out whatever its age.
-    hass.states.async_set("sensor.wall", "unavailable")
-    assert room_temperature(hass, sources, max_age) == pytest.approx(18.0)
+
+async def test_heartbeat_keeps_a_steady_sensor_alive(hass: HomeAssistant, freezer) -> None:
+    """A device's "last seen" sensor counts as a check-in, even when the
+    temperature itself didn't change (and so wasn't written)."""
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=_entry(hass).entry_id, identifiers={("mqtt", "valve")}
+    )
+    registry = er.async_get(hass)
+    valve = registry.async_get_or_create(
+        "climate", "mqtt", "valve", device_id=device.id, suggested_object_id="valve"
+    )
+    beat = registry.async_get_or_create(
+        "sensor", "mqtt", "valve_last_seen", device_id=device.id,
+        suggested_object_id="valve_last_seen",
+    )
+    hass.states.async_set(valve.entity_id, "off", {"current_temperature": 18.0})
+    sources = [TemperatureSource(valve.entity_id)]
+    freezer.tick(timedelta(hours=4))
+    hass.states.async_set(beat.entity_id, dt_util.utcnow().isoformat())
+    assert room_temperature(hass, sources, timedelta(hours=3)) == pytest.approx(18.0)
+    assert last_seen(hass, valve.entity_id) == dt_util.utcnow()
+
+
+def _entry(hass: HomeAssistant) -> MockConfigEntry:
+    entry = MockConfigEntry(domain="mqtt")
+    entry.add_to_hass(hass)
+    return entry
+
+
+def test_learned_limit(freezer) -> None:
+    """Twice the usual longest daily gap, never under an hour; the fallback
+    until two days of check-ins are in."""
+    start = dt_util.utcnow()
+    sensor = SensorCheckIns(start)
+    fallback = timedelta(hours=3)
+    for hour in range(72):
+        sensor.observe(start + timedelta(hours=hour))
+    # An outage of 6 h on one day doesn't move the median.
+    sensor.observe(start + timedelta(hours=78))
+    assert sensor.usual_longest_gap(start + timedelta(hours=24)) is None
+    usual = sensor.usual_longest_gap(start + timedelta(hours=78))
+    assert usual == timedelta(hours=1)
+
+    learned = CheckIns.__new__(CheckIns)
+    learned.sensors = {"sensor.x": sensor}
+    freezer.move_to(start + timedelta(hours=78))
+    assert learned.limit("sensor.x", fallback) == timedelta(hours=2)
+    assert learned.limit("sensor.unknown", fallback) == fallback
+
+    quick = SensorCheckIns(start)
+    for minute in range(0, 3 * 24 * 60, 10):
+        quick.observe(start + timedelta(minutes=minute))
+    learned.sensors = {"sensor.quick": quick}
+    freezer.move_to(start + timedelta(days=3))
+    assert learned.limit("sensor.quick", fallback) == MIN_LIMIT

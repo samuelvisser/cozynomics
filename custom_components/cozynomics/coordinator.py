@@ -86,7 +86,8 @@ from .coast import DEFAULT_COAST_MINUTES, RoomTrend, will_coast_to
 from .manual_radiator import RadiatorAdvisor
 from .overrides import KIND_AC, KIND_HEATER, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
 from .valves import find_position_control
-from .roomtemp import room_current
+from .liveness import DATA_CHECK_INS, CheckIns, describe_silence
+from .roomtemp import quiet_sources, room_current, room_max_age, room_sources
 from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
 from .windows import RoomWindow, WindowSettings
 
@@ -97,6 +98,9 @@ NOTE_NO_TEMPERATURE = (
     "no temperature reading: none of this room's sensors reads anything, so nothing runs"
 )
 NOTE_NO_TARGET = "no target temperature: the thermostat gives none, so nothing runs"
+NOTE_NO_RELIABLE_TEMPERATURE = "no reliable temperature"
+# Data problems rather than decisions: not fired as events.
+_NO_DATA_NOTES = (NOTE_NO_TEMPERATURE, NOTE_NO_TARGET, NOTE_NO_RELIABLE_TEMPERATURE)
 
 # How often the heat sources are measured again, and how long after startup
 # the first measurement waits.
@@ -185,6 +189,17 @@ def _room_target(hass: HomeAssistant, room: dict) -> float | None:
 
 def _room_current(hass: HomeAssistant, room: dict) -> float | None:
     return room_current(hass, room)
+
+
+def _temperature_entities(config: dict) -> set[str]:
+    """Every sensor a room reads its temperature from (see liveness.py)."""
+    entities: set[str] = set()
+    for room in config.get("rooms", []):
+        entities.update(s.entity for s in room_sources(room))
+        thermostat = room.get("thermostat_entity") or ""
+        if thermostat.startswith("climate.") and room.get("thermostat_source") != "virtual":
+            entities.add(thermostat)
+    return entities
 
 
 def _room_direction_limit(hass: HomeAssistant, room: dict) -> str | None:
@@ -282,6 +297,8 @@ class CozyNomicsCoordinator:
         # How the person weighs cost against comfort (tuning.py), set on the
         # CozyNomics page.
         self.tuning = Tuning(hass)
+        # How long each temperature sensor may stay unseen (liveness.py).
+        self.check_ins = CheckIns(hass)
         # The outside temperature expected over the coming day (projection.py).
         self.forecast: Forecast | None = None
         # What the weather forecasts expected for each hour, and the solar
@@ -457,6 +474,8 @@ class CozyNomicsCoordinator:
         await self._drivers.async_load()
         await self.radiator_advice.async_load()
         await self.tuning.async_load()
+        await self.check_ins.async_load()
+        self._hass.data[DATA_CHECK_INS] = self.check_ins
         await self.meters.async_load()
         await self.expected_weather.async_load()
 
@@ -573,6 +592,8 @@ class CozyNomicsCoordinator:
 
     @callback
     def async_stop(self) -> None:
+        if self._hass.data.get(DATA_CHECK_INS) is self.check_ins:
+            del self._hass.data[DATA_CHECK_INS]
         if self._unsub_timer is not None:
             self._unsub_timer()
             self._unsub_timer = None
@@ -983,6 +1004,7 @@ class CozyNomicsCoordinator:
     async def _async_run_cycle(self) -> None:
         config = self._config.data
         self._watch_devices(config)
+        self.check_ins.observe(_temperature_entities(config))
         previous = self.room_decisions
         if self.thermostat_lowered:
             await self._async_hold_away(config.get("boiler", {}))
@@ -1087,7 +1109,7 @@ class CozyNomicsCoordinator:
         whoever should know, the same way as any other HA alert."""
         contexts: dict[str, Context] = {}
         for decision in decisions:
-            if decision.note in (NOTE_NO_TEMPERATURE, NOTE_NO_TARGET):
+            if decision.note is not None and decision.note.startswith(_NO_DATA_NOTES):
                 continue  # a data problem, not something worth explaining
 
             key = (decision.mode, decision.source, decision.direction, decision.window_open)
@@ -1247,7 +1269,14 @@ class CozyNomicsCoordinator:
                     decision.mode = MODE_OFF
                     decision.note = "the thermostat is off"
                 elif current is None:
-                    decision.note = NOTE_NO_TEMPERATURE
+                    quiet = quiet_sources(hass, room_sources(room), room_max_age(room))
+                    decision.note = (
+                        f"{NOTE_NO_RELIABLE_TEMPERATURE}: "
+                        + "; ".join(describe_silence(hass, q) for q in quiet)
+                        + ", so nothing runs"
+                        if quiet
+                        else NOTE_NO_TEMPERATURE
+                    )
                 else:
                     decision.note = NOTE_NO_TARGET
                 continue

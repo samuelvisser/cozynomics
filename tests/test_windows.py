@@ -133,5 +133,5 @@ async def test_silent_sensors_are_left_out(hass: HomeAssistant, freezer) -> None
     # The AC sensor went quiet while the wall sensor reports: left out.
     assert room_temperature(hass, sources, timedelta(hours=3)) == 17.0
     assert room_temperature(hass, sources) == 17.5
-    # A lone quiet sensor is kept (see roomtemp.py).
-    assert room_temperature(hass, sources[:1], timedelta(hours=3)) == 18.0
+    # A lone quiet sensor: no temperature, hands off (see roomtemp.py).
+    assert room_temperature(hass, sources[:1], timedelta(hours=3)) is None
