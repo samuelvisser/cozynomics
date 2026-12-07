@@ -50,7 +50,7 @@
             "data": {
               "default_comfort_band": "Comfort band",
               "default_window_override_minutes": "Heat again after a window is open for",
-              "sensor_max_age_minutes": "Ignore a quiet temperature sensor after",
+              "sensor_max_age_minutes": "Ignore an unseen temperature sensor after (until learned)",
               "heating_check_minutes": "Check heating after",
               "override_window_hours": "Hand changes before a schedule change",
               "schedule_presets": "Presets",
@@ -65,7 +65,7 @@
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
               "default_window_override_minutes": "After a window has been open this long, the room is heated or cooled again anyway. 0 keeps it paused while the window is open.",
-              "sensor_max_age_minutes": "A sensor that hasn't reported for this long is left out of its room's temperature while another sensor in the room still reports, so a dead battery can't pull the room off. A room whose sensors are all quiet keeps their readings: many sensors only report a change. 0 never ignores one.",
+              "sensor_max_age_minutes": "CozyNomics learns how often each sensor checks in, and ignores it once it has been unseen for twice its usual longest gap (at least an hour). Until it has two days of check-ins, this limit is used. A room with no reliable sensor left gets no heating or cooling from CozyNomics. 0 never ignores one.",
               "heating_check_minutes": "How long a room may be heated without getting warmer before CozyNomics flags it. 0 turns the check off.",
               "override_window_hours": "A target set by hand holds until the next schedule change. Set this close before a schedule change, it also holds through the block after it. Rooms can set their own.",
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
@@ -219,7 +219,7 @@
             "data": {
               "default_comfort_band": "Comfort band",
               "default_window_override_minutes": "Heat again after a window is open for",
-              "sensor_max_age_minutes": "Ignore a quiet temperature sensor after",
+              "sensor_max_age_minutes": "Ignore an unseen temperature sensor after (until learned)",
               "heating_check_minutes": "Check heating after",
               "override_window_hours": "Hand changes before a schedule change",
               "schedule_presets": "Presets",
@@ -234,7 +234,7 @@
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
               "default_window_override_minutes": "After a window has been open this long, the room is heated or cooled again anyway. 0 keeps it paused while the window is open.",
-              "sensor_max_age_minutes": "A sensor that hasn't reported for this long is left out of its room's temperature while another sensor in the room still reports, so a dead battery can't pull the room off. A room whose sensors are all quiet keeps their readings: many sensors only report a change. 0 never ignores one.",
+              "sensor_max_age_minutes": "CozyNomics learns how often each sensor checks in, and ignores it once it has been unseen for twice its usual longest gap (at least an hour). Until it has two days of check-ins, this limit is used. A room with no reliable sensor left gets no heating or cooling from CozyNomics. 0 never ignores one.",
               "heating_check_minutes": "How long a room may be heated without getting warmer before CozyNomics flags it. 0 turns the check off.",
               "override_window_hours": "A target set by hand holds until the next schedule change. Set this close before a schedule change, it also holds through the block after it. Rooms can set their own.",
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",

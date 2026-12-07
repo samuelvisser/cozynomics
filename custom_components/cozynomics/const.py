@@ -268,9 +268,8 @@ DEFAULT_GENERAL: dict = {
     "default_window_drop_rate": 3.0,
     "default_window_drop_min": 1.0,
     "default_window_drop_max_minutes": 30,
-    # A temperature sensor that hasn't reported for this long is left out of
-    # its room's temperature while another one still reports (0 = never).
-    # See roomtemp.py.
+    # How long a temperature sensor may stay unseen until its own limit is
+    # learned (0 = never ignored). See liveness.py.
     "sensor_max_age_minutes": 180,
     # Heating that doesn't warm the room (see coordinator.HeatingCheck).
     "heating_check_minutes": 60,
