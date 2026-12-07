@@ -1353,9 +1353,12 @@ class CozyNomicsCoordinator:
             # The edge of the range the room is heading for.
             decision.target = high if direction == DIRECTION_COOL else low
             if direction is None:
-                # Past the far edge, but the thermostat only goes the other way.
-                ruled_out = (direction_limit == DIRECTION_HEAT and current >= high + band) or (
-                    direction_limit == DIRECTION_COOL and current <= low - band
+                # Past the far edge of a heat/cool range, but the thermostat
+                # only goes the other way. One setpoint has no far edge: a
+                # heat-only room above it is simply warm enough.
+                ruled_out = low != high and (
+                    (direction_limit == DIRECTION_HEAT and current >= high + band)
+                    or (direction_limit == DIRECTION_COOL and current <= low - band)
                 )
                 decision.note = (
                     "the radiators' stored heat carries the room to its target"
