@@ -92,6 +92,12 @@ from .windows import RoomWindow, WindowSettings
 
 _LOGGER = logging.getLogger(__name__)
 
+# Why a room can't be decided on this cycle (shown as its reasoning).
+NOTE_NO_TEMPERATURE = (
+    "no temperature reading: none of this room's sensors reads anything, so nothing runs"
+)
+NOTE_NO_TARGET = "no target temperature: the thermostat gives none, so nothing runs"
+
 # How often the heat sources are measured again, and how long after startup
 # the first measurement waits.
 LEARNING_INTERVAL = timedelta(hours=6)
@@ -1081,7 +1087,7 @@ class CozyNomicsCoordinator:
         whoever should know, the same way as any other HA alert."""
         contexts: dict[str, Context] = {}
         for decision in decisions:
-            if decision.note == "no target or current temperature":
+            if decision.note in (NOTE_NO_TEMPERATURE, NOTE_NO_TARGET):
                 continue  # a data problem, not something worth explaining
 
             key = (decision.mode, decision.source, decision.direction, decision.window_open)
@@ -1240,8 +1246,10 @@ class CozyNomicsCoordinator:
                 if thermostat is not None and thermostat.state == "off":
                     decision.mode = MODE_OFF
                     decision.note = "the thermostat is off"
+                elif current is None:
+                    decision.note = NOTE_NO_TEMPERATURE
                 else:
-                    decision.note = "no target or current temperature"
+                    decision.note = NOTE_NO_TARGET
                 continue
 
             window = self._windows.setdefault(room_id, RoomWindow())
@@ -1316,12 +1324,16 @@ class CozyNomicsCoordinator:
             # The edge of the range the room is heading for.
             decision.target = high if direction == DIRECTION_COOL else low
             if direction is None:
+                # Past the far edge, but the thermostat only goes the other way.
+                ruled_out = (direction_limit == DIRECTION_HEAT and current >= high + band) or (
+                    direction_limit == DIRECTION_COOL and current <= low - band
+                )
                 decision.note = (
                     "the radiators' stored heat carries the room to its target"
                     if coasting
                     else f"thermostat is set to {direction_limit} only"
-                    if direction_limit
-                    else "within comfort band"
+                    if ruled_out
+                    else None  # within the comfort band: reasoning.py says so
                 )
                 continue
 

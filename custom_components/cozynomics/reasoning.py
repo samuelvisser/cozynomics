@@ -63,7 +63,10 @@ def describe(
             if note:
                 message = f"{message} — {note}"
         elif direction is None:
-            message = "reached target — comfort satisfied, nothing running"
+            # `note` says why nothing runs when it isn't simply that the room
+            # is comfortable: no reading, coasting, a heat- or cool-only
+            # thermostat.
+            message = note or "reached target — comfort satisfied, nothing running"
         else:
             # Nothing is being commanded, but there's a specific reason why
             # (forced to a source that isn't wired up, no capable device at

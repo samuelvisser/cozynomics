@@ -118,3 +118,36 @@ async def test_calibration_step_and_sensor(
     assert float(hass.states.get("sensor.cozynomics_bedroom_temperature").state) == (
         pytest.approx(18.5)
     )
+
+
+async def test_quiet_source_left_out_only_while_another_reports(
+    hass: HomeAssistant, freezer
+) -> None:
+    """A sensor that went quiet is dropped while another one still reports,
+    but a room whose sensors are all quiet keeps their readings: a valve or a
+    Zigbee sensor in a steady room only reports a change."""
+    from datetime import timedelta
+
+    hass.states.async_set("climate.valve", "off", {"current_temperature": 18.0})
+    hass.states.async_set("sensor.wall", "19.0")
+    sources = [TemperatureSource("climate.valve"), TemperatureSource("sensor.wall")]
+    max_age = timedelta(minutes=180)
+    assert room_temperature(hass, sources, max_age) == pytest.approx(18.5)
+
+    freezer.tick(timedelta(hours=4))
+    # Both quiet: still a temperature, not none.
+    assert room_temperature(hass, sources, max_age) == pytest.approx(18.5)
+    room = {
+        "temperature_sources": [{"entity": "climate.valve"}],
+        "sensor_max_age_minutes": 180,
+        "thermostat_source": "virtual",
+    }
+    assert room_current(hass, room) == pytest.approx(18.0)
+
+    # The wall sensor reports again: the quiet valve is left out.
+    hass.states.async_set("sensor.wall", "19.0", force_update=True)
+    assert room_temperature(hass, sources, max_age) == pytest.approx(19.0)
+
+    # Unavailable is left out whatever its age.
+    hass.states.async_set("sensor.wall", "unavailable")
+    assert room_temperature(hass, sources, max_age) == pytest.approx(18.0)
