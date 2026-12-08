@@ -261,6 +261,10 @@ DEFAULT_GENERAL: dict = {
     "solar_forecast_models": None,
     # Behavioural defaults, inherited by rooms unless overridden
     "default_comfort_band": 0.4,
+    # An AC that heats (or cools) a room stays on and modulates by itself at
+    # the room's target; CozyNomics only switches it off once the room is
+    # this far past the target (see coordinator._hysteresis_direction).
+    "ac_hold_release": 2.0,
     "default_window_override_minutes": 120,
     # Open windows (see windows.py).
     "default_window_open_delay": 30,

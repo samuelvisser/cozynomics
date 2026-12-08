@@ -49,6 +49,7 @@
             "name": "Room defaults",
             "data": {
               "default_comfort_band": "Comfort band",
+              "ac_hold_release": "Switch a running AC off once the room is past its target by",
               "default_window_override_minutes": "Heat again after a window is open for",
               "sensor_max_age_minutes": "Ignore an unseen temperature sensor after (until learned)",
               "heating_check_minutes": "Check heating after",
@@ -65,6 +66,7 @@
             },
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
+              "ac_hold_release": "Once an AC is heating or cooling a room, it stays on at the room's target and slows down by itself instead of being switched on and off. CozyNomics switches it off only when the room gets this far past its target, when another source takes over, or when the room is switched off.",
               "default_window_override_minutes": "After a window has been open this long, the room is heated or cooled again anyway. 0 keeps it paused while the window is open.",
               "sensor_max_age_minutes": "CozyNomics learns how often each sensor checks in, and ignores it once it has been unseen for twice its usual longest gap (at least an hour). Until it has two days of check-ins, this limit is used. A room with no reliable sensor left gets no heating or cooling from CozyNomics. 0 never ignores one.",
               "heating_check_minutes": "How long a room may be heated without getting warmer before CozyNomics flags it. 0 turns the check off.",
@@ -220,6 +222,7 @@
             "name": "Room defaults",
             "data": {
               "default_comfort_band": "Comfort band",
+              "ac_hold_release": "Switch a running AC off once the room is past its target by",
               "default_window_override_minutes": "Heat again after a window is open for",
               "sensor_max_age_minutes": "Ignore an unseen temperature sensor after (until learned)",
               "heating_check_minutes": "Check heating after",
@@ -236,6 +239,7 @@
             },
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
+              "ac_hold_release": "Once an AC is heating or cooling a room, it stays on at the room's target and slows down by itself instead of being switched on and off. CozyNomics switches it off only when the room gets this far past its target, when another source takes over, or when the room is switched off.",
               "default_window_override_minutes": "After a window has been open this long, the room is heated or cooled again anyway. 0 keeps it paused while the window is open.",
               "sensor_max_age_minutes": "CozyNomics learns how often each sensor checks in, and ignores it once it has been unseen for twice its usual longest gap (at least an hour). Until it has two days of check-ins, this limit is used. A room with no reliable sensor left gets no heating or cooling from CozyNomics. 0 never ignores one.",
               "heating_check_minutes": "How long a room may be heated without getting warmer before CozyNomics flags it. 0 turns the check off.",

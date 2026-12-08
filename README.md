@@ -975,9 +975,14 @@ change. Each cycle, per room:
 4. **Arbitration.** Rooms sharing a compressor group can't heat and cool at
    once; the side with fewer rooms loses and falls back to the boiler if it can.
 5. **Drivers.** Command the AC units, radiator valves and the boiler
-   (`drivers.py`). An AC serving a room keeps calling across the whole comfort
-   band and is only released once the room overshoots to its far edge,
-   because an inverter AC modulates and its heat is gone once it's off.
+   (`drivers.py`). An AC serving a room is switched on once and left running
+   at the room's target: an inverter AC modulates down by itself, which costs
+   less than stopping and restarting it, and its heat is gone once it's off.
+   CozyNomics doesn't steer its setpoint (auto levels 1 and 3 aside) and only
+   switches it off when the room overshoots its target by `ac_hold_release`
+   (default 2 °C, Room defaults), another source takes over, or the room is
+   switched off. A unit resting at its own setpoint doesn't count as heating
+   that fails to warm the room.
 
 ### Reasoning and automations
 

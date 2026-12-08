@@ -6,6 +6,7 @@ test asserts on the commands CozyNomics sends.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -194,9 +195,13 @@ def services(hass: HomeAssistant) -> Services:
 # -- Airco ------------------------------------------------------------------------
 
 
-async def test_ac_holds_the_room_across_the_band(hass: HomeAssistant, services: Services) -> None:
-    """An inverter AC keeps running at target inside the comfort band and only
-    lets go once the room overshoots to the band's far edge."""
+async def test_ac_stays_on_at_target_and_modulates(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """An inverter AC is switched on once and left running at the room's
+    target: its own control slows it down. CozyNomics neither cycles it nor
+    steers its setpoint, and only lets go once the room overshoots its
+    target by the release margin (2 °C by default)."""
     coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
     _thermostat(hass, 21)
     _ac(hass)
@@ -208,14 +213,52 @@ async def test_ac_holds_the_room_across_the_band(hass: HomeAssistant, services: 
 
     _ac(hass, "heat", 21)
     services.clear()
-    for temp in (21.0, 21.2, 21.3):  # at and above target, still inside the band
+    # Across the band and past the target, and back below it again.
+    for temp in (21.0, 21.5, 22.0, 22.9, 20.8, 20.5):
         _room_temp(hass, temp)
         await _run(hass, coordinator)
+        assert coordinator.room_decisions["room"].direction == "heat"
     assert services.to("climate.set_hvac_mode", AC) == []
+    assert services.to("climate.set_temperature", AC) == []
 
-    _room_temp(hass, 21.5)
+    _room_temp(hass, 23.0)
     await _run(hass, coordinator)
     assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
+
+
+async def test_a_held_ac_resting_is_no_heating_problem(
+    hass: HomeAssistant, services: Services, freezer
+) -> None:
+    """A room an AC holds may sit just under its target for hours (the unit
+    reads warmer than the room); while the unit says it is satisfied, that
+    isn't heating that fails to warm the room."""
+    coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
+    _thermostat(hass, 21)
+    _ac(hass)
+    _room_temp(hass, 20.0)
+    await _run(hass, coordinator)
+
+    for _ in range(3):
+        freezer.tick(timedelta(minutes=35))
+        hass.states.async_set(
+            AC, "heat", {"temperature": 21, "target_temp_step": 1, "hvac_action": "idle"},
+            force_update=True,
+        )
+        hass.states.async_set(SENSOR, "20.0", force_update=True)
+        _thermostat(hass, 21)
+        await _run(hass, coordinator)
+        assert coordinator.room_decisions["room"].problem is None
+
+    # Running flat out for over an hour without warming the room is one.
+    for _ in range(3):
+        freezer.tick(timedelta(minutes=35))
+        hass.states.async_set(
+            AC, "heat", {"temperature": 21, "target_temp_step": 1, "hvac_action": "heating"},
+            force_update=True,
+        )
+        hass.states.async_set(SENSOR, "20.0", force_update=True)
+        await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].problem is not None
 
 
 async def test_ac_target_rounds_up_for_heat_and_down_for_cool(
