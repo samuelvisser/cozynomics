@@ -125,6 +125,30 @@ async def test_valve_turned_by_hand_fires_the_boiler(
     assert coordinator.boiler_status.firing is True
 
 
+async def test_valve_knob_below_the_room_floor_sets_the_floor(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A valve knob at 6 °C under a room thermostat that goes down to 7 °C:
+    the room follows at 7 °C, not at the comfort target it had before."""
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]))
+    hass.states.async_set(
+        THERMOSTAT,
+        "off",
+        {"temperature": 19.5, "hvac_modes": ["off", "heat"], "min_temp": 7, "max_temp": 35},
+    )
+    _room_temp(hass, 18.0)
+    _valve(hass, target=5)
+    await _run(hass, coordinator)
+    services.clear()
+
+    _valve(hass, target=6)  # one click on the knob
+    await hass.async_block_till_done()
+
+    assert services.to("climate.set_temperature", THERMOSTAT) == [
+        {"entity_id": THERMOSTAT, "temperature": 7.0}
+    ]
+
+
 async def test_a_second_device_by_hand_helps_the_first(
     hass: HomeAssistant, services: Services
 ) -> None:

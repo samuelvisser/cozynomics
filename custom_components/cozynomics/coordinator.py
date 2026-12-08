@@ -714,6 +714,16 @@ class CozyNomicsCoordinator:
                     blocking=True, context=OWN_COMMANDS.context(),
                 )
             if target is not None:
+                # A valve can go lower than the room's thermostat (a knob at
+                # 6 °C, the room's floor 7 °C). Unclamped, the room refused
+                # the setpoint and kept its old one, so one click on a valve
+                # knob turned an off room on at its comfort temperature.
+                low_limit = _as_float(state.attributes.get("min_temp"))
+                high_limit = _as_float(state.attributes.get("max_temp"))
+                if low_limit is not None:
+                    target = max(target, low_limit)
+                if high_limit is not None:
+                    target = min(target, high_limit)
                 features = int(state.attributes.get("supported_features") or 0)
                 range_only = features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE and not (
                     features & ClimateEntityFeature.TARGET_TEMPERATURE
