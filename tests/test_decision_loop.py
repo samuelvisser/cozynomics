@@ -395,6 +395,32 @@ async def test_valve_heating_on_its_own_counts_as_demand(
     assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 21.5}]
 
 
+async def test_valve_stuck_on_heating_above_its_setpoint_is_no_demand(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A TRVZB at its 5 °C standby can keep reporting heating in a warm
+    room. That isn't a call for heat, so the boiler stays off."""
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    _thermostat(hass, 21, mode="off")
+    _room_temp(hass, 21.0)
+    hass.states.async_set(
+        VALVE,
+        "heat",
+        {
+            "temperature": 5,
+            "current_temperature": 21.6,
+            "hvac_action": "heating",
+            "min_temp": 4,
+            "max_temp": 35,
+        },
+    )
+    _emma(hass, own=20.0)
+
+    await _run(hass, coordinator)
+    assert coordinator.boiler_status.valve_entities == []
+    assert not coordinator.boiler_status.firing
+
+
 async def test_emma_switched_off_by_hand_hands_heat_to_the_ac(
     hass: HomeAssistant, services: Services
 ) -> None:

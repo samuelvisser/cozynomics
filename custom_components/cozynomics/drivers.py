@@ -26,7 +26,7 @@ from datetime import datetime
 from typing import Any, Protocol
 
 from homeassistant.components.climate import ClimateEntityFeature
-from homeassistant.core import Context, HomeAssistant
+from homeassistant.core import Context, HomeAssistant, State
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
@@ -283,6 +283,27 @@ class ThermostatSetpointDemand:
 
         status.setpoint = wanted
         await set_target(hass, entity_id, wanted, direction=DIRECTION_HEAT)
+
+
+def valve_calling(state: State | None) -> bool:
+    """Whether a radiator valve wants heat on its own (e.g. its frost
+    standby), so the boiler must fire for it.
+
+    Its `hvac_action` alone isn't enough: a SONOFF TRVZB can keep reporting
+    heating long after it closed, at a standby setpoint far below the room.
+    That kept the boiler firing for nobody, past the guard for manual
+    radiators (guard.py). So a valve that reports its own temperature only
+    counts while that is below its setpoint."""
+    if state is None or state.attributes.get("hvac_action") != "heating":
+        return False
+    current = state.attributes.get("current_temperature")
+    target = climate_target(state)
+    if current is None or target is None:
+        return True
+    try:
+        return float(current) < target
+    except (TypeError, ValueError):
+        return True
 
 
 class FlowSetpointDemand:
@@ -867,8 +888,7 @@ class Drivers:
             valve
             for d in decisions
             for valve in d.radiator_entities
-            if (state := hass.states.get(valve)) is not None
-            and state.attributes.get("hvac_action") == "heating"
+            if valve_calling(hass.states.get(valve))
         ]
         status.full_blast = any(d.full_blast == DIRECTION_HEAT for d in decisions)
         status.general = config.get("general", {})
