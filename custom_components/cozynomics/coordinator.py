@@ -1094,13 +1094,38 @@ class CozyNomicsCoordinator:
             if not served:
                 self._heating_checks.pop(decision.room_id, None)
                 continue
-            if check is None or check.direction != decision.direction:
+            if (
+                check is None
+                or check.direction != decision.direction
+                or self._ac_holding(config, decision)
+            ):
                 self._heating_checks[decision.room_id] = HeatingCheck(
                     decision.direction, now, decision.current
                 )
                 continue
             check, decision.problem = check.problem(now, decision.current, minutes, rise)
             self._heating_checks[decision.room_id] = check
+
+    def _ac_holding(self, config: dict, decision: RoomDecision) -> bool:
+        """An AC that stays on at its room's target (`_hysteresis_direction`)
+        and has got there: the room at its target, or the unit itself
+        satisfied by its own reading. It modulates down or rests, so the
+        room not getting warmer is no fault."""
+        if decision.source != SOURCE_AC:
+            return False
+        sign = 1 if decision.direction == DIRECTION_HEAT else -1
+        if decision.target is not None and (decision.current - decision.target) * sign >= 0:
+            return True
+        units = {u["id"]: u.get("climate_entity") for u in config.get("ac_units", [])}
+        for unit_id in decision.ac_unit_ids:
+            state = self._hass.states.get(units.get(unit_id) or "")
+            if (
+                state is not None
+                and state.state not in ("off", "unavailable", "unknown")
+                and state.attributes.get("hvac_action") in ("idle", "off")
+            ):
+                return True
+        return False
 
     # -- Reasoning ------------------------------------------------------------
 
@@ -1367,6 +1392,9 @@ class CozyNomicsCoordinator:
                 band,
                 direction_limit,
                 hold=self._served_by.get(room_id) == SOURCE_AC,
+                release=float(
+                    general.get("ac_hold_release") or DEFAULT_GENERAL["ac_hold_release"]
+                ),
             )
             trend = self._trends.setdefault(room_id, RoomTrend())
             trend.add(dt_util.utcnow(), current)
@@ -1760,6 +1788,7 @@ class CozyNomicsCoordinator:
         direction_limit: str | None = None,
         *,
         hold: bool = False,
+        release: float = 0.0,
     ) -> str | None:
         """A dead-band with hysteresis: start calling once outside the band,
         keep calling until back at target, so a room doesn't chatter on and
@@ -1768,22 +1797,30 @@ class CozyNomicsCoordinator:
         direction entirely rather than just being ignored.
 
         `hold` is for a room an AC is serving. An inverter AC holds a room
-        at its setpoint by modulating, and its heat is gone the moment it
-        switches off, so it keeps calling across the whole band and only
-        lets go once the room overshoots to the band's far edge.
+        at its setpoint by modulating down, which costs less than stopping
+        and starting it again, and its heat is gone the moment it switches
+        off. So it stays on at the room's target and lets its own control
+        do the rest; the room only lets go once it overshoots its target by
+        `release` (at least the band): sun, or a much lower new target.
 
         `target` is one setpoint, or a (heat, cool) range: heat toward the
         low edge, cool toward the high one, nothing in between."""
         low, high = target if isinstance(target, tuple) else (target, target)
         previous = self._calling.get(room_id)
-        release = band if hold else 0.0
+        release = max(band, release) if hold else 0.0
+        heat_until, cool_until = low + release, high - release
+        if hold and high > low:
+            # A heat/cool range: don't heat on past the cooling setpoint, nor
+            # cool past the heating one (but always across the band).
+            heat_until = max(min(heat_until, high), low + band)
+            cool_until = min(max(cool_until, low), high - band)
         if current <= low - band and not (hold and previous == DIRECTION_COOL):
             direction = DIRECTION_HEAT
         elif current >= high + band and not (hold and previous == DIRECTION_HEAT):
             direction = DIRECTION_COOL
-        elif previous == DIRECTION_HEAT and current < low + release:
+        elif previous == DIRECTION_HEAT and current < heat_until:
             direction = DIRECTION_HEAT
-        elif previous == DIRECTION_COOL and current > high - release:
+        elif previous == DIRECTION_COOL and current > cool_until:
             direction = DIRECTION_COOL
         else:
             direction = None
