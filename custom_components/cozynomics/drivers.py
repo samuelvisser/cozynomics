@@ -184,6 +184,11 @@ def fit_to_device(
     return value
 
 
+def _offline(hass: HomeAssistant, entity_id: str) -> bool:
+    state = hass.states.get(entity_id)
+    return state is None or state.state in ("unavailable", "unknown")
+
+
 def _is_on(hass: HomeAssistant, entity_id: str) -> bool:
     state = hass.states.get(entity_id)
     return state is not None and state.state not in ("off", "unavailable", "unknown")
@@ -546,6 +551,12 @@ class Drivers:
             elif entity_id in self._driven_ac or (
                 (hold_off or unit["id"] in quiet) and _is_on(hass, entity_id)
             ):
+                if _offline(hass, entity_id):
+                    # It can't take the command (just after a restart, or
+                    # its board rebooting): keep it ours and switch it off
+                    # once it's back, or it would run on with nobody
+                    # releasing it.
+                    continue
                 room = owner.get(unit["id"])
                 await set_climate(
                     hass, entity_id, None, None, contexts.get(room.room_id) if room else None
@@ -608,6 +619,8 @@ class Drivers:
                 elif heater in self._driven_heaters or (
                     (hold_off or decision.pinned_device) and heater_on(hass, heater)
                 ):
+                    if _offline(hass, heater):
+                        continue  # released once it's back, as for the ACs
                     if is_switched(heater):
                         await set_switched(hass, heater, False, ctx)
                     else:

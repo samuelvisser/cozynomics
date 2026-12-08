@@ -309,6 +309,29 @@ async def test_ac_released_when_the_thermostat_turns_off(
     assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
 
 
+async def test_an_ac_offline_at_release_is_switched_off_once_back(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """Right after a restart the AC can still be unavailable when its room no
+    longer needs it. CozyNomics keeps it as its own and switches it off once
+    it's back, instead of forgetting it and leaving it running."""
+    coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
+    _thermostat(hass, 21)
+    _room_temp(hass, 19.0)
+    _ac(hass)
+    await _run(hass, coordinator)
+
+    hass.states.async_set(AC, "unavailable")
+    _thermostat(hass, 18, mode="heat")  # satisfied now
+    services.clear()
+    await _run(hass, coordinator)
+    assert services.to("climate.set_hvac_mode", AC) == []
+
+    _ac(hass, "heat", 21)
+    await _run(hass, coordinator)
+    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
+
+
 async def test_shared_outdoor_unit_never_heats_and_cools_at_once(
     hass: HomeAssistant, services: Services
 ) -> None:
