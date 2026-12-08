@@ -166,6 +166,7 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "heating_check_minutes",
         "heating_check_rise",
         "override_window_hours",
+        "wake_room_min_change",
         "heat_source_floor",
         "full_blast_heat_above",
         "full_blast_heat_until",

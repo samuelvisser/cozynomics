@@ -28,6 +28,7 @@ from homeassistant.core import (
     Event,
     EventStateChangedData,
     HomeAssistant,
+    State,
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -40,6 +41,7 @@ from homeassistant.util import dt as dt_util
 from . import reasoning
 from .config_model import RuntimeConfig, with_room_overrides
 from .const import (
+    DEFAULT_GENERAL,
     BOILER_DEMAND_THERMOSTAT_SETPOINT,
     DEFAULT_BOILER,
     VALVE_CONTROL_POSITION,
@@ -654,6 +656,9 @@ class CozyNomicsCoordinator:
             # followed, and the next cycle puts it back to off or standby.
             _LOGGER.debug("%s changed while away: ignored", entity_id)
             return
+        if self._too_small_to_wake(room, old, new):
+            _LOGGER.debug("%s nudged while its room is off: ignored", entity_id)
+            return
         if entity_id in room.get("ac_entities", []):
             kind = KIND_AC
         elif entity_id in room.get("heater_entities", []):
@@ -663,6 +668,24 @@ class CozyNomicsCoordinator:
             # The valve's own setpoint replaces a power set by hand.
             self._release_valve_power(room["id"], entity_id)
         self._pin_device(room, entity_id, kind, new.state, climate_target(new))
+
+    def _too_small_to_wake(self, room: dict, old: State, new: State) -> bool:
+        """Whether a hand change is too small to turn the room on: the room's
+        thermostat is off, the device kept its mode, and its setpoint moved
+        less than `wake_room_min_change`. A pin already running is followed
+        as usual, and so is a device switched on or off."""
+        if room["id"] in self.overrides:
+            return False
+        thermostat = self._hass.states.get(room.get("thermostat_entity") or "")
+        if thermostat is None or thermostat.state != "off" or old.state != new.state:
+            return False
+        before, after = climate_target(old), climate_target(new)
+        if before is None or after is None:
+            return False
+        minimum = self._config.data.get("general", {}).get(
+            "wake_room_min_change", DEFAULT_GENERAL["wake_room_min_change"]
+        )
+        return abs(after - before) < minimum
 
     @callback
     def _pin_device(
