@@ -173,6 +173,25 @@ async def test_a_small_nudge_on_a_standby_valve_leaves_an_off_room_off(
     assert services.to("climate.set_temperature", THERMOSTAT) == []
 
 
+async def test_a_device_set_below_the_room_floor_leaves_an_off_room_off(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A big change, but to below the room thermostat's minimum (7 °C):
+    the room stays off rather than coming on at its minimum."""
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]))
+    _room_thermostat(hass, "off")
+    _room_temp(hass, 18.0)
+    _valve(hass, target=10)
+    await _run(hass, coordinator)
+    services.clear()
+
+    _valve(hass, target=5)
+    await hass.async_block_till_done()
+
+    assert "room" not in coordinator.overrides
+    assert services.to("climate.set_hvac_mode", THERMOSTAT) == []
+
+
 async def test_a_big_enough_change_on_a_device_turns_an_off_room_on(
     hass: HomeAssistant, services: Services
 ) -> None:

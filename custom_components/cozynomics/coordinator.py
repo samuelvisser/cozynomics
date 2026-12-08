@@ -656,8 +656,8 @@ class CozyNomicsCoordinator:
             # followed, and the next cycle puts it back to off or standby.
             _LOGGER.debug("%s changed while away: ignored", entity_id)
             return
-        if self._too_small_to_wake(room, old, new):
-            _LOGGER.debug("%s nudged while its room is off: ignored", entity_id)
+        if self._keeps_room_off(room, old, new):
+            _LOGGER.debug("%s changed while its room is off, too little to turn it on", entity_id)
             return
         if entity_id in room.get("ac_entities", []):
             kind = KIND_AC
@@ -669,18 +669,21 @@ class CozyNomicsCoordinator:
             self._release_valve_power(room["id"], entity_id)
         self._pin_device(room, entity_id, kind, new.state, climate_target(new))
 
-    def _too_small_to_wake(self, room: dict, old: State, new: State) -> bool:
-        """Whether a hand change is too small to turn the room on: the room's
-        thermostat is off, the device kept its mode, and its setpoint moved
-        less than `wake_room_min_change`. A pin already running is followed
-        as usual, and so is a device switched on or off."""
+    def _keeps_room_off(self, room: dict, old: State, new: State) -> bool:
+        """Whether a hand change leaves a room that is off as it is: the
+        device's setpoint is below what the room's thermostat goes down to,
+        or it moved less than `wake_room_min_change` without a mode change.
+        A pin already running is followed as usual."""
         if room["id"] in self.overrides:
             return False
         thermostat = self._hass.states.get(room.get("thermostat_entity") or "")
-        if thermostat is None or thermostat.state != "off" or old.state != new.state:
+        if thermostat is None or thermostat.state != "off":
             return False
         before, after = climate_target(old), climate_target(new)
-        if before is None or after is None:
+        floor = _as_float(thermostat.attributes.get("min_temp"))
+        if after is not None and floor is not None and after < floor:
+            return True
+        if old.state != new.state or before is None or after is None:
             return False
         minimum = self._config.data.get("general", {}).get(
             "wake_room_min_change", DEFAULT_GENERAL["wake_room_min_change"]
