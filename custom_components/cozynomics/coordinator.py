@@ -28,6 +28,7 @@ from homeassistant.core import (
     Event,
     EventStateChangedData,
     HomeAssistant,
+    State,
     callback,
 )
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
@@ -40,6 +41,7 @@ from homeassistant.util import dt as dt_util
 from . import reasoning
 from .config_model import RuntimeConfig, with_room_overrides
 from .const import (
+    DEFAULT_GENERAL,
     BOILER_DEMAND_THERMOSTAT_SETPOINT,
     DEFAULT_BOILER,
     VALVE_CONTROL_POSITION,
@@ -654,6 +656,9 @@ class CozyNomicsCoordinator:
             # followed, and the next cycle puts it back to off or standby.
             _LOGGER.debug("%s changed while away: ignored", entity_id)
             return
+        if self._keeps_room_off(room, old, new):
+            _LOGGER.debug("%s changed while its room is off, too little to turn it on", entity_id)
+            return
         if entity_id in room.get("ac_entities", []):
             kind = KIND_AC
         elif entity_id in room.get("heater_entities", []):
@@ -663,6 +668,27 @@ class CozyNomicsCoordinator:
             # The valve's own setpoint replaces a power set by hand.
             self._release_valve_power(room["id"], entity_id)
         self._pin_device(room, entity_id, kind, new.state, climate_target(new))
+
+    def _keeps_room_off(self, room: dict, old: State, new: State) -> bool:
+        """Whether a hand change leaves a room that is off as it is: the
+        device's setpoint is below what the room's thermostat goes down to,
+        or it moved less than `wake_room_min_change` without a mode change.
+        A pin already running is followed as usual."""
+        if room["id"] in self.overrides:
+            return False
+        thermostat = self._hass.states.get(room.get("thermostat_entity") or "")
+        if thermostat is None or thermostat.state != "off":
+            return False
+        before, after = climate_target(old), climate_target(new)
+        floor = _as_float(thermostat.attributes.get("min_temp"))
+        if after is not None and floor is not None and after < floor:
+            return True
+        if old.state != new.state or before is None or after is None:
+            return False
+        minimum = self._config.data.get("general", {}).get(
+            "wake_room_min_change", DEFAULT_GENERAL["wake_room_min_change"]
+        )
+        return abs(after - before) < minimum
 
     @callback
     def _pin_device(
@@ -714,6 +740,16 @@ class CozyNomicsCoordinator:
                     blocking=True, context=OWN_COMMANDS.context(),
                 )
             if target is not None:
+                # A valve can go lower than the room's thermostat (a knob at
+                # 6 °C, the room's floor 7 °C). Unclamped, the room refused
+                # the setpoint and kept its old one, so one click on a valve
+                # knob turned an off room on at its comfort temperature.
+                low_limit = _as_float(state.attributes.get("min_temp"))
+                high_limit = _as_float(state.attributes.get("max_temp"))
+                if low_limit is not None:
+                    target = max(target, low_limit)
+                if high_limit is not None:
+                    target = min(target, high_limit)
                 features = int(state.attributes.get("supported_features") or 0)
                 range_only = features & ClimateEntityFeature.TARGET_TEMPERATURE_RANGE and not (
                     features & ClimateEntityFeature.TARGET_TEMPERATURE
@@ -1353,9 +1389,12 @@ class CozyNomicsCoordinator:
             # The edge of the range the room is heading for.
             decision.target = high if direction == DIRECTION_COOL else low
             if direction is None:
-                # Past the far edge, but the thermostat only goes the other way.
-                ruled_out = (direction_limit == DIRECTION_HEAT and current >= high + band) or (
-                    direction_limit == DIRECTION_COOL and current <= low - band
+                # Past the far edge of a heat/cool range, but the thermostat
+                # only goes the other way. One setpoint has no far edge: a
+                # heat-only room above it is simply warm enough.
+                ruled_out = low != high and (
+                    (direction_limit == DIRECTION_HEAT and current >= high + band)
+                    or (direction_limit == DIRECTION_COOL and current <= low - band)
                 )
                 decision.note = (
                     "the radiators' stored heat carries the room to its target"

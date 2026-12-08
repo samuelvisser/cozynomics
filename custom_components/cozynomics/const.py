@@ -277,6 +277,12 @@ DEFAULT_GENERAL: dict = {
     # A target set by hand this close before a schedule change also holds
     # through the next block (see schedule.py).
     "override_window_hours": 2.0,
+    # A device's setpoint changed by hand turns a room that is off on only
+    # when it moved at least this far: a one-step blip on a valve at standby
+    # (a firmware glitch or a bump) is ignored, and so is any setpoint below
+    # the room's minimum. Switching a device on counts too (see
+    # coordinator._keeps_room_off).
+    "wake_room_min_change": 3.0,
     # With a house heat source other than auto, a room colder than this goes
     # back to auto (see coordinator.async_set_heat_source).
     "heat_source_floor": 16.0,

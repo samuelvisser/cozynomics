@@ -125,6 +125,95 @@ async def test_valve_turned_by_hand_fires_the_boiler(
     assert coordinator.boiler_status.firing is True
 
 
+def _room_thermostat(hass: HomeAssistant, mode: str, target: float = 19.5) -> None:
+    hass.states.async_set(
+        THERMOSTAT,
+        mode,
+        {"temperature": target, "hvac_modes": ["off", "heat"], "min_temp": 7, "max_temp": 35},
+    )
+
+
+async def test_valve_knob_below_the_room_floor_sets_the_floor(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A valve knob at 6 °C under a room thermostat that goes down to 7 °C:
+    the room follows at 7 °C, not at the target it had before."""
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]))
+    _room_thermostat(hass, "heat")
+    _room_temp(hass, 18.0)
+    _valve(hass, target=10)
+    await _run(hass, coordinator)
+    services.clear()
+
+    _valve(hass, target=6)
+    await hass.async_block_till_done()
+
+    assert services.to("climate.set_temperature", THERMOSTAT) == [
+        {"entity_id": THERMOSTAT, "temperature": 7.0}
+    ]
+
+
+async def test_a_small_nudge_on_a_standby_valve_leaves_an_off_room_off(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """One step on a valve at standby (5 -> 6 °C, a glitch or a bump) is
+    less than wake_room_min_change: the room stays off and isn't pinned."""
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]))
+    _room_thermostat(hass, "off")
+    _room_temp(hass, 18.0)
+    _valve(hass, target=5)
+    await _run(hass, coordinator)
+    services.clear()
+
+    _valve(hass, target=6)
+    await hass.async_block_till_done()
+
+    assert "room" not in coordinator.overrides
+    assert services.to("climate.set_hvac_mode", THERMOSTAT) == []
+    assert services.to("climate.set_temperature", THERMOSTAT) == []
+
+
+async def test_a_device_set_below_the_room_floor_leaves_an_off_room_off(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A big change, but to below the room thermostat's minimum (7 °C):
+    the room stays off rather than coming on at its minimum."""
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]))
+    _room_thermostat(hass, "off")
+    _room_temp(hass, 18.0)
+    _valve(hass, target=10)
+    await _run(hass, coordinator)
+    services.clear()
+
+    _valve(hass, target=5)
+    await hass.async_block_till_done()
+
+    assert "room" not in coordinator.overrides
+    assert services.to("climate.set_hvac_mode", THERMOSTAT) == []
+
+
+async def test_a_big_enough_change_on_a_device_turns_an_off_room_on(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]))
+    _room_thermostat(hass, "off")
+    _room_temp(hass, 18.0)
+    _valve(hass, target=17)
+    await _run(hass, coordinator)
+    services.clear()
+
+    _valve(hass, target=20)  # 3 °C up: someone wants heat
+    await hass.async_block_till_done()
+
+    assert coordinator.overrides["room"].device == VALVE
+    assert services.to("climate.set_hvac_mode", THERMOSTAT) == [
+        {"entity_id": THERMOSTAT, "hvac_mode": "heat"}
+    ]
+    assert services.to("climate.set_temperature", THERMOSTAT) == [
+        {"entity_id": THERMOSTAT, "temperature": 20.0}
+    ]
+
+
 async def test_a_second_device_by_hand_helps_the_first(
     hass: HomeAssistant, services: Services
 ) -> None:
