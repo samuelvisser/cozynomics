@@ -752,9 +752,13 @@ So far:
 - **Scheduled AC fan** (`..._scheduled_ac_fan_mode`, rooms with an AC): the
   fan speeds the room's ACs offer (Auto, Quiet, ...). A night slot can pick
   Quiet and a day slot Auto.
+- **Scheduled AC night mode** (`..._scheduled_ac_night_mode`, rooms whose
+  AC has a night mode select on its own device, such as the CN105 boards'
+  "Night mode": Off, Level 1, Level 2). An AC forgets its night mode when
+  switched off, so CozyNomics gives it again every time the AC starts.
 
 A scheduled setting reaches the room's devices once, when the schedule writes
-it. A device that is offline, or (for the AC fan) switched off, gets it as
+it (and, for night mode, again at every start). A device that is offline, or (for the AC fan) switched off, gets it as
 soon as it runs; the entity's `waiting_for` attribute lists those. After
 that the device is yours: change the fan by hand and it stays that way until
 the schedule sets it again. A slot that only sets such a setting is not a

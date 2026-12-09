@@ -2,13 +2,16 @@
 
 Besides its temperatures (number.py) and preset (select.py), a schedule slot
 can set any setting listed in `SETTINGS` below, by writing the room's
-`select.cozynomics_<room>_scheduled_<key>` entity. The first one is the AC
-fan: the bedroom's night slot picks Quiet, its day slot Auto.
+`select.cozynomics_<room>_scheduled_<key>` entity: the AC fan (the bedroom's
+night slot picks Quiet, its day slot Auto) and the AC's night mode (a select
+on the AC's own device, such as the CN105 boards' "Night mode": Off, Level 1,
+Level 2).
 
 Each setting is applied to the room's devices once, when the schedule writes
 it. A device that can't take it yet (offline, or switched off for a setting
-that only works while running) gets it as soon as it can. After that the
-device is left alone: a person changing it by hand keeps their choice until
+that only works while running) gets it as soon as it can. A setting the
+device forgets when switched off (night mode) is given again each time the
+device starts running. Otherwise the device is left alone: a person changing it by hand keeps their choice until
 the schedule writes the setting again. These writes are independent of the
 temperature schedule: a slot that only sets the fan doesn't end a
 temperature set by hand (schedule.py), and Away doesn't hold them back.
@@ -26,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from homeassistant.core import Context, HomeAssistant
+from homeassistant.helpers import entity_registry as er
 
 _UNAVAILABLE = (None, "unknown", "unavailable")
 
@@ -47,6 +51,10 @@ class ScheduledSetting:
     apply: Callable[[HomeAssistant, str, str, Context], Awaitable[None]]
     # Only set while the device runs (some units switch on when sent one).
     only_while_on: bool = False
+    # The device forgets it when switched off: set it again on each start.
+    again_on_start: bool = False
+    # Whether a device has the setting at all (None: every device has it).
+    has_it: Callable[[HomeAssistant, str], bool] | None = None
 
 
 def display(value: str) -> str:
@@ -88,6 +96,55 @@ async def _set_fan_mode(hass: HomeAssistant, entity_id: str, value: str, context
     )
 
 
+# Names of an AC's night mode control on its own device ("CLIM3_Night mode"
+# on the CN105 boards; Mitsubishi's remote calls it Low noise).
+NIGHT_MODE_NAMES = ("night mode", "low noise")
+
+
+def _night_mode_select(hass: HomeAssistant, ac: str) -> str | None:
+    """The night mode select on the AC's own device, if it has one."""
+    registry = er.async_get(hass)
+    entry = registry.async_get(ac)
+    if entry is None or entry.device_id is None:
+        return None
+    for sibling in er.async_entries_for_device(registry, entry.device_id):
+        if sibling.domain != "select" or sibling.disabled_by is not None:
+            continue
+        names = (sibling.name, sibling.original_name, sibling.entity_id.split(".", 1)[1])
+        text = " ".join(n for n in names if n).casefold().replace("_", " ")
+        if any(name in text for name in NIGHT_MODE_NAMES):
+            return sibling.entity_id
+    return None
+
+
+def _has_night_mode(hass: HomeAssistant, ac: str) -> bool:
+    return _night_mode_select(hass, ac) is not None
+
+
+def _night_modes(hass: HomeAssistant, ac: str) -> list[str]:
+    select = _night_mode_select(hass, ac)
+    state = hass.states.get(select) if select else None
+    return list(state.attributes.get("options") or []) if state is not None else []
+
+
+def _night_mode(hass: HomeAssistant, ac: str) -> str | None:
+    select = _night_mode_select(hass, ac)
+    state = hass.states.get(select) if select else None
+    return state.state if state is not None else None
+
+
+async def _set_night_mode(hass: HomeAssistant, ac: str, value: str, context: Context) -> None:
+    if (select := _night_mode_select(hass, ac)) is None:
+        return
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": select, "option": value},
+        blocking=False,
+        context=context,
+    )
+
+
 AC_FAN_MODE = ScheduledSetting(
     key="ac_fan_mode",
     name="Scheduled AC fan",
@@ -99,7 +156,20 @@ AC_FAN_MODE = ScheduledSetting(
     only_while_on=True,
 )
 
-SETTINGS: dict[str, ScheduledSetting] = {s.key: s for s in (AC_FAN_MODE,)}
+AC_NIGHT_MODE = ScheduledSetting(
+    key="ac_night_mode",
+    name="Scheduled AC night mode",
+    icon="mdi:weather-night",
+    devices=_room_acs,
+    device_values=_night_modes,
+    current=_night_mode,
+    apply=_set_night_mode,
+    only_while_on=True,
+    again_on_start=True,
+    has_it=_has_night_mode,
+)
+
+SETTINGS: dict[str, ScheduledSetting] = {s.key: s for s in (AC_FAN_MODE, AC_NIGHT_MODE)}
 
 
 # -- What the schedule asked, and what still has to reach a device ---------------
@@ -117,6 +187,8 @@ class ScheduledSettings:
 
     def __init__(self) -> None:
         self._values: dict[tuple[str, str], _Scheduled] = {}
+        # Whether each device ran at the last look, to catch it starting.
+        self._running: dict[str, bool] = {}
 
     def value(self, room_id: str, key: str) -> str | None:
         scheduled = self._values.get((room_id, key))
@@ -148,11 +220,11 @@ class ScheduledSettings:
         rooms = {room["id"]: room for room in config.get("rooms", [])}
         self.forget(set(rooms))
         for (room_id, key), scheduled in self._values.items():
-            if not scheduled.pending:
-                continue
             setting = SETTINGS[key]
             devices = set(setting.devices(config, rooms[room_id]))
             scheduled.pending &= devices
+            if setting.again_on_start:
+                scheduled.pending |= {d for d in devices if self._started(hass, d)}
             for entity_id in sorted(scheduled.pending):
                 state = hass.states.get(entity_id)
                 if state is None or state.state in _UNAVAILABLE:
@@ -167,6 +239,21 @@ class ScheduledSettings:
                 if setting.current(hass, entity_id) != value:
                     await setting.apply(hass, entity_id, value, context)
                 scheduled.pending.discard(entity_id)
+        devices = {
+            device
+            for room in rooms.values()
+            for setting in SETTINGS.values()
+            for device in setting.devices(config, room)
+        }
+        self._running = {device: _running(hass.states.get(device)) for device in devices}
+
+    def _started(self, hass: HomeAssistant, entity_id: str) -> bool:
+        """Whether the device went from off to running since the last look."""
+        return self._running.get(entity_id) is False and _running(hass.states.get(entity_id))
+
+
+def _running(state: Any) -> bool:
+    return state is not None and state.state not in ("off", *_UNAVAILABLE)
 
 
 def options(hass: HomeAssistant, setting: ScheduledSetting, devices: list[str]) -> list[str]:
@@ -179,6 +266,15 @@ def options(hass: HomeAssistant, setting: ScheduledSetting, devices: list[str]) 
     return list(seen.values())
 
 
-def room_settings(config: dict[str, Any], room: dict[str, Any]) -> list[ScheduledSetting]:
+def room_settings(
+    hass: HomeAssistant, config: dict[str, Any], room: dict[str, Any]
+) -> list[ScheduledSetting]:
     """The settings a room's schedule can set: those it has devices for."""
-    return [s for s in SETTINGS.values() if s.devices(config, room)]
+    return [
+        setting
+        for setting in SETTINGS.values()
+        if any(
+            setting.has_it is None or setting.has_it(hass, device)
+            for device in setting.devices(config, room)
+        )
+    ]
