@@ -164,3 +164,57 @@ async def test_cooler_water_at_night_except_on_full_blast(
 
     await _run(hass, coordinator)
     assert _values(services) == [40]
+
+
+# -- Frost protection: cool water (room_mode.frost_flow_setpoint) ----------------------
+
+
+def test_frost_flow_rises_in_a_hard_frost() -> None:
+    from custom_components.cozynomics.room_mode import frost_flow_setpoint
+
+    boiler = _boiler()
+    assert frost_flow_setpoint(boiler, 5.0) == 35
+    assert frost_flow_setpoint(boiler, -5.0) == 40
+    assert frost_flow_setpoint(boiler, -15.0) == 45
+    assert frost_flow_setpoint(boiler, None) == 45  # unknown: the safe side
+    # Never above the normal flow temperature.
+    assert frost_flow_setpoint(_boiler(flow_setpoint=30), -15.0) == 30
+
+
+async def test_only_frost_protection_gets_cool_water(
+    hass: HomeAssistant, services: Services
+) -> None:
+    from .test_decision_loop import THERMOSTAT
+
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_boiler())
+    standby = DEFAULT_BOILER["valve_standby_temp"]
+    hass.states.async_set(
+        THERMOSTAT, "off", {"temperature": 20, "hvac_modes": ["off", "heat"], "min_temp": 7}
+    )
+    _room_temp(hass, standby - 1)  # too cold for frost protection
+    _valve(hass)
+    _emma(hass)
+    _flow(hass, 0)
+
+    await _run(hass, coordinator)  # frost protection turns the room on...
+    assert services.to("climate.set_hvac_mode", THERMOSTAT) == [
+        {"entity_id": THERMOSTAT, "hvac_mode": "heat"}
+    ]
+    # ...which the (mocked) thermostat now shows.
+    hass.states.async_set(
+        THERMOSTAT, "heat",
+        {"temperature": standby + 2, "hvac_modes": ["off", "heat"], "min_temp": 7},
+    )
+    services.clear()
+    await _run(hass, coordinator)
+    assert coordinator.boiler_status.firing
+    assert _values(services) == [45]  # no outside sensor: the hard-frost value
+
+    # Someone turns the room up: the normal flow temperature.
+    hass.states.async_set(
+        THERMOSTAT, "heat", {"temperature": 21, "hvac_modes": ["off", "heat"], "min_temp": 7}
+    )
+    coordinator.room_thermostat_changed("room", None)
+    services.clear()
+    await _run(hass, coordinator)
+    assert _values(services) == [55]

@@ -24,6 +24,8 @@ class RoomDecision:
     # CozyNomics keeps the room from freezing by itself (room_mode.py), so
     # its radiator valves' own frost standby needn't fire the boiler.
     frost_guarded: bool = False
+    # Turned on by frost protection because it got too cold (room_mode.py).
+    frost_wake: bool = False
     target: float | None = None
     current: float | None = None
     window_open: bool = False
@@ -94,6 +96,9 @@ class BoilerStatus:
     full_blast: bool = False
     # The general options, for the night (night.py).
     general: dict[str, Any] = field(default_factory=dict)
+    # Only frost protection needs the boiler: rooms it turned on, valves at
+    # their frost standby. The water can be cool (room_mode.frost_flow_setpoint).
+    frost_only: bool = False
 
 
 def float_state(hass: HomeAssistant, entity_id: str | None) -> float | None:

@@ -93,6 +93,34 @@ def mode_options(hvac_modes: Iterable[str]) -> list[str]:
     return [mode for mode in ROOM_MODE_OPTIONS if hvac_for_mode(mode, offered) is not None]
 
 
+# The frost flow temperature rises from its mild to its cold value as the
+# outside goes from the first to the second of these (°C).
+FROST_FLOW_MILD_OUTSIDE = 0.0
+FROST_FLOW_COLD_OUTSIDE = -10.0
+
+
+def frost_flow_setpoint(boiler: Mapping[str, Any], outside: float | None) -> float:
+    """The water temperature while only frost protection needs the boiler.
+
+    Cool water keeps a condensing boiler at its best, and a room held at
+    frost level loses little heat: 35 °C still gives a radiator about 45 %
+    of its rated output in a 5 °C room. Only in a hard frost does the room
+    lose enough to need warmer water, so it rises towards the cold value
+    below 0 °C outside. Unknown outside: the cold value, to be safe. Never
+    above the normal flow temperature."""
+    mild = float(boiler.get("frost_flow_setpoint") or 35.0)
+    cold = max(mild, float(boiler.get("frost_flow_setpoint_cold") or mild))
+    if outside is None:
+        value = cold
+    else:
+        share = (FROST_FLOW_MILD_OUTSIDE - outside) / (
+            FROST_FLOW_MILD_OUTSIDE - FROST_FLOW_COLD_OUTSIDE
+        )
+        value = mild + (cold - mild) * min(1.0, max(0.0, share))
+    normal = boiler.get("flow_setpoint")
+    return min(value, float(normal)) if normal is not None else value
+
+
 @dataclass(slots=True)
 class FrostWake:
     """A room in frost protection that turned itself on because it got too

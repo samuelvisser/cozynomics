@@ -680,6 +680,12 @@ room in frost protection as off.
   A valve sitting at that standby no longer fires the boiler by itself while
   CozyNomics guards the room (it has a temperature, and Away is off); during
   Away, the valves' own standby does.
+  While frost protection is all that needs the boiler, the boiler gets cool
+  water: the **frost protection flow temperature** (35 °C), rising to the
+  **hard frost** one (45 °C) as the outside goes from 0 to −10 °C. That is
+  enough for a room held at frost level, and keeps a condensing boiler at its
+  most efficient. Any other room needing heat brings the normal flow
+  temperature back.
 - **Off** switches everything off, the radiator valves too: no frost
   protection.
 

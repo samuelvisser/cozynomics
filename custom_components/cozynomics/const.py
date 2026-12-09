@@ -177,6 +177,11 @@ DEFAULT_BOILER: dict = {
     # At night (general `night_start`-`night_end`) the radiators get this
     # cooler water instead (equal to flow_setpoint: no difference). See night.py.
     "night_flow_setpoint": 40.0,
+    # While only frost protection needs the boiler (room_mode.py): cool
+    # water, at its most efficient, rising to the cold value as the outside
+    # drops from 0 to -10 °C (room_mode.frost_flow_setpoint).
+    "frost_flow_setpoint": 35.0,
+    "frost_flow_setpoint_cold": 45.0,
     "min_on_minutes": 10.0,
     "min_off_minutes": 10.0,
     "flow_refresh_seconds": 300.0,
