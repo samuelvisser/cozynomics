@@ -196,7 +196,13 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     general["night_quiet_ac_margin"] = as_float(
         raw.get("night_quiet_ac_margin"), DEFAULT_GENERAL["night_quiet_ac_margin"]
     )
-    for key in ("night_start", "night_end"):
+    for key in (
+        "default_occupancy_empty_minutes",
+        "default_occupancy_setback_heat",
+        "default_occupancy_setback_cool",
+    ):
+        general[key] = as_float(raw.get(key), DEFAULT_GENERAL[key])
+    for key in ("night_start", "night_end", "occupancy_start", "occupancy_end"):
         parsed = parse_time(raw.get(key)) if raw.get(key) is not None else parse_time(DEFAULT_GENERAL[key])
         general[key] = parsed.isoformat() if parsed else None
     general["data_trusted_from"] = as_date(raw.get("data_trusted_from"))
@@ -350,6 +356,11 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "window_open_delay": as_float(raw.get("window_open_delay")),
         "window_close_delay": as_float(raw.get("window_close_delay")),
         "window_drop_detection": bool(raw.get("window_drop_detection", False)),
+        # Occupancy sensors (occupancy.py); the rest None follows the house.
+        "occupancy_entities": as_entity_list(raw.get("occupancy_entities")),
+        "occupancy_empty_minutes": as_float(raw.get("occupancy_empty_minutes")),
+        "occupancy_setback_heat": as_float(raw.get("occupancy_setback_heat")),
+        "occupancy_setback_cool": as_float(raw.get("occupancy_setback_cool")),
         # Sensors that say hot water is warming the room (a shower detected
         # from humidity): a drop then is steam clearing, not a window.
         "hot_water_entities": as_entity_list(raw.get("hot_water_entities")),

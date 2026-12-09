@@ -38,7 +38,7 @@ from homeassistant.helpers.event import (
 )
 from homeassistant.util import dt as dt_util
 
-from . import reasoning
+from . import occupancy, reasoning
 from .config_model import RuntimeConfig, with_room_overrides
 from .const import (
     DOMAIN,
@@ -1459,6 +1459,8 @@ class CozyNomicsCoordinator:
                 note=decision.note,
                 pinned_device=decision.pinned_device,
             )
+            if decision.empty_room and decision.mode != MODE_OFF and not decision.window_open:
+                decision.reason = f"{decision.reason} — {decision.empty_room}"
             if decision.problem:
                 decision.blocked = True
                 decision.reason = f"{decision.reason} — {decision.problem}"
@@ -1668,6 +1670,15 @@ class CozyNomicsCoordinator:
                 else:
                     decision.note = NOTE_NO_TARGET
                 continue
+
+            if empty := occupancy.setback(hass, room, general, low, high):
+                # Nobody here for a while: hold the room at its setback
+                # temperatures; its own targets return once someone is seen.
+                low, high = empty.low, empty.high
+                decision.target = low
+                decision.empty_room = occupancy.describe(
+                    empty, heating=self._calling.get(room_id) != DIRECTION_COOL
+                )
 
             window = self._windows.setdefault(room_id, RoomWindow())
             now = dt_util.utcnow()

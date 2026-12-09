@@ -25,14 +25,25 @@ def parse_time(value: Any) -> time | None:
         return None
 
 
-def is_night(general: dict[str, Any], now: datetime | None = None) -> bool:
-    start, end = parse_time(general.get("night_start")), parse_time(general.get("night_end"))
-    if start is None or end is None or start == end:
+def in_period(
+    start: Any, end: Any, now: datetime | None = None, *, whole_day_when_equal: bool = False
+) -> bool:
+    """Whether local time `now` falls from `start` to `end` (may cross
+    midnight). Equal times mean never, or always with `whole_day_when_equal`;
+    an unreadable time means never."""
+    first, last = parse_time(start), parse_time(end)
+    if first is None or last is None:
         return False
+    if first == last:
+        return whole_day_when_equal
     moment = dt_util.as_local(now or dt_util.now()).time()
-    if start < end:
-        return start <= moment < end
-    return moment >= start or moment < end
+    if first < last:
+        return first <= moment < last
+    return moment >= first or moment < last
+
+
+def is_night(general: dict[str, Any], now: datetime | None = None) -> bool:
+    return in_period(general.get("night_start"), general.get("night_end"), now)
 
 
 def quiet_ac_waits(

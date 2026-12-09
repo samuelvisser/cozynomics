@@ -121,6 +121,8 @@ class CozyNomicsRoomStatusSensor(SensorEntity):
             "current_temperature": decision.current if decision else None,
             "direction": decision.direction if decision else None,
             "window_open": decision.window_open if decision else False,
+            # Held lower while nobody is there (occupancy.py).
+            "empty_room": bool(decision.empty_room) if decision else False,
             "note": decision.note if decision else "",
             # "heat" or "cool" while the room is on full blast.
             "full_blast": decision.full_blast if decision else None,

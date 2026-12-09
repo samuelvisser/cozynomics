@@ -1442,3 +1442,34 @@ async def test_a_manual_radiator_set_to_off_lifts_the_guard(
     await _run(hass, coordinator)
 
     assert coordinator.boiler_guard is None
+
+
+# -- Empty rooms ------------------------------------------------------------------
+
+
+async def test_empty_room_heats_to_its_setback_only(
+    hass: HomeAssistant, services: Services, freezer
+) -> None:
+    """A room nobody has been in for a while is only heated to its setback
+    temperature; once someone is seen it heats to its own target again."""
+    from homeassistant.util import dt as dt_util
+
+    occupied = "binary_sensor.room_occupied"
+    freezer.move_to(dt_util.start_of_local_day() + timedelta(hours=12))
+    coordinator = await _coordinator(hass, _room(ac_entities=[AC], occupancy_entities=[occupied]))
+    hass.states.async_set(occupied, "off")
+    freezer.tick(timedelta(minutes=30))
+    _thermostat(hass, 21)
+    _ac(hass)
+    _room_temp(hass, 18.0)
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.empty_room is not None
+    assert decision.target == 17.0
+    assert services.to("climate.set_hvac_mode", AC) == []
+
+    hass.states.async_set(occupied, "on")
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].empty_room is None
+    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "heat"}]

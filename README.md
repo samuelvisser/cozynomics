@@ -441,6 +441,17 @@ falls 2 °C (settable) below its target still gets its AC, and so does a room
 with nothing else to heat it once it drops below the heat source floor. An
 AC turned on by hand, full blast and cooling are never quieted.
 
+**Empty rooms** (room devices: **Occupancy sensors**): list a room's
+presence, motion or occupancy sensors (several are combined: anyone seen by
+any of them counts). Once all of them have been clear for 20 minutes
+(settable), during the occupancy hours (general settings, Empty rooms,
+09:00 to 21:00 by default), the room is only heated to 17 °C and only cooled
+above 28 °C (house defaults, rooms can set their own). The moment someone is
+seen, the room's own targets apply again. This changes nothing on the room's
+thermostat or schedule, so it never counts as a hand change; a hand change
+on a device still wins. Unavailable sensors are left out, and a room whose
+sensors all are unavailable counts as occupied.
+
 **Largest opening** (`valve_max_opening`, boiler settings, rooms can set
 their own) caps how far a room's valves open in normal use, for a radiator
 that gets too hot to sit next to (a bed, a cot). Full blast still opens them
