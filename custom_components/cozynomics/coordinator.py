@@ -94,6 +94,7 @@ from .room_mode import (
     ATTR_MODE_AFTER_AWAY,
     FROST_GUARDED_MODES,
     OFF_ROOM_MODES,
+    ROOM_MODE_AUTO,
     ROOM_MODE_FROST,
     ROOM_MODE_HEAT,
     SCHEDULE_OFF_PRESETS,
@@ -1055,13 +1056,21 @@ class CozyNomicsCoordinator:
         await self._async_put_room_mode(room, mode, OWN_COMMANDS.context())
 
     async def _async_schedule_on(self, room: dict) -> None:
-        """A scheduled temperature applied: a room the schedule switched off
-        comes back on."""
+        """A scheduled temperature applied: a room that is off (by the
+        schedule, or by hand before this schedule change) comes back on, in
+        the mode the schedule switched it off from, or heat. A change by
+        hand just before the schedule change already held the schedule back
+        (schedule.py), so this doesn't undo it. Nothing to remember across a
+        restart: a room left off still comes on at its next slot."""
         state = self.schedule.room(room["id"])
         state.off = None
         resume, state.resume = state.resume, None
-        if resume is not None and self.room_mode(room["id"]) in OFF_ROOM_MODES:
-            await self._async_put_room_mode(room, resume, OWN_COMMANDS.context())
+        if self.room_mode(room["id"]) not in OFF_ROOM_MODES:
+            return
+        context = OWN_COMMANDS.context()
+        for mode in dict.fromkeys((resume, ROOM_MODE_HEAT, ROOM_MODE_AUTO)):
+            if mode is not None and await self._async_put_room_mode(room, mode, context):
+                return
 
     # -- Auto level and the Full blast switch ------------------------------------
 
