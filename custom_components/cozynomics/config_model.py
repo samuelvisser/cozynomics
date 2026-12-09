@@ -187,6 +187,7 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         if raw.get("schedule_presets") is not None
         else list(DEFAULT_GENERAL["schedule_presets"])
     )
+    general["schedule_pause_entities"] = as_entity_list(raw.get("schedule_pause_entities"))
     general["notify_services"] = list(
         dict.fromkeys(
             s.strip() for s in raw.get("notify_services") or [] if str(s).strip()
@@ -259,7 +260,8 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     boiler["other_radiator_volume"] = as_float(raw.get("other_radiator_volume"), 0.0)
     boiler["boiler_off_above"] = as_float(raw.get("boiler_off_above"))
     boiler["valve_max_opening_night"] = as_float(raw.get("valve_max_opening_night"))
-    boiler["away_setpoint"] = as_float(raw.get("away_setpoint"))
+    # Called `away_setpoint` before 0.20, when Away lowered it too.
+    boiler["lowered_setpoint"] = as_float(raw.get("lowered_setpoint", raw.get("away_setpoint")))
     control = raw.get("valve_control")
     boiler["valve_control"] = control if control in VALVE_CONTROLS else DEFAULT_BOILER["valve_control"]
     for key in (

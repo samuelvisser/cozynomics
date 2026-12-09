@@ -189,9 +189,10 @@ DEFAULT_BOILER: dict = {
     # above this (°C), CozyNomics doesn't ask the boiler for heat. Rooms can
     # set their own. None = no limit.
     "boiler_off_above": None,
-    # While Away is on (away.py), the boiler's own thermostat is set to this
-    # (°C), and back to what it had when Away ends. None = left alone.
-    "away_setpoint": None,
+    # While heat source AC only holds it lowered, the boiler's own thermostat
+    # is set to this (°C), and back to what it had afterwards. None = left
+    # alone.
+    "lowered_setpoint": None,
     # The one entity every protocol needs: what CozyNomics will eventually
     # turn heat on/off through and send a setpoint to (an OpenTherm Gateway
     # or Plugwise Emma/Anna climate entity in external-control mode, a plain
@@ -312,6 +313,8 @@ DEFAULT_GENERAL: dict = {
     # Notify services (notify.mobile_app_phone, ...) for emergencies only,
     # such as a room far below its target (see manual_radiator.py).
     "notify_services": [],
+    # On/off entities that pause every schedule while on (schedule_pause.py).
+    "schedule_pause_entities": [],
     # The house's night (night.py), local time; may cross midnight.
     "night_start": "23:00:00",
     "night_end": "08:00:00",
@@ -365,10 +368,8 @@ STATUS_OFF = "off"
 STATUS_WINDOW_OPEN = "window_open"
 STATUS_UNAVAILABLE = "unavailable"
 STATUS_IDLE = "idle"
-STATUS_AWAY = "away"
 ROOM_STATUS_OPTIONS = [
     STATUS_OFF,
-    STATUS_AWAY,
     STATUS_WINDOW_OPEN,
     STATUS_UNAVAILABLE,
     STATUS_IDLE,

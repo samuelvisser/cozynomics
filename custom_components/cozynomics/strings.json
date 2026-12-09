@@ -60,6 +60,7 @@
               "frost_emergency_below": "Frost protection emergency below",
               "schedule_presets": "Presets",
               "notify_services": "Emergency notifications",
+              "schedule_pause_entities": "Pause schedules while",
               "full_blast_heat_above": "Full blast heating above",
               "full_blast_heat_until": "Full blast heating until",
               "full_blast_cool_below": "Full blast cooling below",
@@ -85,6 +86,7 @@
               "full_blast_cool_below": "Setting a room's cooling setpoint, or its AC, below this asks for as much cooling as possible: the AC at its coldest until the room is down to Full blast cooling until. The setpoint then goes back to this value. 10 turns it off.",
               "full_blast_cool_until": "A room on full blast cooling runs its AC at its coldest until it is this cool.",
               "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only, as critical alerts: a room with a manual radiator that stays far below its target for hours, or a room in frost protection that drops below Frost protection emergency below. Everything else stays in Home Assistant's notifications.",
+              "schedule_pause_entities": "On/off entities, such as an Away input_boolean or a holiday switch, that pause every schedule while any of them is on (the Pause schedules switch). Scheduled temperatures wait meanwhile, and each room takes its current one when the last goes off. The Pause schedules switch can't be switched off while one of these is on.",
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
@@ -256,6 +258,7 @@
               "frost_emergency_below": "Frost protection emergency below",
               "schedule_presets": "Presets",
               "notify_services": "Emergency notifications",
+              "schedule_pause_entities": "Pause schedules while",
               "full_blast_heat_above": "Full blast heating above",
               "full_blast_heat_until": "Full blast heating until",
               "full_blast_cool_below": "Full blast cooling below",
@@ -281,6 +284,7 @@
               "full_blast_cool_below": "Setting a room's cooling setpoint, or its AC, below this asks for as much cooling as possible: the AC at its coldest until the room is down to Full blast cooling until. The setpoint then goes back to this value. 10 turns it off.",
               "full_blast_cool_until": "A room on full blast cooling runs its AC at its coldest until it is this cool.",
               "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only, as critical alerts: a room with a manual radiator that stays far below its target for hours, or a room in frost protection that drops below Frost protection emergency below. Everything else stays in Home Assistant's notifications.",
+              "schedule_pause_entities": "On/off entities, such as an Away input_boolean or a holiday switch, that pause every schedule while any of them is on (the Pause schedules switch). Scheduled temperatures wait meanwhile, and each room takes its current one when the last goes off. The Pause schedules switch can't be switched off while one of these is on.",
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
@@ -424,7 +428,7 @@
               "min_off_minutes": "Burner off for at least",
               "flow_refresh_seconds": "Rewrite the flow temperature every",
               "boiler_off_above": "Keep the boiler off above",
-              "away_setpoint": "Thermostat while away",
+              "lowered_setpoint": "Thermostat while AC only",
               "other_radiator_volume": "Space heated by other radiators"
             },
             "data_description": {
@@ -449,7 +453,7 @@
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "boiler_off_above": "For rooms with a manual radiator, which the boiler heats whether they need it or not. While such a room is warmer than this, CozyNomics doesn't ask the boiler for heat and rooms that still need heat use their AC. The boiler's own thermostat calling for its own room still fires it. Empty means no limit; rooms can set their own.",
-              "away_setpoint": "While the Away switch is on, the boiler's own thermostat is set to this, and back to its own setpoint when Away ends. Empty leaves it alone.",
+              "lowered_setpoint": "While heat source AC only is on, the boiler's own thermostat is set to this, so its own room calling doesn't fire the boiler, and back to its own setpoint afterwards. Empty leaves it alone.",
               "other_radiator_volume": "Rooms CozyNomics doesn't know (a hallway, a kitchen) that radiators heat too, in m³. Their part of the gas isn't counted against your rooms."
             }
           }
@@ -734,8 +738,8 @@
   },
   "entity": {
     "switch": {
-      "away": {
-        "name": "Away"
+      "pause_schedules": {
+        "name": "Pause schedules"
       },
       "full_blast": {
         "name": "Full blast"

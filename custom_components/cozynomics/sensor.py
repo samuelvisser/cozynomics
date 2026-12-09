@@ -45,7 +45,6 @@ from .const import (
     DOMAIN,
     NAME,
     ROOM_STATUS_OPTIONS,
-    STATUS_AWAY,
     STATUS_IDLE,
     STATUS_OFF,
     STATUS_UNAVAILABLE,
@@ -77,7 +76,7 @@ def _room_status(decision: RoomDecision | None) -> str:
     if decision is None:
         return STATUS_UNAVAILABLE
     if decision.mode == "off":
-        return STATUS_AWAY if decision.note == "everyone is away" else STATUS_OFF
+        return STATUS_OFF
     if decision.window_open:
         return STATUS_WINDOW_OPEN
     if decision.target is None or decision.current is None:
