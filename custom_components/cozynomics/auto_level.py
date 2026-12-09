@@ -17,6 +17,11 @@ are gentle by nature, so the boiler and valves always run as normal.
   so it runs harder, and the room's electric heaters join in once it is
   more than `STRONG_HEATERS_BEHIND` behind.
 
+A level can also set some of the room's settings (`LEVEL_SETTINGS`, general
+options): by default level 1 puts the AC fan on Quiet. That goes above the
+schedule's fan (scheduled_settings.py); once the level ends the AC gets the
+schedule's fan again, or the one it had before.
+
 A schedule slot can set the level (`select.cozynomics_<room>_scheduled_auto_level`);
 until one does, a room is on 2. A level set by hand is temporary: like a
 change by hand it ends at the next schedule change (of the temperatures or
@@ -91,6 +96,33 @@ def from_option(option: str) -> AutoLevel:
         if option in candidate.aliases:
             return candidate
     raise ValueError(f"Not an auto level: {option}")
+
+
+# Room settings (scheduled_settings.py) a level can ask for, and the general
+# option naming the value per level: the AC fan at level 1 is
+# `level_ac_fan_mode_1`. "none" (or empty) leaves the setting to the schedule.
+LEVEL_SETTINGS: tuple[str, ...] = ("ac_fan_mode",)
+LEAVE_ALONE = "none"
+
+
+def level_option(key: str, level_number: int) -> str:
+    return f"level_{key}_{level_number}"
+
+
+# Every such general option, for the options form and the config model.
+LEVEL_OPTIONS: tuple[str, ...] = tuple(
+    level_option(key, number) for key in LEVEL_SETTINGS for number in LEVELS
+)
+
+
+def level_settings(general: dict, level_number: int) -> dict[str, str]:
+    """The room settings this level asks for, such as {"ac_fan_mode": "quiet"}."""
+    wanted: dict[str, str] = {}
+    for key in LEVEL_SETTINGS:
+        value = general.get(level_option(key, level_number))
+        if value and str(value).strip().casefold() != LEAVE_ALONE:
+            wanted[key] = str(value).strip()
+    return wanted
 
 
 def has_levels(room: dict) -> bool:

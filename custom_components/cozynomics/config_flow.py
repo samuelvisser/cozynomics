@@ -25,6 +25,7 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 from homeassistant.util import slugify
 
+from .auto_level import LEVEL_OPTIONS
 from . import discovery, roomtemp
 from .channels import CHANNELS
 from .config_model import room_id_for
@@ -59,6 +60,7 @@ from .const import (
 )
 from .flags import FLAG_DOMAINS
 from .flow_fields import (
+    AC_FAN_CHOICE,
     AREAS,
     DATE,
     POWER_SENSOR,
@@ -158,6 +160,10 @@ GENERAL_FIELDS: tuple[Field, ...] = (
         )
     ),
     Field("schedule_pause_entities", entity(FLAG_DOMAINS, multiple=True), section="defaults"),
+    *(
+        Field(key, AC_FAN_CHOICE, section="defaults", required=True, default=DEFAULT_GENERAL[key])
+        for key in LEVEL_OPTIONS
+    ),
     Field("default_window_open_delay", number(0, 3600, 5, "s"), section="windows",
           default=DEFAULT_GENERAL["default_window_open_delay"]),
     Field("default_window_close_delay", number(0, 3600, 5, "s"), section="windows",
