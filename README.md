@@ -55,6 +55,7 @@ The architecture behind this, and the steps still to come, are in
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
+| A shower's steam clearing isn't mistaken for an open window | ✅ 0.12.0 |
 | Flags heating that doesn't warm a room; ignores silent sensors | ✅ 0.3.1 |
 | Boiler flow temperature (Plugwise External Control), with minimum on/off times | ✅ 0.3.1 |
 | Radiator base under the AC: both heat a room together, the AC first | ✅ 0.3.1 |
@@ -227,6 +228,13 @@ standby temperature, so it stays frost-safe. Two ways to notice:
   sits between Danfoss Eco (0.5 °C in 3 minutes, measured at the radiator)
   and FRITZ!DECT (1.1 °C in 2 minutes), so that one 0.5 °C step of an AC's
   sensor isn't mistaken for a window.
+- **Hot water in use.** A shower or bath fills a small room with warm steam:
+  its temperature jumps several degrees, then falls just as fast once the
+  steam clears, which looks exactly like an open window. Add the sensors that
+  say so under **Hot water in use** in the room's devices (a shower detected
+  from humidity, for example). While one is on, and for 30 minutes after the
+  last one turns off, a falling temperature doesn't pause the room. The
+  room's temperature itself is left as measured: it really is warmer.
 
 After a window has been open for 2 hours the room is heated again anyway. All
 of these are house-wide settings under **Open windows** in the options; the

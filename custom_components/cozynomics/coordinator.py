@@ -91,7 +91,7 @@ from .valves import find_position_control
 from .liveness import DATA_CHECK_INS, CheckIns, describe_silence
 from .roomtemp import quiet_sources, room_current, room_max_age, room_sources
 from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
-from .windows import RoomWindow, WindowSettings
+from .windows import RoomWindow, WindowSettings, hot_water_in_use
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -1351,6 +1351,7 @@ class CozyNomicsCoordinator:
                 now,
                 WindowSettings.for_room(room, config.get("general", {})),
                 cooling=self._calling.get(room_id) == DIRECTION_COOL,
+                hot_water=hot_water_in_use(hass, room.get("hot_water_entities", []), now),
             )
             if cause is not None:
                 self.full_blasts.pop(room_id, None)

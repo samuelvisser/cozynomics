@@ -13,6 +13,7 @@ from custom_components.cozynomics.roomtemp import TemperatureSource, room_temper
 from custom_components.cozynomics.windows import (
     RoomWindow,
     WindowSettings,
+    hot_water_in_use,
     slope_per_hour,
 )
 
@@ -95,6 +96,38 @@ async def test_rounding_and_cooling_are_not_windows(hass: HomeAssistant) -> None
     room = RoomWindow()
     now = _feed(room, t0, [20 - 0.2 * i for i in range(11)])
     assert room.update(hass, [], now, WindowSettings()) is None
+
+
+SHOWER = "binary_sensor.bathroom_shower"
+
+
+async def test_steam_clearing_is_not_a_window(hass: HomeAssistant, freezer) -> None:
+    """After a shower the room cools fast as the steam clears; the
+    temperature stays real, but the fall doesn't pause the room."""
+    settings = WindowSettings(drop_detection=True)
+    t0 = dt_util.utcnow()
+    hass.states.async_set(SHOWER, "on")
+    assert hot_water_in_use(hass, [SHOWER], t0)
+    room = RoomWindow()
+    # 22.9 °C falling 2 °C in 8 minutes (bathroom, 8 Dec 2026).
+    now = _feed(room, t0, [22.9 - 0.25 * i for i in range(9)])
+    assert room.update(hass, [], now, settings, hot_water=True) is None
+    # Off again, but the steam is still clearing for a while.
+    hass.states.async_set(SHOWER, "off")
+    assert hot_water_in_use(hass, [SHOWER], dt_util.utcnow() + timedelta(minutes=29))
+    assert not hot_water_in_use(hass, [SHOWER], dt_util.utcnow() + timedelta(minutes=31))
+    # Without hot water the same fall is a window.
+    room = RoomWindow()
+    now = _feed(room, t0, [22.9 - 0.25 * i for i in range(9)])
+    assert room.update(hass, [], now, settings) == "drop"
+
+
+async def test_hot_water_sensor_without_data_says_nothing(hass: HomeAssistant) -> None:
+    now = dt_util.utcnow()
+    assert not hot_water_in_use(hass, [], now)
+    assert not hot_water_in_use(hass, ["binary_sensor.missing"], now)
+    hass.states.async_set(SHOWER, "unavailable")
+    assert not hot_water_in_use(hass, [SHOWER], now)
 
 
 def test_slope() -> None:

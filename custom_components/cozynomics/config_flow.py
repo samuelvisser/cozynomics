@@ -419,6 +419,7 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("temperature_entities", entity(["sensor", "climate"], multiple=True)),
     Field("window_entities", WINDOW_SENSORS),
     Field("window_drop_detection", TOGGLE, required=True, default=False),
+    Field("hot_water_entities", entity("binary_sensor", multiple=True)),
     Field("ac_entities", entity("climate", multiple=True)),
     Field("radiator_entities", entity("climate", multiple=True)),
     Field("manual_radiator", TOGGLE, required=True, default=False),

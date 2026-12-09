@@ -344,6 +344,9 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "window_open_delay": as_float(raw.get("window_open_delay")),
         "window_close_delay": as_float(raw.get("window_close_delay")),
         "window_drop_detection": bool(raw.get("window_drop_detection", False)),
+        # Sensors that say hot water is warming the room (a shower detected
+        # from humidity): a drop then is steam clearing, not a window.
+        "hot_water_entities": as_entity_list(raw.get("hot_water_entities")),
         "valve_idle": (
             raw.get("valve_idle")
             if raw.get("valve_idle") in VALVE_IDLE_MODES
