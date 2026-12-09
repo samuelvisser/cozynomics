@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import async_mock_service
 
@@ -97,3 +99,91 @@ async def test_a_fan_slot_does_not_end_a_temperature_set_by_hand(hass: HomeAssis
     coordinator.schedule.manual_change("bedroom", coordinator.schedule.room("bedroom").last_change)
     await _pick(hass, "Quiet")
     assert coordinator.schedule.hold("bedroom") is not None
+
+
+# -- Changes by hand and the override window (schedule.py) -----------------------
+
+
+async def _cycle(hass: HomeAssistant, coordinator) -> None:
+    await coordinator.async_run_once()
+    await hass.async_block_till_done()
+
+
+async def _settled_on_quiet(hass: HomeAssistant, freezer):
+    """The schedule set Quiet and the AC took it, a while ago."""
+    await _setup(hass)
+    fan_calls = _mock(hass)
+    _ac(hass)
+    coordinator = hass.config_entries.async_entries("cozynomics")[0].runtime_data.coordinator
+    await _cycle(hass, coordinator)
+    await _pick(hass, "Quiet")
+    _ac(hass, fan="quiet")  # the AC reports it
+    freezer.tick(timedelta(minutes=10))
+    await _cycle(hass, coordinator)
+    return coordinator, fan_calls
+
+
+async def test_a_fan_set_by_hand_just_before_a_slot_holds_through_it(
+    hass: HomeAssistant, freezer
+) -> None:
+    coordinator, fan_calls = await _settled_on_quiet(hass, freezer)
+
+    _ac(hass, fan="high")  # a person, on the remote
+    await _cycle(hass, coordinator)
+    assert hass.states.get(FAN).attributes["held_by_hand"]
+
+    freezer.tick(timedelta(hours=1))  # within the 2 hours before the next slot
+    await _pick(hass, "Auto")
+    assert [c.data["fan_mode"] for c in fan_calls] == ["quiet"]  # left alone
+    assert hass.states.get(FAN).state == "Auto"
+
+    freezer.tick(timedelta(hours=8))  # the slot after that applies
+    await _pick(hass, "Quiet")
+    assert [c.data["fan_mode"] for c in fan_calls] == ["quiet", "quiet"]
+    assert not hass.states.get(FAN).attributes["held_by_hand"]
+
+
+async def test_a_fan_set_by_hand_long_before_a_slot_ends_there(
+    hass: HomeAssistant, freezer
+) -> None:
+    coordinator, fan_calls = await _settled_on_quiet(hass, freezer)
+
+    _ac(hass, fan="high")
+    await _cycle(hass, coordinator)
+    freezer.tick(timedelta(hours=3))  # outside the window
+    await _pick(hass, "Auto")
+    assert [c.data["fan_mode"] for c in fan_calls] == ["quiet", "auto"]
+
+
+async def test_the_window_is_the_rooms_own(hass: HomeAssistant, freezer) -> None:
+    coordinator, fan_calls = await _settled_on_quiet(hass, freezer)
+    room = coordinator._room("bedroom")
+    room["override_window_hours"] = 0.5
+
+    _ac(hass, fan="high")
+    await _cycle(hass, coordinator)
+    freezer.tick(timedelta(hours=1))
+    await _pick(hass, "Auto")
+    assert [c.data["fan_mode"] for c in fan_calls] == ["quiet", "auto"]
+
+
+async def test_what_cozynomics_sent_is_no_change_by_hand(hass: HomeAssistant, freezer) -> None:
+    coordinator, _ = await _settled_on_quiet(hass, freezer)
+    assert not hass.states.get(FAN).attributes["held_by_hand"]
+
+    # A unit that never took the value: no person changed anything either.
+    await _pick(hass, "Auto")
+    freezer.tick(timedelta(minutes=5))
+    await _cycle(hass, coordinator)
+    assert not hass.states.get(FAN).attributes["held_by_hand"]
+
+
+async def test_a_change_while_off_is_not_by_hand(hass: HomeAssistant, freezer) -> None:
+    coordinator, _ = await _settled_on_quiet(hass, freezer)
+    _ac(hass, state="off", fan="quiet")
+    await _cycle(hass, coordinator)
+    _ac(hass, state="off", fan="auto")  # the unit resets itself while off
+    await _cycle(hass, coordinator)
+    _ac(hass, state="heat", fan="auto")
+    await _cycle(hass, coordinator)
+    assert not hass.states.get(FAN).attributes["held_by_hand"]

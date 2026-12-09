@@ -738,6 +738,14 @@
           "3 fast": "3 (fast)"
         }
       },
+      "scheduled_auto_level": {
+        "name": "Scheduled auto level",
+        "state": {
+          "1 gentle": "1 (gentle)",
+          "2 normal": "2 (normal)",
+          "3 fast": "3 (fast)"
+        }
+      },
       "heat_source": {
         "name": "Heat source",
         "state": {

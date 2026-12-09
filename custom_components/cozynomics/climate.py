@@ -439,7 +439,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         this thermostat and the schedule's reset always agree."""
         if not self._levels or self._coordinator is None:
             return None
-        return auto_level(self._coordinator.auto_levels.get(self._room_id)).option
+        return auto_level(self._coordinator.room_level(self._room_id)).option
 
     async def async_set_fan_mode(self, fan_mode: str) -> None:
         if not self._levels or self._coordinator is None:

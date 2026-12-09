@@ -53,6 +53,7 @@ The architecture behind this, and the steps still to come, are in
 | Electric space heaters (smart, or on a smart plug), used when cheapest or needed | ✅ 0.4.0 |
 | Auto level 1/2/3 and a Full blast switch per room, reset by the schedule | ✅ 0.4.0 |
 | Auto level on the room thermostat itself (its fan modes), for dashboard tiles | ✅ 0.17.0 |
+| Schedule slots set the auto level; settings set by hand hold through the override window | ✅ 0.21.0 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
@@ -586,7 +587,8 @@ attribute says why the boiler is held off.
 ### Auto level and the Full blast switch
 
 Like a car's climate control, each room has two controls beside its setpoint.
-Both are temporary.
+Both are temporary. A schedule can set the level too (**Scheduled auto
+level**, see Schedules); until one does, a room is on 2.
 
 **Auto level** (`select.cozynomics_<room>_auto_level`): how hard the room's
 noisy sources, the AC and electric heaters, work toward the setpoint. A room
@@ -754,14 +756,23 @@ So far:
 - **Scheduled AC fan** (`..._scheduled_ac_fan_mode`, rooms with an AC): the
   fan speeds the room's ACs offer (Auto, Quiet, ...). A night slot can pick
   Quiet and a day slot Auto.
+- **Scheduled auto level** (`..._scheduled_auto_level`, rooms with an AC or
+  a heater): the room's level (1 gentle, 2 normal, 3 fast; see Auto level).
+  A level set by hand goes back to this one, not to 2.
 
 A scheduled setting reaches the room's devices once, when the schedule writes
 it. A device that is offline, or (for the AC fan) switched off, gets it as
 soon as it runs; the entity's `waiting_for` attribute lists those. After
-that the device is yours: change the fan by hand and it stays that way until
-the schedule sets it again. A slot that only sets such a setting is not a
-schedule change for the temperatures: it doesn't end a temperature set by
-hand. New settings are added in `scheduled_settings.py`.
+that the device is yours: change the fan by hand (remote, app, dashboard)
+and it stays that way until the schedule sets it again, and through that
+write too if you changed it within the override window before it (the same
+rule as for temperatures, below): the write after that applies. The entity's
+`held_by_hand` attribute shows when that is the case. A change counts as by
+hand when the device's value moves while it runs, other than by CozyNomics.
+Each setting has its own hold: a slot that only sets the fan doesn't end a
+temperature set by hand, and a temperature slot doesn't end a fan set by
+hand. A level set by hand ends at either, as before. New settings are added
+in `scheduled_settings.py`.
 
 **Changes by hand** (on the room's thermostat, or on one of its devices) hold
 until the next schedule change. A change made shortly before a schedule change
