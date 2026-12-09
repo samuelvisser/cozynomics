@@ -744,6 +744,23 @@ preset turns the room back on, in the mode it had (or Heat), like any
 schedule change: a room switched off by hand just before it stays off
 through that block.
 
+**Other room settings** can be scheduled too. Each one is a
+`select.cozynomics_<room>_scheduled_<setting>` entity on the room's device;
+a schedule slot picks a value there, next to (or instead of) a temperature.
+So far:
+
+- **Scheduled AC fan** (`..._scheduled_ac_fan_mode`, rooms with an AC): the
+  fan speeds the room's ACs offer (Auto, Quiet, ...). A night slot can pick
+  Quiet and a day slot Auto.
+
+A scheduled setting reaches the room's devices once, when the schedule writes
+it. A device that is offline, or (for the AC fan) switched off, gets it as
+soon as it runs; the entity's `waiting_for` attribute lists those. After
+that the device is yours: change the fan by hand and it stays that way until
+the schedule sets it again. A slot that only sets such a setting is not a
+schedule change for the temperatures: it doesn't end a temperature set by
+hand. New settings are added in `scheduled_settings.py`.
+
 **Changes by hand** (on the room's thermostat, or on one of its devices) hold
 until the next schedule change. A change made shortly before a schedule change
 (**Hand changes before a schedule change**, 2 hours by default, per room in
