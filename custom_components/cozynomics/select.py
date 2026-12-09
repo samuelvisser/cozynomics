@@ -13,7 +13,7 @@ Room mode: `select.cozynomics_<room>_room_mode` (off, heat, cool, auto,
 frost protection; room_mode.py), for rooms with a climate thermostat.
 
 Auto level: `select.cozynomics_<room>_auto_level` (1 gentle, 2 normal,
-3 fast; see auto_level.py), for rooms with an AC or an electric heater. A
+3 strong; see auto_level.py), for rooms with an AC or an electric heater. A
 schedule sets it through `select.cozynomics_<room>_scheduled_auto_level`
 (2 until it does); a level set by hand is temporary and goes back to the
 schedule's at the next schedule change, like a change by hand.

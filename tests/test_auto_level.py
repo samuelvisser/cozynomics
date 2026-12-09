@@ -145,7 +145,7 @@ async def test_select_and_switch_reset_at_the_schedule(hass: HomeAssistant) -> N
     coordinator.schedule.room("bedroom").hold = None
     coordinator.schedule.room("bedroom").last_change = None
     await hass.services.async_call(
-        "select", "select_option", {"entity_id": level, "option": "3 fast"}, blocking=True
+        "select", "select_option", {"entity_id": level, "option": "3 strong"}, blocking=True
     )
     await hass.services.async_call("switch", "turn_on", {"entity_id": blast}, blocking=True)
     await hass.async_block_till_done()
@@ -155,7 +155,7 @@ async def test_select_and_switch_reset_at_the_schedule(hass: HomeAssistant) -> N
 
     # Set just now, so the next schedule change carries them; the one after ends them.
     await _number(hass, SCHEDULED, 21.5)
-    assert hass.states.get(level).state == "3 fast"
+    assert hass.states.get(level).state == "3 strong"
     coordinator.schedule.room("bedroom").last_change = None
     for temp in coordinator.schedule.room("bedroom").temporary.values():
         temp.since -= timedelta(hours=3)
@@ -195,9 +195,11 @@ async def test_the_switch_does_nothing_when_close_already(hass: HomeAssistant) -
 
 
 def test_options_read_well_and_old_spellings_still_work() -> None:
-    assert OPTIONS == ["1 gentle", "2 normal", "3 fast"]
+    assert OPTIONS == ["1 gentle", "2 normal", "3 strong"]
     assert from_option("1 gentle").level == 1
     assert from_option("3_fast").level == 3  # as spelled before 0.17
+    assert from_option("3 fast").level == 3  # as named before 0.23
+    assert from_option("3_strong").level == 3
     assert from_option("2").level == 2
     with pytest.raises(ValueError):
         from_option("4 warp")
@@ -218,12 +220,12 @@ async def test_the_room_thermostat_sets_the_level_as_its_fan_mode(hass: HomeAssi
     assert attrs["fan_mode"] == "2 normal"
 
     await hass.services.async_call(
-        "climate", "set_fan_mode", {"entity_id": thermostat, "fan_mode": "3 fast"}, blocking=True
+        "climate", "set_fan_mode", {"entity_id": thermostat, "fan_mode": "3 strong"}, blocking=True
     )
     await hass.async_block_till_done()
     assert coordinator.auto_levels["bedroom"] == 3
-    assert hass.states.get("select.cozynomics_bedroom_auto_level").state == "3 fast"
-    assert hass.states.get(thermostat).attributes["fan_mode"] == "3 fast"
+    assert hass.states.get("select.cozynomics_bedroom_auto_level").state == "3 strong"
+    assert hass.states.get(thermostat).attributes["fan_mode"] == "3 strong"
 
     # The select moves the thermostat along.
     await hass.services.async_call(
@@ -266,10 +268,10 @@ async def test_a_level_set_by_hand_just_before_a_slot_holds_through_it(
     await _select(hass, SCHEDULED_LEVEL, "1 gentle")
 
     freezer.tick(timedelta(hours=5))
-    await _select(hass, LEVEL, "3 fast")  # by hand
+    await _select(hass, LEVEL, "3 strong")  # by hand
     freezer.tick(timedelta(hours=1))  # within the window
     await _select(hass, SCHEDULED_LEVEL, "2 normal")
-    assert hass.states.get(LEVEL).state == "3 fast"
+    assert hass.states.get(LEVEL).state == "3 strong"
 
     freezer.tick(timedelta(hours=8))
     await _select(hass, SCHEDULED_LEVEL, "1 gentle")
@@ -282,7 +284,7 @@ async def test_a_level_set_by_hand_long_before_goes_back_to_the_schedules(
 ) -> None:
     entry = await _setup(hass)
     await _select(hass, SCHEDULED_LEVEL, "1 gentle")
-    await _select(hass, LEVEL, "3 fast")
+    await _select(hass, LEVEL, "3 strong")
     freezer.tick(timedelta(hours=3))
     # A temperature slot ends it too, as before: back to the schedule's level, not 2.
     await _number(hass, SCHEDULED, 20)
@@ -297,7 +299,7 @@ async def test_picking_the_schedules_level_by_hand_ends_the_hand_change(
     entry = await _setup(hass)
     coordinator = entry.runtime_data.coordinator
     await _select(hass, SCHEDULED_LEVEL, "1 gentle")
-    await _select(hass, LEVEL, "3 fast")
+    await _select(hass, LEVEL, "3 strong")
     await _select(hass, LEVEL, "1 gentle")
     assert coordinator.auto_levels == {}
     assert "auto_level" not in coordinator.schedule.room("bedroom").temporary

@@ -47,7 +47,7 @@ class RoomDecision:
     # Full blast (full_blast.py): heat or cool, every source at full until
     # the room reaches the house's "until" temperature; None otherwise.
     full_blast: str | None = None
-    # The room's auto level (auto_level.py): 1 gentle, 2 normal, 3 fast.
+    # The room's auto level (auto_level.py): 1 gentle, 2 normal, 3 strong.
     auto_level: int = 2
     # Served by the AC, with the room's radiator valves held at this opening
     # (%) as a base: radiator heat that lingers after the AC stops.
