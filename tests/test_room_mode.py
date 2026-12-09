@@ -420,3 +420,88 @@ async def test_no_joining_without_another_room_firing(
     await _run(hass, coordinator)
     assert services.to("climate.set_hvac_mode", PLAIN_THERMOSTAT) == []
     assert not coordinator.boiler_status.firing
+
+
+def test_cooler_water_makes_gas_heat_cheaper() -> None:
+    from custom_components.cozynomics.cost import cooler_water_gain
+
+    assert 1.05 < cooler_water_gain(55, 35) < 1.12
+    assert cooler_water_gain(55, 55) == 1.0
+    assert cooler_water_gain(None, 35) == 1.0
+
+
+async def test_a_room_far_below_its_frost_limit_goes_full_blast(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """Frost heating can't keep up: every source at full until it is back."""
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    _room_thermostat_off(hass)
+    _room_temp(hass, 1.5)
+    _standby_valve(hass, 1.5, "idle")
+    _emma(hass, own=20.0)
+    await _run(hass, coordinator)
+    blast = coordinator.full_blasts["room"]
+    assert blast.until == STANDBY + 2
+
+    hass.states.async_set(
+        PLAIN_THERMOSTAT, "heat", {"temperature": STANDBY + 2, "hvac_modes": ["off", "heat"]}
+    )
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert decision.full_blast == "heat"
+    assert not coordinator.boiler_status.frost_only  # normal water temperature
+
+    _room_temp(hass, STANDBY + 2.1)  # back: full blast and the wake-up end
+    await _run(hass, coordinator)
+    assert "room" not in coordinator.full_blasts
+
+
+async def test_frost_heating_gets_no_radiator_base_for_comfort(
+    hass: HomeAssistant, services: Services
+) -> None:
+    from .test_decision_loop import AC, _ac
+
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE], ac_entities=[AC]), boiler=_emma_boiler()
+    )
+    _room_thermostat_off(hass)
+    _room_temp(hass, STANDBY - 1)
+    _standby_valve(hass, STANDBY - 1, "idle")
+    _ac(hass)
+    _emma(hass, own=20.0)
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].frost_wake
+    hass.states.async_set(
+        PLAIN_THERMOSTAT, "heat", {"temperature": STANDBY + 2, "hvac_modes": ["off", "heat"]}
+    )
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert decision.source is not None
+    assert decision.radiator_assist is None
+
+
+async def test_one_frost_emergency_brings_every_cold_frost_room_along(
+    hass: HomeAssistant, services: Services
+) -> None:
+    other_sensor, other_thermostat = "sensor.other_temperature", "climate.other_thermostat"
+    coordinator = await _coordinator(
+        hass,
+        _room(radiator_entities=[VALVE]),
+        _room(
+            room_id="other", name="Other", radiator_entities=["climate.other_valve"],
+            thermostat_entity=other_thermostat, current_temp_entity=other_sensor,
+        ),
+        boiler=_emma_boiler(),
+    )
+    modes = {"temperature": 20, "hvac_modes": ["off", "heat"], "min_temp": 7}
+    _room_thermostat_off(hass)
+    _room_temp(hass, 1.5)  # the emergency
+    hass.states.async_set(other_thermostat, "off", modes)
+    hass.states.async_set(other_sensor, str(STANDBY + 1.5))  # fine on its own
+    _emma(hass, own=20.0)
+    await _run(hass, coordinator)
+    await _run(hass, coordinator)
+    assert coordinator.full_blasts["other"].until == STANDBY + 2
+    assert services.to("climate.set_hvac_mode", other_thermostat) == [
+        {"entity_id": other_thermostat, "hvac_mode": "heat"}
+    ]

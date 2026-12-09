@@ -20,6 +20,14 @@ on its radiators only, until it reaches `frost_recovery` above it or the
 others are done: one longer burn instead of a short one per room. A room
 that uses heat always shows on.
 
+Only cost counts for frost protection: no radiator base under the AC for
+comfort, and gas heat is cheaper than usual there, the boiler running on
+cooler water (`frost_flow_setpoint`, cost.cooler_water_gain). If a room
+still drops below `frost_emergency_below` (2 °C), its frost heating not
+keeping up, it goes full blast: every heat source, the boiler at its
+normal water temperature, until it is back at the frost recovery target.
+Every other room in frost protection below that target joins the emergency.
+
 `select.cozynomics_<room>_room_mode` shows and sets the mode. Switching the
 thermostat off (the Home app, a dashboard) puts the room in its own
 `off_mode`, frost protection unless the room says otherwise. A schedule can

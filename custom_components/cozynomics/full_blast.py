@@ -77,6 +77,9 @@ class FullBlast:
     # Started with the room's Full blast switch: it also ends within 1 °C
     # of the setpoint (MANUAL_MARGIN), and at the schedule.
     manual: bool = False
+    # Until this room temperature instead of the house's `until` (frost
+    # protection's emergency, room_mode.py).
+    until: float | None = None
 
 
 MANUAL_MARGIN = 1.0
