@@ -739,7 +739,7 @@
         "state": {
           "1 gentle": "1 (gentle)",
           "2 normal": "2 (normal)",
-          "3 fast": "3 (fast)"
+          "3 strong": "3 (strong)"
         }
       },
       "scheduled_auto_level": {
@@ -747,7 +747,7 @@
         "state": {
           "1 gentle": "1 (gentle)",
           "2 normal": "2 (normal)",
-          "3 fast": "3 (fast)"
+          "3 strong": "3 (strong)"
         }
       },
       "heat_source": {
@@ -768,7 +768,7 @@
             "state": {
               "1 gentle": "1 (gentle)",
               "2 normal": "2 (normal)",
-              "3 fast": "3 (fast)"
+              "3 strong": "3 (strong)"
             }
           }
         }

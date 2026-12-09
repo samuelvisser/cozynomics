@@ -12,10 +12,10 @@ are gentle by nature, so the boiler and valves always run as normal.
   otherwise see a setpoint below its reading and might not run at all.
   Plug-in heaters can't be gentle; they run as usual.
 * **2, normal**: CozyNomics as it always works. The default.
-* **3, fast**: still automatic, but it revs up much sooner. While the room
-  is behind, the AC (and a smart heater) is set `FAST_PUSH` past the target
+* **3, strong** ("fast" before 0.23): still automatic, but it revs up much sooner. While the room
+  is behind, the AC (and a smart heater) is set `STRONG_PUSH` past the target
   so it runs harder, and the room's electric heaters join in once it is
-  more than `FAST_HEATERS_BEHIND` behind.
+  more than `STRONG_HEATERS_BEHIND` behind.
 
 A schedule slot can set the level (`select.cozynomics_<room>_scheduled_auto_level`);
 until one does, a room is on 2. A level set by hand is temporary: like a
@@ -39,6 +39,8 @@ class AutoLevel:
     push: float
     # Electric heaters help once the room is this far behind (None: never).
     heaters_behind: float | None
+    # Names it had before, still understood (a stored state, a schedule).
+    old_names: tuple[str, ...] = ()
 
     @property
     def option(self) -> str:
@@ -49,18 +51,27 @@ class AutoLevel:
 
     @property
     def aliases(self) -> tuple[str, ...]:
-        """Other spellings that ask for this level: the number alone, and
-        "1_gentle" as the options were spelled before 0.17."""
-        return (self.option, str(self.level), f"{self.level}_{self.name}")
+        """Other spellings that ask for this level: the number alone,
+        "1_gentle" as the options were spelled before 0.17, and the options
+        under the level's old names ("3 fast" before 0.23)."""
+        names = (self.name, *self.old_names)
+        return (
+            self.option,
+            str(self.level),
+            *(f"{self.level}{sep}{name}" for name in names for sep in (" ", "_")),
+        )
 
 
 GENTLE_LEAD = 1.0
-FAST_PUSH = 2.0
-FAST_HEATERS_BEHIND = 1.0
+STRONG_PUSH = 2.0
+STRONG_HEATERS_BEHIND = 1.0
 LEVELS: dict[int, AutoLevel] = {
     1: AutoLevel(1, "gentle", lead=GENTLE_LEAD, push=0.0, heaters_behind=None),
     2: AutoLevel(2, "normal", lead=None, push=0.0, heaters_behind=None),
-    3: AutoLevel(3, "fast", lead=None, push=FAST_PUSH, heaters_behind=FAST_HEATERS_BEHIND),
+    3: AutoLevel(
+        3, "strong", lead=None, push=STRONG_PUSH, heaters_behind=STRONG_HEATERS_BEHIND,
+        old_names=("fast",),
+    ),
 }
 DEFAULT_LEVEL = 2
 # How far behind the room must be before level 3 pushes.

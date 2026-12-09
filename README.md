@@ -54,6 +54,7 @@ The architecture behind this, and the steps still to come, are in
 | Auto level 1/2/3 and a Full blast switch per room, reset by the schedule | ✅ 0.4.0 |
 | Auto level on the room thermostat itself (its fan modes), for dashboard tiles | ✅ 0.17.0 |
 | Schedule slots set the auto level; settings set by hand hold through the override window | ✅ 0.21.0 |
+| Auto level 3 is called "strong" ("3 fast" still understood) | ✅ 0.23.0 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
@@ -305,7 +306,7 @@ Each room's **Full blast** switch (`switch.cozynomics_<room>_full_blast`)
 shows in the Home app as a switch. Its **Auto level**
 (`select.cozynomics_<room>_auto_level`, rooms with an AC or an electric heater
 only) shows as one accessory with three switches, "1 gentle", "2 normal" and
-"3 fast", of which one is on. The room thermostat's fan modes carry the same
+"3 strong", of which one is on. The room thermostat's fan modes carry the same
 levels for dashboards, but under names the bridge doesn't turn into a fan,
 so the Home app's thermostat stays fan-free. Include
 them in the bridge too if you want them there; as with every accessory, set
@@ -602,7 +603,7 @@ boiler always run as normal: a radiator is gentle by nature.
 |---|---|---|
 | 1, gentle | set 1 °C past the temperature the unit measures itself (never past the target), creeping up, so they stay quiet | as normal |
 | 2, normal | the target | as normal |
-| 3, fast | 2 °C past the target while the room is more than 0.5 °C behind | join in once the room is more than 1 °C behind |
+| 3, strong | 2 °C past the target while the room is more than 0.5 °C behind | join in once the room is more than 1 °C behind |
 
 CozyNomics never touches an AC's fan: the inverter follows the setpoint.
 
@@ -756,7 +757,7 @@ So far:
   fan speeds the room's ACs offer (Auto, Quiet, ...). A night slot can pick
   Quiet and a day slot Auto.
 - **Scheduled auto level** (`..._scheduled_auto_level`, rooms with an AC or
-  a heater): the room's level (1 gentle, 2 normal, 3 fast; see Auto level).
+  a heater): the room's level (1 gentle, 2 normal, 3 strong; see Auto level).
   A level set by hand goes back to this one, not to 2.
 
 A scheduled setting reaches the room's devices once, when the schedule writes
