@@ -103,6 +103,23 @@
               "night_quiet_ac_margin": "A room this far below its target gets its AC anyway, and so does a room with nothing else to heat it that drops below the heat source floor."
             }
           },
+          "occupancy": {
+            "name": "Empty rooms",
+            "data": {
+              "occupancy_start": "Lower empty rooms from",
+              "occupancy_end": "Until",
+              "default_occupancy_empty_minutes": "Empty after",
+              "default_occupancy_setback_heat": "Heat empty rooms to",
+              "default_occupancy_setback_cool": "Cool empty rooms to"
+            },
+            "data_description": {
+              "occupancy_start": "Only for rooms with occupancy sensors. Outside these hours a room keeps its own targets, for example at night when someone asleep may not be noticed. Set both times equal for all day.",
+              "occupancy_end": "Can be the next morning.",
+              "default_occupancy_empty_minutes": "Minutes every occupancy sensor of a room must be clear. Add to it the delay the sensor itself has before it reports clear. Rooms can set their own.",
+              "default_occupancy_setback_heat": "An empty room heats to this at most. As soon as someone is seen, it heats to its own target again. Rooms can set their own.",
+              "default_occupancy_setback_cool": "An empty room isn't cooled below this. Rooms can set their own."
+            }
+          },
           "solar": {
             "name": "Solar panels",
             "data": {
@@ -280,6 +297,23 @@
               "night_end": "Can be the next morning: 23:00 to 08:00.",
               "night_quiet_ac": "At night the AC doesn't heat, so the outdoor unit stays quiet: rooms with radiators or heaters use those, rooms with only an AC wait. An AC you turn on yourself still runs, and so do full blast and cooling.",
               "night_quiet_ac_margin": "A room this far below its target gets its AC anyway, and so does a room with nothing else to heat it that drops below the heat source floor."
+            }
+          },
+          "occupancy": {
+            "name": "Empty rooms",
+            "data": {
+              "occupancy_start": "Lower empty rooms from",
+              "occupancy_end": "Until",
+              "default_occupancy_empty_minutes": "Empty after",
+              "default_occupancy_setback_heat": "Heat empty rooms to",
+              "default_occupancy_setback_cool": "Cool empty rooms to"
+            },
+            "data_description": {
+              "occupancy_start": "Only for rooms with occupancy sensors. Outside these hours a room keeps its own targets, for example at night when someone asleep may not be noticed. Set both times equal for all day.",
+              "occupancy_end": "Can be the next morning.",
+              "default_occupancy_empty_minutes": "Minutes every occupancy sensor of a room must be clear. Add to it the delay the sensor itself has before it reports clear. Rooms can set their own.",
+              "default_occupancy_setback_heat": "An empty room heats to this at most. As soon as someone is seen, it heats to its own target again. Rooms can set their own.",
+              "default_occupancy_setback_cool": "An empty room isn't cooled below this. Rooms can set their own."
             }
           },
           "solar": {
@@ -471,7 +505,8 @@
             "heater_entities": "Electric heaters",
             "mode": "Heat source",
             "window_drop_detection": "Detect open windows from a temperature drop",
-            "hot_water_entities": "Hot water in use"
+            "hot_water_entities": "Hot water in use",
+            "occupancy_entities": "Occupancy sensors"
           },
           "data_description": {
             "thermostat_source": "Let CozyNomics create a thermostat for this room, or use one you already have.",
@@ -484,7 +519,8 @@
             "heater_entities": "Smart electric heaters, or the smart plug or switch a heater is plugged into. Used when they are the cheapest heat, when nothing else can heat the room, and on full blast.",
             "mode": "Auto lets CozyNomics pick the cheapest source.",
             "window_drop_detection": "Pauses the room when its temperature suddenly drops, as when a window is opened. For rooms without window sensors.",
-            "hot_water_entities": "Sensors that are on while a shower or bath warms the room, such as a shower detected from humidity. Its temperature then falling again is the steam clearing, not an open window."
+            "hot_water_entities": "Sensors that are on while a shower or bath warms the room, such as a shower detected from humidity. Its temperature then falling again is the steam clearing, not an open window.",
+            "occupancy_entities": "Presence or motion sensors in this room. While all of them are clear for a while, the room is held at a lower temperature (general settings, Empty rooms)."
           }
         },
         "reconfigure": {
@@ -530,6 +566,9 @@
                 "off_mode": "Thermostat off means",
                 "valve_idle": "Radiator valves while no heat is needed",
                 "override_window_hours": "Hand changes before a schedule change",
+                "occupancy_empty_minutes": "Empty after",
+                "occupancy_setback_heat": "Heat while empty to",
+                "occupancy_setback_cool": "Cool while empty to",
                 "heater_power": "Power of the electric heaters"
               },
               "data_description": {
@@ -548,6 +587,9 @@
                 "off_mode": "What switching the room's thermostat off does. Frost protection keeps the radiator valves at the frost protection temperature and turns the room on if it gets that cold; Off switches everything off, with no frost protection.",
                 "valve_idle": "While the room is on but needs no radiator heat. Frost standby keeps the valves at the boiler's valve standby temperature, so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection.",
                 "override_window_hours": "A target set by hand this close before a schedule change also holds through the block after it. Empty follows the house setting.",
+                "occupancy_empty_minutes": "Only with occupancy sensors: minutes they must all be clear. Empty follows the house setting.",
+                "occupancy_setback_heat": "Only with occupancy sensors: the most this room is heated while empty. Empty follows the house setting.",
+                "occupancy_setback_cool": "Only with occupancy sensors: the least this room is cooled to while empty. Empty follows the house setting.",
                 "heater_power": "All of this room's electric heaters together, from their labels. For the cost estimates; empty if unknown."
               }
             },

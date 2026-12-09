@@ -315,6 +315,15 @@ DEFAULT_GENERAL: dict = {
     # The house's night (night.py), local time; may cross midnight.
     "night_start": "23:00:00",
     "night_end": "08:00:00",
+    # Empty rooms (occupancy.py): during these hours (local time, may cross
+    # midnight; equal times = all day), a room whose occupancy sensors have
+    # been clear this long is held at the setback temperatures. Rooms can
+    # set their own minutes and temperatures.
+    "occupancy_start": "09:00:00",
+    "occupancy_end": "21:00:00",
+    "default_occupancy_empty_minutes": 20,
+    "default_occupancy_setback_heat": 17.0,
+    "default_occupancy_setback_cool": 28.0,
     # Quiet nights (night.py): no AC heating at night, so the outdoor unit
     # stays quiet, unless a room falls this far (°C) below its target.
     "night_quiet_ac": False,
