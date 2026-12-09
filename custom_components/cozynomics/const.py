@@ -296,6 +296,10 @@ DEFAULT_GENERAL: dict = {
     # temperature (the boiler's `valve_standby_temp`) turns on and heats to
     # this far above it, then goes back to frost protection (room_mode.py).
     "frost_recovery": 2.0,
+    # While the boiler fires anyway, a room in frost protection within this
+    # of its frost protection temperature opens its radiator valves too, so
+    # it doesn't call for the boiler on its own a little later (room_mode.py).
+    "frost_join_margin": 1.0,
     # With a house heat source other than auto, a room colder than this goes
     # back to auto (see coordinator.async_set_heat_source).
     "heat_source_floor": 16.0,

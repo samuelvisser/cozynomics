@@ -991,13 +991,27 @@ class CozyNomicsCoordinator:
     async def _async_frost_guard(self, config: dict) -> None:
         """A room in frost protection colder than the frost protection
         temperature turns on and heats to `frost_recovery` above it; once
-        there, it goes back to frost protection with its old setpoint. Away
-        leaves frost to the radiator valves' own standby."""
+        there, it goes back to frost protection with its old setpoint.
+
+        While the boiler fires for other rooms, a room in frost protection
+        within `frost_join_margin` of that temperature turns on too, on its
+        radiators only, so it doesn't fire the boiler on its own a little
+        later; it goes back once it is warm enough or the others are done.
+        Away leaves frost to the radiator valves' own standby."""
         if self.away:
             return
         limit = self.standby_setpoint
-        recovery = float(
-            config.get("general", {}).get("frost_recovery") or DEFAULT_GENERAL["frost_recovery"]
+        general = config.get("general", {})
+        recovery = float(general.get("frost_recovery") or DEFAULT_GENERAL["frost_recovery"])
+        join = general.get("frost_join_margin")
+        join = float(DEFAULT_GENERAL["frost_join_margin"] if join is None else join)
+        # The boiler fired last cycle for a room other than those joining it.
+        others_firing = self.boiler_status.firing and (
+            bool(self.boiler_status.valve_entities)
+            or any(
+                not (wake := self._frost_wakes.get(r)) or not wake.joined
+                for r in self.boiler_status.room_ids
+            )
         )
         for room in config.get("rooms", []):
             room_id = room["id"]
@@ -1008,18 +1022,34 @@ class CozyNomicsCoordinator:
             if (wake := self._frost_wakes.get(room_id)) is not None:
                 if mode in OFF_ROOM_MODES or mode is None:
                     del self._frost_wakes[room_id]  # switched off meanwhile
-                elif current is not None and current >= wake.target:
+                elif (current is not None and current >= wake.target) or (
+                    wake.joined and not others_firing
+                ):
                     del self._frost_wakes[room_id]
-                    _LOGGER.info("%s is warm enough again: back to frost protection", room_id)
+                    _LOGGER.info("%s: back to frost protection", room_id)
                     if wake.restore is not None:
                         await self._async_apply_targets(room, {EDGE_LOW: wake.restore})
                     await self._async_put_room_mode(
                         room, ROOM_MODE_FROST, OWN_COMMANDS.context()
                     )
                 continue
-            if mode != ROOM_MODE_FROST or current is None or current >= limit:
+            if mode != ROOM_MODE_FROST or current is None or not self._can_wake(room):
                 continue
-            if not self._can_wake(room):
+            if current < limit:
+                joined = False
+                _LOGGER.warning(
+                    "%s dropped to %.1f °C, below frost protection (%.1f °C): heating it",
+                    room_id, current, limit,
+                )
+            elif (
+                others_firing
+                and join > 0
+                and current < limit + join
+                and room.get("radiator_entities")
+            ):
+                joined = True
+                _LOGGER.info("%s joins the boiler for frost protection at %.1f °C", room_id, current)
+            else:
                 continue
             state = self._thermostat_state(room)
             assert state is not None
@@ -1029,11 +1059,7 @@ class CozyNomicsCoordinator:
             restore = _as_float(state.attributes.get("temperature"))
             if restore is None:
                 restore = _as_float(state.attributes.get("target_temp_low"))
-            self._frost_wakes[room_id] = FrostWake(target=target, restore=restore)
-            _LOGGER.warning(
-                "%s dropped to %.1f °C, below frost protection (%.1f °C): heating it to %.1f °C",
-                room_id, current, limit, target,
-            )
+            self._frost_wakes[room_id] = FrostWake(target=target, restore=restore, joined=joined)
             await self._async_put_room_mode(room, ROOM_MODE_HEAT, OWN_COMMANDS.context())
             await self._async_apply_targets(room, {EDGE_LOW: target})
 
@@ -1709,6 +1735,9 @@ class CozyNomicsCoordinator:
                     _LOGGER.info(
                         "%s: house heat source %s set aside, %s", room_id, house, fallback
                     )
+            if (wake := self._frost_wakes.get(room_id)) is not None and wake.joined:
+                source_pref = MODE_BOILER
+                forced_by = "it joined the boiler for frost protection, so heat comes from"
             if radiator_pin:
                 source_pref = MODE_BOILER
                 forced_by = (

@@ -680,6 +680,11 @@ room in frost protection as off.
   A valve sitting at that standby no longer fires the boiler by itself while
   CozyNomics guards the room (it has a temperature, and Away is off); during
   Away, the valves' own standby does.
+  While the boiler runs for another room anyway, a room in frost protection
+  within **Frost protection joins the boiler within** (1 °C) of its frost
+  protection temperature turns on too, on its radiators only, until it is
+  2 °C above it or the other rooms are done: one longer burn instead of
+  another short one a little later. A room that uses heat always shows on.
   While frost protection is all that needs the boiler, the boiler gets cool
   water: the **frost protection flow temperature** (35 °C), rising to the
   **hard frost** one (45 °C) as the outside goes from 0 to −10 °C. That is
