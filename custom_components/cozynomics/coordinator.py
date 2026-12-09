@@ -1482,6 +1482,7 @@ class CozyNomicsCoordinator:
                 manual_setting=self.radiator_advice.current_setting(room_id),
                 heater_entities=list(room.get("heater_entities", [])),
                 room_mode=self.room_mode(room_id),
+                frost_wake=room_id in self._frost_wakes,
             )
             # CozyNomics keeps this room from freezing itself (_async_frost_guard,
             # or heating to a target above it), so a radiator valve's own

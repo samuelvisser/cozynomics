@@ -53,7 +53,7 @@ from .night import valve_settings
 from .guard import thermostat_calling, thermostat_rooms
 from .heaters import heater_available, heater_on, is_switched, set_switched
 from .overrides import OWN_COMMANDS, climate_target
-from .room_mode import ROOM_MODE_FROST, ROOM_MODE_OFF
+from .room_mode import ROOM_MODE_FROST, ROOM_MODE_OFF, frost_flow_setpoint
 from .roomtemp import room_current, room_sources
 from .valves import (
     PositionControl,
@@ -312,6 +312,12 @@ def valve_calling(state: State | None) -> bool:
         return True
 
 
+def fit_flow(value: float) -> float:
+    """Whole degrees, so a wobbling outside temperature doesn't rewrite the
+    boiler's setpoint every cycle."""
+    return float(round(value))
+
+
 def at_standby(state: State | None, standby: float | None) -> bool:
     """Whether a radiator valve is set no higher than the frost standby: it
     asks for heat only to keep its room from freezing. In a room CozyNomics
@@ -358,9 +364,13 @@ class FlowSetpointDemand:
         now = dt_util.utcnow()
         on = self._wanted(now, status.firing, boiler)
         status.firing = on
-        value = (
-            night_flow(boiler, status.general, full_blast=status.full_blast) if on else 0.0
-        )
+        if not on:
+            value = 0.0
+        elif status.frost_only:
+            outside = float_state(hass, status.general.get("outside_temp_entity"))
+            value = fit_flow(frost_flow_setpoint(boiler, outside))
+        else:
+            value = night_flow(boiler, status.general, full_blast=status.full_blast)
         status.setpoint = value
         current = float_state(hass, entity_id)
         stale = (
@@ -925,6 +935,11 @@ class Drivers:
         ]
         status.full_blast = any(d.full_blast == DIRECTION_HEAT for d in decisions)
         status.general = config.get("general", {})
+        by_room = {d.room_id: d for d in decisions}
+        status.frost_only = bool(status.room_ids or status.valve_entities) and (
+            all(by_room[r].frost_wake for r in status.room_ids)
+            and all(at_standby(hass.states.get(v), standby) for v in status.valve_entities)
+        )
         flow = boiler.get("demand_strategy") == BOILER_DEMAND_FLOW_SETPOINT
         if not (status.enabled and boiler.get("flow_entity" if flow else "climate_entity")):
             return status
