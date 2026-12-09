@@ -231,11 +231,27 @@ async def test_a_schedule_switches_the_room_to_frost_protection_and_back(
     assert state.attributes["target_temp_low"] == 20
 
 
-async def test_a_schedule_leaves_a_room_switched_off_by_hand_off(hass: HomeAssistant) -> None:
+async def test_a_scheduled_temperature_turns_an_off_room_on(hass: HomeAssistant) -> None:
+    """Also when the schedule didn't switch it off (by hand earlier, or
+    before a restart): the next slot with a temperature turns it on."""
     entry = await _setup(hass)
     coordinator = entry.runtime_data.coordinator
-    await _hvac(hass, "off")  # by hand
+    await _hvac(hass, "off")  # by hand, long before the schedule change
     coordinator.schedule.room("bedroom").hold = None
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": SCHEDULED, "value": 20}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(THERMOSTAT).state == "heat"
+
+
+async def test_switched_off_by_hand_just_before_the_schedule_stays_off(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass)
+    await _hvac(hass, "heat")
+    await _hvac(hass, "off")  # by hand, within the window: holds
+    entry.runtime_data.coordinator.schedule.room("bedroom").last_change = None
     await hass.services.async_call(
         "number", "set_value", {"entity_id": SCHEDULED, "value": 20}, blocking=True
     )

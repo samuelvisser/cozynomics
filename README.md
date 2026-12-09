@@ -702,8 +702,9 @@ Changing the temperature of the preset a room is on moves the room along.
 
 A schedule can also switch a room off: **Scheduled preset** offers *Frost
 protection* and *Off* after the presets. The next scheduled temperature or
-preset turns the room back on, in the mode it had. A room someone switched
-off by hand stays off.
+preset turns the room back on, in the mode it had (or Heat), like any
+schedule change: a room switched off by hand just before it stays off
+through that block.
 
 **Changes by hand** (on the room's thermostat, or on one of its devices) hold
 until the next schedule change. A change made shortly before a schedule change
