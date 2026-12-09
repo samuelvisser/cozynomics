@@ -65,7 +65,7 @@ The architecture behind this, and the steps still to come, are in
 | Sidebar overview page: every room's setup and decision on one screen | ✅ 0.3.1 |
 | Sidebar page leads with cost: price gap, the coming day, the last 14 days | ✅ 0.4.0 |
 | Preferences on the sidebar page, previewed on the coming day's cost | ✅ 0.4.0 |
-| Away switch: everything off, boiler thermostat lowered, restored afterwards | ✅ 0.3.1 |
+| Pause schedules: by hand, or while flags such as Away are on | ✅ 0.20.0 |
 | Manual radiators: one set-and-leave setting, revised at most weekly | ✅ 0.4.0 |
 | Manual radiators know what they're set to (0 % = off: the room's other sources only) | ✅ 0.7.0 |
 | Costs after solar, past and coming day: the panels pay for the AC first, hour by hour | ✅ 0.9.0 |
@@ -145,7 +145,7 @@ the thermostat CozyNomics created for it, so the two act as one:
   the wall thermostat off leaves the room as it is; what that means for the
   device itself still holds (a Plugwise Emma switched off stops the boiler).
 - When the wall thermostat is the boiler's own thermostat, CozyNomics leaves
-  it alone while it holds it lowered (Away, heat source AC only).
+  it alone while it holds it lowered (heat source AC only).
 - If Home Assistant stops, the wall thermostat keeps the last setpoint. One
   that drives heat itself, like the Emma, keeps the room warm. At startup, a
   setpoint someone put on it meanwhile becomes the room's.
@@ -615,8 +615,8 @@ setpoint doesn't stop it; switching it off does.
 
 Both end at the next schedule change, like a change by hand: one set shortly
 before a schedule change (2 hours by default) lasts through the block after
-it. The room is then back on level 2 without full blast. Away and a restart
-also end them.
+it. The room is then back on level 2 without full blast. Switching the room
+off and a restart also end them.
 
 ### Electric space heaters
 
@@ -639,8 +639,8 @@ CozyNomics switches them on, heating to the room's target, and off again:
 - **Electric heaters only**, as the room's heat source.
 
 A heater switched on by hand is followed like any other device, and helps a
-device set by hand when switched on after it. Away, an open window or the
-room switching off turns heaters CozyNomics (or anyone) switched on back off.
+device set by hand when switched on after it. Heat source Boiler only, an
+open window or the room switching off turns heaters CozyNomics (or anyone) switched on back off.
 
 ### Manual radiators: set once, leave it
 
@@ -700,8 +700,7 @@ room in frost protection as off.
   **Frost protection heats up by** (2 °C, Defaults) above it with the
   cheapest source, then goes back to frost protection with its old setpoint.
   A valve sitting at that standby no longer fires the boiler by itself while
-  CozyNomics guards the room (it has a temperature, and Away is off); during
-  Away, the valves' own standby does.
+  CozyNomics guards the room (it has a temperature).
   While the boiler runs for another room anyway, a room in frost protection
   within **Frost protection joins the boiler within** (1 °C) of its frost
   protection temperature turns on too, on its radiators only, until it is
@@ -787,8 +786,8 @@ and heats to the room's target. The second one helps, in the mode you set it
 to: CozyNomics runs it from the moment you turn it on until the room reaches
 its target, and after that only when the room falls more than its comfort
 band short. Switch a helper off to drop it; switch the leading device off and
-the first helper leads. Away holds every schedule back; when it ends, each room takes what its
-schedule asks for at that moment.
+the first helper leads. Pausing schedules holds every schedule back; when the
+pause ends, each room takes what its schedule asks for at that moment.
 
 ### Full blast
 
@@ -807,7 +806,7 @@ A setpoint past the house's limits asks for all a room can get, now:
 The setpoint goes straight back to the limit, so from there the room carries
 on to it as normal. A room already past the "until" temperature doesn't go
 full blast; its setpoint just goes back. A new setpoint by hand, an open
-window, switching the room off or Away ends it. Full blast beats the house
+window or switching the room off ends it. Full blast beats the house
 heat source; the boiler guard still holds. It is a flag on the room's
 decision that CozyNomics uses elsewhere too: a room on full blast wins a
 shared outdoor unit. The room's Status sensor shows it as the `full_blast`
@@ -818,12 +817,12 @@ attribute (`heat` or `cool`). Set the limits to 35 and 10 to turn it off.
 `select.cozynomics_heat_source` picks which source may heat the house:
 **Auto** (each room chooses, as usual), **AC only** or **Boiler only**. Use
 it to compare real costs on test days, or while a boiler or an AC is broken.
-It beats each room's own mode and preset; Away still beats it, and changes
-by hand keep working.
+It beats each room's own mode and preset, and changes by hand keep working.
 
 * **AC only**: rooms heat with their AC, the boiler gets no demand, valves
   go to their idle state, and the boiler's own thermostat is lowered to
-  **Thermostat while away**, as with Away, and given back afterwards. Rooms
+  **Thermostat while AC only** (boiler settings, empty leaves it alone), so
+  its own room calling doesn't fire the boiler, and given back afterwards. Rooms
   without an AC get no heat.
 * **Boiler only**: rooms heat with their radiators, without the AC base, and
   every AC is held off. The boiler guard for manual radiators is set aside.
@@ -833,24 +832,32 @@ default), or whose chosen source is unavailable, goes back to choosing for
 itself until that changes; its status says why. The select's history is the
 record of which days ran on what.
 
-### Away
+### Pausing schedules
 
-`switch.cozynomics_away` stops all heating and cooling in one go, for
-leaving the house. Every room stops: its ACs go off and its radiator valves go
-to their idle state (frost standby, unless the room switches them off). The
-boiler's own thermostat goes down to **Thermostat while away** (boiler
-settings, empty leaves it alone), so a wall thermostat like a Plugwise Emma
-doesn't keep heating its own room. Switching Away off gives that thermostat
-back its setpoint and the rooms carry on. While away, every room thermostat
-shows Off (in HA and the Home app); each gets its own mode back when Away
-ends. Away survives a restart. Share it
-with HomeKit to have it in the Home app.
+`switch.cozynomics_pause_schedules` holds every schedule back. Schedules
+still write the rooms' scheduled temperatures, presets and off modes, but
+CozyNomics only remembers them: each room keeps the mode and target it has,
+so a room someone switched off stays off. When the pause ends, every room
+takes what its schedule asks for at that moment, as at a schedule change (a
+room the schedule wants warm comes back on), and changes by hand made in
+between end. Scheduled settings such as the AC fan aren't held back.
 
-Away beats every schedule and automation. Room targets set while away wait
-until it ends. An AC that something switches on goes back off at the next
-cycle, and CozyNomics doesn't follow it the way it follows a change by hand.
-If a schedule raises the boiler's thermostat, it goes back down, and that new
-setpoint is the one given back when Away ends.
+Switch it by hand, or name on/off entities under **Pause schedules while**
+(Defaults): an Away input_boolean, a holiday switch, a guest mode. While any
+of them is on the switch is on and can't be switched off; when the last one
+goes off, schedules resume, unless they were paused by hand as well (then
+they wait for the switch). A flag that turns unavailable, during a restart
+say, keeps the pause as it was. A pause by hand survives a restart. The
+switch's `paused_by` attribute lists the flags holding it.
+
+#### Away from home
+
+CozyNomics has no Away mode of its own: being away is a scene of the house.
+A scene that switches the room thermostats off stops every room in its own
+off mode (frost protection unless the room says otherwise), and a room that
+is off puts its linked wall thermostat at standby. Name the Away flag under
+**Pause schedules while** so no schedule switches a room back on meanwhile.
+Automations that shouldn't run while away check the same flag.
 
 With **Set the boiler's flow temperature**, switching the boiler's own
 thermostat off also keeps CozyNomics from using the boiler: rooms that need
@@ -1048,7 +1055,7 @@ tuning.py         the preferences tuned on the CozyNomics page
 full_blast.py     setpoints past the limits: heat or cool at full for a while
 guard.py          keeping the boiler off while a room with a manual radiator is warm
 manual_radiator.py the set-and-leave setting for each manual radiator
-away.py           the Away switch
+schedule_pause.py pausing schedules, by hand or by flags such as Away
 overview.py       the sidebar page: its websocket feed and registration
 panel/            the sidebar page itself (a plain web component)
 history.py        reads history: trusted data from the trusted-from date, backfill before it

@@ -510,7 +510,7 @@ class Drivers:
         *,
         hold_off: bool = False,
     ) -> BoilerStatus:
-        """Drive every device. `hold_off` (Away) switches off any AC that is
+        """Drive every device. `hold_off` (boiler only) switches off any AC that is
         on, also ones CozyNomics didn't turn on (a schedule or automation)."""
         await self._drive_ac(config, decisions, contexts, hold_off)
         await self._drive_heaters(decisions, contexts, hold_off)

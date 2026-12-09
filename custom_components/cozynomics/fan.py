@@ -9,8 +9,8 @@ way. On means the valve is open, the percentage is how far.
 Setting it is a change by hand, like setting the radiator's target: the
 radiator is held at that opening, whatever the room needs, until the
 schedule moves on (the next schedule change, or the one after it when it
-comes within the room's override window; schedule.py). Away and switching
-the room off end it; an open window pauses it. A percentage above the room's
+comes within the room's override window; schedule.py). Switching the room
+off ends it; an open window pauses it. A percentage above the room's
 maximum opening is honoured: the person asked for it. Off holds the radiator
 closed; on without a percentage opens it to the room's maximum. Preset
 "auto" gives the radiator back to CozyNomics straight away.

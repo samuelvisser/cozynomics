@@ -1023,42 +1023,13 @@ async def test_range_heats_below_and_cools_above(hass: HomeAssistant, services: 
     assert services.to("climate.set_hvac_mode", AC)[-1]["hvac_mode"] == "cool"
 
 
-# -- Away and the boiler's own thermostat -----------------------------------------------
+# -- The boiler's own thermostat ---------------------------------------------------------
 
 
-async def test_away_stops_every_room_and_lowers_the_emma(
-    hass: HomeAssistant, services: Services
-) -> None:
+async def test_ac_only_lowers_a_range_only_emma(hass: HomeAssistant, services: Services) -> None:
+    """The Zigbee2MQTT Emma only takes a range: AC only moves its heating edge."""
     coordinator = await _hybrid_room(
-        hass, boiler=_emma_boiler(valve_control="position", away_setpoint=12)
-    )
-    _emma(hass, own=20.0, target=19)
-    await _run(hass, coordinator)
-    assert coordinator.room_decisions["room"].source == "ac"
-    services.clear()
-    _ac(hass, mode="heat")
-
-    previous = await coordinator.async_set_away(True)
-    await hass.async_block_till_done()
-
-    assert previous == 19
-    assert coordinator.room_decisions["room"].source is None
-    assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 12.0}]
-    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
-
-    services.clear()
-    _emma(hass, own=20.0, target=12)  # the Emma took the away setpoint
-    await coordinator.async_set_away(False, previous)
-    await hass.async_block_till_done()
-    # Given back first; then the room's radiator base raises it as usual.
-    assert services.to("climate.set_temperature", EMMA)[0] == {"entity_id": EMMA, "temperature": 19.0}
-    assert coordinator.room_decisions["room"].source == "ac"
-
-
-async def test_away_lowers_a_range_only_emma(hass: HomeAssistant, services: Services) -> None:
-    """The Zigbee2MQTT Emma only takes a range: Away moves its heating edge."""
-    coordinator = await _hybrid_room(
-        hass, boiler=_emma_boiler(valve_control="position", away_setpoint=12)
+        hass, boiler=_emma_boiler(valve_control="position", lowered_setpoint=12)
     )
     hass.states.async_set(
         EMMA,
@@ -1076,48 +1047,39 @@ async def test_away_lowers_a_range_only_emma(hass: HomeAssistant, services: Serv
     await _run(hass, coordinator)
     services.clear()
 
-    previous = await coordinator.async_set_away(True)
+    await coordinator.async_set_heat_source("ac_only")
     await hass.async_block_till_done()
 
-    assert previous == 19
+    assert coordinator.thermostat_restore == 19
     assert services.to("climate.set_temperature", EMMA) == [
         {"entity_id": EMMA, "target_temp_low": 12.0, "target_temp_high": 26.0}
     ]
-    assert coordinator.room_decisions["room"].source is None
 
 
-async def test_away_beats_schedules_and_automations(
+async def test_ac_only_keeps_the_emma_lowered_and_gives_back_its_last_setpoint(
     hass: HomeAssistant, services: Services
 ) -> None:
-    """While away, a schedule that raises the Emma, turns an AC on or sets
-    a room's target changes nothing; the Emma's new setpoint is the one
-    given back when Away ends."""
+    """While AC only holds the Emma lowered, something raising it (its own
+    schedule) is undone, and that setpoint is the one given back."""
     coordinator = await _hybrid_room(
-        hass, boiler=_emma_boiler(valve_control="position", away_setpoint=12)
+        hass, boiler=_emma_boiler(valve_control="position", lowered_setpoint=12)
     )
     _emma(hass, own=20.0, target=19)
     await _run(hass, coordinator)
-    await coordinator.async_set_away(True)
+    await coordinator.async_set_heat_source("ac_only")
     _emma(hass, own=20.0, target=12)
     await hass.async_block_till_done()
     services.clear()
 
-    # A schedule: the Emma up to 20, the AC on, the room's target to 23.
     _emma(hass, own=20.0, target=20)
-    _ac(hass, mode="heat", target=23)
-    _thermostat(hass, 23)
     await hass.async_block_till_done()
     await _run(hass, coordinator)
-
-    assert coordinator.overrides == {}
-    assert coordinator.room_decisions["room"].source is None
     assert services.to("climate.set_temperature", EMMA) == [{"entity_id": EMMA, "temperature": 12.0}]
-    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
-    assert coordinator.away_restore == 20
+    assert coordinator.thermostat_restore == 20
 
     services.clear()
     _emma(hass, own=20.0, target=12)
-    await coordinator.async_set_away(False)
+    await coordinator.async_set_heat_source("auto")
     await hass.async_block_till_done()
     assert services.to("climate.set_temperature", EMMA)[0] == {"entity_id": EMMA, "temperature": 20.0}
 
@@ -1148,7 +1110,7 @@ async def test_ac_only_heats_with_the_ac_and_lowers_the_emma(
     hass: HomeAssistant, services: Services
 ) -> None:
     coordinator = await _hybrid_room(
-        hass, boiler=_emma_boiler(valve_control="position", away_setpoint=12)
+        hass, boiler=_emma_boiler(valve_control="position", lowered_setpoint=12)
     )
     _emma(hass, own=20.0, target=19)
     await _run(hass, coordinator)
@@ -1191,14 +1153,6 @@ async def test_a_cold_room_sets_the_house_heat_source_aside(
     assert "set aside" in decision.note
 
 
-async def test_away_beats_the_house_heat_source(hass: HomeAssistant, services: Services) -> None:
-    coordinator = await _hybrid_room(hass)
-    await coordinator.async_set_heat_source("boiler_only")
-    await coordinator.async_set_away(True)
-    await hass.async_block_till_done()
-    assert coordinator.room_decisions["room"].source is None
-
-
 async def test_manual_radiator_rooms_work_with_every_house_heat_source(
     hass: HomeAssistant, services: Services
 ) -> None:
@@ -1223,10 +1177,6 @@ async def test_manual_radiator_rooms_work_with_every_house_heat_source(
     await coordinator.async_set_heat_source("ac_only")
     await hass.async_block_till_done()
     assert coordinator.room_decisions["room"].source == "ac"
-
-    await coordinator.async_set_away(True)
-    await hass.async_block_till_done()
-    assert coordinator.room_decisions["room"].source is None
 
 
 # -- Radiator coasting -------------------------------------------------------------

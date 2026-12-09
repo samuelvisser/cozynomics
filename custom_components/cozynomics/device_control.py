@@ -164,7 +164,7 @@ class CozyNomicsDeviceControl(ClimateEntity):
         coordinator = self._coordinator
         assert coordinator is not None
         decision = coordinator.room_decisions.get(self._room_id)
-        room_off = coordinator.away or (decision is not None and decision.mode == MODE_OFF)
+        room_off = decision is not None and decision.mode == MODE_OFF
         off = state.state == HVACMode.OFF or room_off
         self._attr_hvac_modes = [HVACMode.OFF, HVACMode.HEAT]
         self._attr_hvac_mode = HVACMode.OFF if off else HVACMode.HEAT

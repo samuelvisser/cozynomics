@@ -157,6 +157,7 @@ GENERAL_FIELDS: tuple[Field, ...] = (
             "full_blast_cool_until",
         )
     ),
+    Field("schedule_pause_entities", entity(FLAG_DOMAINS, multiple=True), section="defaults"),
     Field("default_window_open_delay", number(0, 3600, 5, "s"), section="windows",
           default=DEFAULT_GENERAL["default_window_open_delay"]),
     Field("default_window_close_delay", number(0, 3600, 5, "s"), section="windows",
@@ -238,7 +239,7 @@ BOILER_FIELDS: tuple[Field, ...] = (
     Field("flow_refresh_seconds", number(30, 3600, 30, "s"), section="demand", required=True,
           default=DEFAULT_BOILER["flow_refresh_seconds"]),
     Field("boiler_off_above", number(10, 30, 0.5, "°C"), section="demand"),
-    Field("away_setpoint", number(5, 25, 0.5, "°C"), section="demand"),
+    Field("lowered_setpoint", number(5, 25, 0.5, "°C"), section="demand"),
     Field("flame_entity", entity("binary_sensor"), section="telemetry"),
     Field("water_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
     Field("return_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),

@@ -13,8 +13,9 @@ CozyNomics knows a schedule from a person:
 A change by hand holds until the next schedule change. One made shortly
 before a schedule change (within the override window, 2 hours by default,
 per room in its settings) also holds through that next block and ends at
-the change after it. Away (away.py) holds every schedule back: the latest
-scheduled target of each room applies when Away ends.
+the change after it. Pausing schedules (schedule_pause.py) holds every
+schedule back: the latest scheduled target of each room applies when the
+pause ends.
 
 Several values written at one schedule change (heating and cooling) count as
 one change: arrivals within `SAME_CHANGE` of each other share one decision.
@@ -72,7 +73,7 @@ class RoomSchedule:
     # Temporary states (an auto level, full blast) by name, ending at a
     # schedule change like a change by hand.
     temporary: dict[str, ManualHold] = field(default_factory=dict)
-    # An off mode the schedule picked during Away, applied when Away ends
+    # An off mode the schedule picked during a pause, applied when it ends
     # (room_mode.py); None once the schedule asked for temperatures again.
     off: str | None = None
     # The mode the schedule switched the room off from: a later scheduled
@@ -188,7 +189,7 @@ class ScheduleHolds:
         return state.last_applied
 
     def release_all(self) -> dict[str, dict[str, float]]:
-        """Every change by hand ends (Away ended): what each room's schedule
+        """Every change by hand ends (a pause ended): what each room's schedule
         asks for now."""
         for state in self._rooms.values():
             state.hold = None

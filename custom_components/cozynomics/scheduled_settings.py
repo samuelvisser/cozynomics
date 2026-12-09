@@ -18,7 +18,7 @@ applies. A change counts as one by hand when the device's value moves while
 it runs, other than by CozyNomics. These writes are independent of the
 temperature schedule: a slot that only sets the fan doesn't end a
 temperature set by hand, and a temperature change doesn't end a fan set by
-hand. Away doesn't hold them back.
+hand. Pausing schedules (schedule_pause.py) doesn't hold them back.
 
 Adding a setting means adding a `ScheduledSetting` to `SETTINGS`: which of
 the room's devices it applies to, the values they offer, and how to set and
