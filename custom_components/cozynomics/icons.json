@@ -8,6 +8,9 @@
           "2 normal": "mdi:speedometer-medium",
           "3 fast": "mdi:speedometer"
         }
+      },
+      "scheduled_auto_level": {
+        "default": "mdi:speedometer-medium"
       }
     },
     "climate": {

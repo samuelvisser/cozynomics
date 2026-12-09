@@ -27,13 +27,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
 from .channels import CHANNELS
-from .night import parse_time
-from .room_mode import room_off_mode
 from .const import (
-    RADIATOR_HISTORIES,
-    RADIATOR_HISTORY_UNKNOWN,
-    VALVE_IDLE_MODES,
-    VALVE_IDLE_STANDBY,
     BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
     DEFAULT_BOILER,
@@ -43,8 +37,10 @@ from .const import (
     OPT_BOILER,
     OPT_GENERAL,
     PRICE_SOURCES,
-    ROOM_VALVE_OVERRIDES,
+    RADIATOR_HISTORIES,
+    RADIATOR_HISTORY_UNKNOWN,
     ROOM_MODES,
+    ROOM_VALVE_OVERRIDES,
     SOURCE_ENERGY,
     SOURCE_MANUAL,
     SUBENTRY_COMPRESSOR_GROUP,
@@ -52,8 +48,11 @@ from .const import (
     THERMOSTAT_SOURCE_VIRTUAL,
     THERMOSTAT_SOURCES,
     VALVE_CONTROLS,
+    VALVE_IDLE_MODES,
+    VALVE_IDLE_STANDBY,
     virtual_thermostat_entity_id,
 )
+from .room_mode import room_off_mode
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,6 +79,16 @@ def as_entity_list(value: Any) -> list[str]:
         if (entity := as_entity(item)) and entity not in out:
             out.append(entity)
     return out
+
+
+def _occupancy_entity(raw: dict[str, Any]) -> str | None:
+    """The room's occupancy entity. Before 0.21 a room listed its sensors
+    and CozyNomics combined them; a list of exactly one still reads as that
+    entity, a longer one needs a group made in Home Assistant."""
+    if entity := as_entity(raw.get("occupancy_entity")):
+        return entity
+    legacy = as_entity_list(raw.get("occupancy_entities"))
+    return legacy[0] if len(legacy) == 1 else None
 
 
 def as_float(value: Any, fallback: float | None = None) -> float | None:
@@ -188,24 +197,16 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         else list(DEFAULT_GENERAL["schedule_presets"])
     )
     general["schedule_pause_entities"] = as_entity_list(raw.get("schedule_pause_entities"))
-    general["notify_services"] = list(
-        dict.fromkeys(
-            s.strip() for s in raw.get("notify_services") or [] if str(s).strip()
-        )
-    )
     general["night_quiet_ac"] = bool(raw.get("night_quiet_ac", DEFAULT_GENERAL["night_quiet_ac"]))
     general["night_quiet_ac_margin"] = as_float(
         raw.get("night_quiet_ac_margin"), DEFAULT_GENERAL["night_quiet_ac_margin"]
     )
+    general["night_entity"] = as_entity(raw.get("night_entity"))
     for key in (
-        "default_occupancy_empty_minutes",
         "default_occupancy_setback_heat",
         "default_occupancy_setback_cool",
     ):
         general[key] = as_float(raw.get(key), DEFAULT_GENERAL[key])
-    for key in ("night_start", "night_end", "occupancy_start", "occupancy_end"):
-        parsed = parse_time(raw.get(key)) if raw.get(key) is not None else parse_time(DEFAULT_GENERAL[key])
-        general[key] = parsed.isoformat() if parsed else None
     general["data_trusted_from"] = as_date(raw.get("data_trusted_from"))
     general["learning_days"] = as_int(raw.get("learning_days"), DEFAULT_GENERAL["learning_days"])
     # Starting estimates per heat channel (channels.py); None: the textbook.
@@ -358,9 +359,9 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "window_open_delay": as_float(raw.get("window_open_delay")),
         "window_close_delay": as_float(raw.get("window_close_delay")),
         "window_drop_detection": bool(raw.get("window_drop_detection", False)),
-        # Occupancy sensors (occupancy.py); the rest None follows the house.
-        "occupancy_entities": as_entity_list(raw.get("occupancy_entities")),
-        "occupancy_empty_minutes": as_float(raw.get("occupancy_empty_minutes")),
+        # On while someone is in the room (occupancy.py); the setbacks None
+        # follow the house.
+        "occupancy_entity": _occupancy_entity(raw),
         "occupancy_setback_heat": as_float(raw.get("occupancy_setback_heat")),
         "occupancy_setback_cool": as_float(raw.get("occupancy_setback_cool")),
         # Sensors that say hot water is warming the room (a shower detected

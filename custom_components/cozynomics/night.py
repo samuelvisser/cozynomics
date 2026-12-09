@@ -1,58 +1,32 @@
-"""The house's night: one period, set in the general options, that anything
-can follow (the radiators' water temperature first).
+"""The house's night: one on/off entity, set in the general options
+(`night_entity`), that anything can follow (the radiators' water temperature
+first).
 
-Night runs from `night_start` to `night_end` in local time and may cross
-midnight (23:00 to 08:00). Equal times mean no night.
+It is night while that entity is on. Make it in Home Assistant: a Schedule
+helper with the night's hours (different per weekday if you like), or a
+toggle an automation sets. No entity, or no reading from it, means day.
 """
 
 from __future__ import annotations
 
-from datetime import datetime, time
 from typing import Any
 
-from homeassistant.util import dt as dt_util
+from homeassistant.core import HomeAssistant
+
+from .flags import flag
 
 
-def parse_time(value: Any) -> time | None:
-    """"23:00", "23:00:00" or a `time`; None when unreadable."""
-    if isinstance(value, time):
-        return value
-    if not value:
-        return None
-    try:
-        return time.fromisoformat(str(value))
-    except ValueError:
-        return None
-
-
-def in_period(
-    start: Any, end: Any, now: datetime | None = None, *, whole_day_when_equal: bool = False
-) -> bool:
-    """Whether local time `now` falls from `start` to `end` (may cross
-    midnight). Equal times mean never, or always with `whole_day_when_equal`;
-    an unreadable time means never."""
-    first, last = parse_time(start), parse_time(end)
-    if first is None or last is None:
-        return False
-    if first == last:
-        return whole_day_when_equal
-    moment = dt_util.as_local(now or dt_util.now()).time()
-    if first < last:
-        return first <= moment < last
-    return moment >= first or moment < last
-
-
-def is_night(general: dict[str, Any], now: datetime | None = None) -> bool:
-    return in_period(general.get("night_start"), general.get("night_end"), now)
+def is_night(hass: HomeAssistant, general: dict[str, Any]) -> bool:
+    return flag(hass, general.get("night_entity")) is True
 
 
 def quiet_ac_waits(
     general: dict[str, Any],
     *,
+    night: bool,
     short: float,
     current: float,
     other_source: bool,
-    now: datetime | None = None,
 ) -> bool:
     """Quiet nights: whether a room's AC should leave heating to the other
     sources, or wait, so the outdoor unit stays quiet. Not a hard rule: a
@@ -60,7 +34,7 @@ def quiet_ac_waits(
     AC, and so does a room with nothing else to heat it that is below the
     house's `heat_source_floor`. Only automatic heating is quieted: an AC
     set by hand, full blast and cooling aren't."""
-    if not general.get("night_quiet_ac") or not is_night(general, now):
+    if not general.get("night_quiet_ac") or not night:
         return False
     margin = general.get("night_quiet_ac_margin")
     if margin is not None and short >= margin:
@@ -69,24 +43,20 @@ def quiet_ac_waits(
     return other_source or floor is None or current >= floor
 
 
-def valve_settings(
-    valves: dict[str, Any], general: dict[str, Any], now: datetime | None = None
-) -> dict[str, Any]:
+def valve_settings(valves: dict[str, Any], *, night: bool) -> dict[str, Any]:
     """A room's valve settings (boiler settings with the room's own laid
     over them) as they hold now: at night, the night's largest opening
     where one is set."""
-    night = valves.get("valve_max_opening_night")
-    if night is None or not is_night(general, now):
+    largest = valves.get("valve_max_opening_night")
+    if largest is None or not night:
         return valves
-    return {**valves, "valve_max_opening": night}
+    return {**valves, "valve_max_opening": largest}
 
 
-def flow_setpoint(
-    boiler: dict[str, Any], general: dict[str, Any], *, full_blast: bool, now: datetime | None = None
-) -> float:
+def flow_setpoint(boiler: dict[str, Any], *, night: bool, full_blast: bool) -> float:
     """The water temperature to ask for: the night one at night (cooler
     radiators to sleep next to), the day one otherwise and on full blast."""
-    night = boiler.get("night_flow_setpoint")
-    if night is not None and not full_blast and is_night(general, now):
-        return float(night)
+    cooler = boiler.get("night_flow_setpoint")
+    if cooler is not None and not full_blast and night:
+        return float(cooler)
     return float(boiler["flow_setpoint"])

@@ -53,6 +53,7 @@ The architecture behind this, and the steps still to come, are in
 | Electric space heaters (smart, or on a smart plug), used when cheapest or needed | ✅ 0.4.0 |
 | Auto level 1/2/3 and a Full blast switch per room, reset by the schedule | ✅ 0.4.0 |
 | Auto level on the room thermostat itself (its fan modes), for dashboard tiles | ✅ 0.17.0 |
+| Schedule slots set the auto level; settings set by hand hold through the override window | ✅ 0.21.0 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
@@ -428,8 +429,9 @@ measured once there is enough data (see *What heat really costs*). A room's
 Reasoning says which base it got and why. Valves that can't take a position
 are set 1 °C under the target instead. For AC only, set the room's mode.
 
-**Night** (general settings: night from 23:00 to 08:00 by default) gives the
-radiators cooler water: with the flow temperature strategy, the boiler is
+**Night** (general settings, Night: an on/off entity that is on at night,
+such as a Schedule helper with the night's hours; none means no night) gives
+the radiators cooler water: with the flow temperature strategy, the boiler is
 asked for the **night flow temperature** (boiler settings, 40 °C by default)
 instead of the day one, so a radiator next to a bed doesn't get too hot to
 touch. Full blast still gets the day temperature.
@@ -441,16 +443,17 @@ falls 2 °C (settable) below its target still gets its AC, and so does a room
 with nothing else to heat it once it drops below the heat source floor. An
 AC turned on by hand, full blast and cooling are never quieted.
 
-**Empty rooms** (room devices: **Occupancy sensors**): list a room's
-presence, motion or occupancy sensors (several are combined: anyone seen by
-any of them counts). Once all of them have been clear for 20 minutes
-(settable), during the occupancy hours (general settings, Empty rooms,
-09:00 to 21:00 by default), the room is only heated to 17 °C and only cooled
-above 28 °C (house defaults, rooms can set their own). The moment someone is
-seen, the room's own targets apply again. This changes nothing on the room's
-thermostat or schedule, so it never counts as a hand change; a hand change
-on a device still wins. Unavailable sensors are left out, and a room whose
-sensors all are unavailable counts as occupied.
+**Empty rooms** (room devices: **Occupancy**): pick one on/off entity that
+is on while someone is in the room. Make it in Home Assistant, where all the
+"when is a room empty" choices live: a group of the room's presence and
+motion sensors, or a template binary sensor with a delay before it turns
+off (say 20 minutes) and the hours it should count (presence sensing is
+weakest while someone sleeps). While it is off, the room is only heated to
+17 °C and only cooled above 28 °C (house defaults, rooms can set their own).
+The moment it is on again, the room's own targets apply. This changes
+nothing on the room's thermostat or schedule, so it never counts as a hand
+change; a hand change on a device still wins. An entity that is unavailable
+or unknown counts as occupied.
 
 **Largest opening** (`valve_max_opening`, boiler settings, rooms can set
 their own) caps how far a room's valves open in normal use, for a radiator
@@ -584,7 +587,8 @@ attribute says why the boiler is held off.
 ### Auto level and the Full blast switch
 
 Like a car's climate control, each room has two controls beside its setpoint.
-Both are temporary.
+Both are temporary. A schedule can set the level too (**Scheduled auto
+level**, see Schedules); until one does, a room is on 2.
 
 **Auto level** (`select.cozynomics_<room>_auto_level`): how hard the room's
 noisy sources, the AC and electric heaters, work toward the setpoint. A room
@@ -671,13 +675,13 @@ A week needs at least a day with the room switched on to count; otherwise it
 runs on. The advice never goes below 25 % by itself, so the radiator keeps
 the room frost-safe; only you can set it lower (off). Advice you don't follow
 is withdrawn once a week shows the setting the radiator is at works. Each change shows once as a notification (replacing the last one
-for that room) and as a `cozynomics_radiator_advice` event. The sensor's
+for that room), as a `cozynomics_radiator_advice` event with the advice, and
+as a `cozynomics_alert` event (see Alerts below). The sensor's
 attributes say why, since when, and when the next review is.
 
 **Emergency.** If a room stays more than 2 °C below its target for 3 hours
 while asking for heat, CozyNomics raises the advice a step straight away and
-also pushes it to the **Emergency notifications** services in the house
-settings (such as `notify.mobile_app_your_phone`). This shows at most once
+sends it as an urgent alert (see Alerts below). This shows at most once
 every 3 days per room.
 
 ### Room modes and frost protection
@@ -709,8 +713,8 @@ room in frost protection as off.
   frost heating not keeping up, it goes full blast: every heat source, the
   boiler at its normal water temperature, until it is back at 7 °C. Every
   other room in frost protection below 7 °C joins that emergency until it
-  is back at 7 °C too. The room that started it sends a critical alert to the
-  **Emergency notifications** services (house settings).
+  is back at 7 °C too. The room that started it sends an urgent alert (see
+  Alerts below).
   While frost protection is all that needs the boiler, the boiler gets cool
   water: the **frost protection flow temperature** (35 °C), rising to the
   **hard frost** one (45 °C) as the outside goes from 0 to −10 °C. That is
@@ -751,14 +755,23 @@ So far:
 - **Scheduled AC fan** (`..._scheduled_ac_fan_mode`, rooms with an AC): the
   fan speeds the room's ACs offer (Auto, Quiet, ...). A night slot can pick
   Quiet and a day slot Auto.
+- **Scheduled auto level** (`..._scheduled_auto_level`, rooms with an AC or
+  a heater): the room's level (1 gentle, 2 normal, 3 fast; see Auto level).
+  A level set by hand goes back to this one, not to 2.
 
 A scheduled setting reaches the room's devices once, when the schedule writes
 it. A device that is offline, or (for the AC fan) switched off, gets it as
 soon as it runs; the entity's `waiting_for` attribute lists those. After
-that the device is yours: change the fan by hand and it stays that way until
-the schedule sets it again. A slot that only sets such a setting is not a
-schedule change for the temperatures: it doesn't end a temperature set by
-hand. New settings are added in `scheduled_settings.py`.
+that the device is yours: change the fan by hand (remote, app, dashboard)
+and it stays that way until the schedule sets it again, and through that
+write too if you changed it within the override window before it (the same
+rule as for temperatures, below): the write after that applies. The entity's
+`held_by_hand` attribute shows when that is the case. A change counts as by
+hand when the device's value moves while it runs, other than by CozyNomics.
+Each setting has its own hold: a slot that only sets the fan doesn't end a
+temperature set by hand, and a temperature slot doesn't end a fan set by
+hand. A level set by hand ends at either, as before. New settings are added
+in `scheduled_settings.py`.
 
 **Changes by hand** (on the room's thermostat, or on one of its devices) hold
 until the next schedule change. A change made shortly before a schedule change
@@ -1106,6 +1119,35 @@ actions:
   - action: notify.notify
     data:
       message: "{{ trigger.event.data.room_name }}: {{ trigger.event.data.reason }}"
+```
+
+### Alerts
+
+When something needs a person, CozyNomics shows a notification in Home
+Assistant and fires a `cozynomics_alert` event. It doesn't send pushes
+itself: who hears an alert, on which phone and how loud, is up to an
+automation, next to the rest of the house's notifications. The event data:
+`kind` (`frost_emergency`, `radiator_advice`), `urgent` (a person is needed
+now), `room_id`, `room_name`, `title` and `message`.
+
+Example: urgent alerts as a critical push (plays even on silent):
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: cozynomics_alert
+    event_data:
+      urgent: true
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      title: "{{ trigger.event.data.title }}"
+      message: "{{ trigger.event.data.message }}"
+      data:
+        push:
+          sound: {name: default, critical: 1, volume: 1.0}
+        ttl: 0
+        priority: high
 ```
 
 ---

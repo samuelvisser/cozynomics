@@ -80,7 +80,7 @@ from .cost import (
 from .heat_yield import HeatYield, async_measure, heat_inputs, prior_yield
 from .meters import RoomMeters
 from .history import TrustPolicy
-from .night import quiet_ac_waits, valve_settings
+from .night import is_night, quiet_ac_waits, valve_settings
 from .projection import Forecast, async_forecast
 from .forecast_record import SOURCE_WEATHER, VAR_CLOUD, ExpectedWeather, ForecastSeries, async_open_meteo, forecast_series
 from .solar import SolarOutlook, async_solar
@@ -93,7 +93,7 @@ from .overrides import KIND_AC, KIND_HEATER, KIND_VALVE, OWN_COMMANDS, ManualOve
 from .valves import find_position_control
 from .liveness import DATA_CHECK_INS, CheckIns, describe_silence
 from .roomtemp import quiet_sources, room_current, room_max_age, room_sources
-from .emergency import send_emergency
+from .alerts import KIND_FROST_EMERGENCY, send_alert
 from .room_mode import (
     FROST_GUARDED_MODES,
     OFF_ROOM_MODES,
@@ -363,8 +363,10 @@ class CozyNomicsCoordinator:
         self._can_use_boiler = False
         # Rooms on full blast (full_blast.py).
         self.full_blasts: dict[str, FullBlast] = {}
-        # Rooms not on auto level 2 (auto_level.py).
+        # Auto levels set by hand (auto_level.py), temporary like a target
+        # set by hand; and the levels the schedule set. Neither: level 2.
         self.auto_levels: dict[str, int] = {}
+        self.scheduled_levels: dict[str, int] = {}
         # Other room settings the schedule set, such as the AC fan
         # (scheduled_settings.py), and the devices still to get them.
         self.scheduled_settings = ScheduledSettings()
@@ -426,7 +428,8 @@ class CozyNomicsCoordinator:
         config = self._config.data
         return max_opening(
             valve_settings(
-                with_room_overrides(config.get("boiler", {}), room), config.get("general", {})
+                with_room_overrides(config.get("boiler", {}), room),
+                night=is_night(self._hass, config.get("general", {})),
             )
         )
 
@@ -1111,9 +1114,12 @@ class CozyNomicsCoordinator:
         if cause:
             room = self._room(room_id) or {}
             name = room.get("name", room_id)
-            send_emergency(
+            send_alert(
                 self._hass,
-                self._config.data.get("general", {}).get("notify_services") or [],
+                KIND_FROST_EMERGENCY,
+                urgent=True,
+                room_id=room_id,
+                room_name=name,
                 title=f"Frost emergency: {name}",
                 message=(
                     f"{name} dropped to {current:.1f} °C in frost protection: its frost "
@@ -1163,15 +1169,40 @@ class CozyNomicsCoordinator:
 
     # -- Auto level and the Full blast switch ------------------------------------
 
+    def room_level(self, room_id: str) -> int:
+        """The room's auto level now: one set by hand, else the schedule's,
+        else 2."""
+        return self.auto_levels.get(
+            room_id, self.scheduled_levels.get(room_id, DEFAULT_LEVEL)
+        )
+
     async def async_set_auto_level(self, room_id: str, value: int) -> None:
-        """The room's auto level (auto_level.py); 1 and 3 are temporary."""
-        if value == DEFAULT_LEVEL:
+        """A person set the room's auto level (auto_level.py). Another level
+        than the schedule's is temporary: it ends at a schedule change."""
+        if value == self.scheduled_levels.get(room_id, DEFAULT_LEVEL):
             self.auto_levels.pop(room_id, None)
             self.schedule.clear_temporary(room_id, TEMP_AUTO_LEVEL)
         else:
             self.auto_levels[room_id] = value
             self.schedule.set_temporary(room_id, TEMP_AUTO_LEVEL, dt_util.utcnow())
         await self.async_run_once()
+
+    async def async_scheduled_auto_level(self, room_id: str, value: int) -> None:
+        """A schedule set the room's auto level. A level set by hand within
+        the override window before it holds through it (schedule.py)."""
+        room = self._room(room_id)
+        if room is None:
+            return
+        self.scheduled_levels[room_id] = value
+        self.schedule.temporary_scheduled(
+            room_id, TEMP_AUTO_LEVEL, dt_util.utcnow(), self._override_window(room)
+        )
+        self._end_temporaries()
+        await self.async_run_once()
+
+    def restore_scheduled_level(self, room_id: str, value: int) -> None:
+        """The level the schedule set before a restart."""
+        self.scheduled_levels.setdefault(room_id, value)
 
     async def async_set_full_blast(self, room_id: str, on: bool) -> None:
         """The room's Full blast switch: all it can get, until it is within
@@ -1228,7 +1259,9 @@ class CozyNomicsCoordinator:
         room = self._room(room_id)
         if room is None:
             return
-        self.scheduled_settings.schedule(self._config.data, room, key, value)
+        self.scheduled_settings.schedule(
+            self._config.data, room, key, value, dt_util.utcnow(), self._override_window(room)
+        )
         await self.async_run_once()
 
     async def async_preset_changed(self, room_id: str, preset: str) -> None:
@@ -1375,16 +1408,14 @@ class CozyNomicsCoordinator:
         )
         self.boiler_status.guard = self.boiler_guard
         try:
+            now = dt_util.utcnow()
+            self.scheduled_settings.observe(self._hass, config, now)
             await self.scheduled_settings.async_apply(
-                self._hass, config, OWN_COMMANDS.context()
+                self._hass, config, OWN_COMMANDS.context(), now
             )
         except Exception:  # a fan setting must never stop heating
             _LOGGER.exception("Applying scheduled room settings failed")
-        self.radiator_advice.update(
-            decisions,
-            self.boiler_status.firing,
-            notify_services=config.get("general", {}).get("notify_services") or [],
-        )
+        self.radiator_advice.update(decisions, self.boiler_status.firing)
         try:
             self.meters.update(
                 config,
@@ -1603,7 +1634,7 @@ class CozyNomicsCoordinator:
             )
             decisions.append(decision)
             decision.schedule_hold = self.schedule.describe(room_id)
-            decision.auto_level = self.auto_levels.get(room_id, DEFAULT_LEVEL)
+            decision.auto_level = self.room_level(room_id)
             eagerness = auto_level(decision.auto_level)
 
             if mode == MODE_OFF and house == HEAT_SOURCE_AUTO:
@@ -1875,6 +1906,7 @@ class CozyNomicsCoordinator:
                     )
                     quiet = ac_ok and quiet_ac_waits(
                         general,
+                        night=is_night(hass, general),
                         short=low - current,
                         current=current,
                         other_source=has_radiator or has_heater,
@@ -1900,7 +1932,8 @@ class CozyNomicsCoordinator:
                             self._min_opening(room),
                         ),
                         valve_settings(
-                            with_room_overrides(config.get("boiler", {}), room), general
+                            with_room_overrides(config.get("boiler", {}), room),
+                            night=is_night(hass, general),
                         ),
                     )  # no radiator base for comfort in frost protection
                     candidates = [

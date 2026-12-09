@@ -5,11 +5,9 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta, timezone
 
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import (
-    async_capture_events,
-    async_mock_service,
-)
+from pytest_homeassistant_custom_component.common import async_capture_events
 
+from custom_components.cozynomics.alerts import EVENT_ALERT
 from custom_components.cozynomics.decision import RoomDecision
 from custom_components.cozynomics.manual_radiator import (
     ADVICE_START,
@@ -86,20 +84,25 @@ async def test_often_cold_steps_up(hass: HomeAssistant) -> None:
     assert "below its target" in advisor.rooms["living"].reason
 
 
-async def test_emergency_pushes_rarely(hass: HomeAssistant) -> None:
-    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+def _urgent(events: list) -> list:
+    return [e for e in events if e.data["urgent"]]
+
+
+async def test_emergency_alerts_rarely(hass: HomeAssistant) -> None:
+    events = async_capture_events(hass, EVENT_ALERT)
     advisor = RadiatorAdvisor(hass)
     cold = _room(17.5, heat=True, source="ac")
-    end = _run(advisor, T0, 2.5, cold, notify_services=["notify.mobile_app_phone"])
+    end = _run(advisor, T0, 2.5, cold)
     assert advisor.rooms["living"].setting == 50  # not yet: not for long enough
-    end = _run(advisor, end, 1, cold, notify_services=["notify.mobile_app_phone"])
+    end = _run(advisor, end, 1, cold)
     await hass.async_block_till_done()
     assert advisor.rooms["living"].setting == 75
-    assert len(calls) == 1 and "further, to 75%" in calls[0].data["message"]
+    assert len(_urgent(events)) == 1 and "further, to 75%" in _urgent(events)[0].data["message"]
+    assert _urgent(events)[0].data["urgent"] and _urgent(events)[0].data["kind"] == "radiator_advice"
     # Still cold the next day: no new message yet.
-    _run(advisor, end, 24, cold, notify_services=["notify.mobile_app_phone"])
+    _run(advisor, end, 24, cold)
     await hass.async_block_till_done()
-    assert len(calls) == 1
+    assert len(_urgent(events)) == 1
 
 
 async def test_restored_after_a_restart(hass: HomeAssistant, hass_storage) -> None:
@@ -179,15 +182,15 @@ async def test_set_by_hand_becomes_the_advice(hass: HomeAssistant) -> None:
 
 
 async def test_an_off_radiator_still_gets_the_emergency(hass: HomeAssistant) -> None:
-    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+    events = async_capture_events(hass, EVENT_ALERT)
     advisor = RadiatorAdvisor(hass)
     advisor.set_current("living", 0, T0)
     cold = _room(17.5, heat=True, source="ac")
-    _run(advisor, T0, 3.5, cold, notify_services=["notify.mobile_app_phone"])
+    _run(advisor, T0, 3.5, cold)
     await hass.async_block_till_done()
     advice = advisor.rooms["living"]
     assert advice.setting == 25 and advice.current == 0  # advised, not yet done
-    assert len(calls) == 1 and "on, to 25%" in calls[0].data["message"]
+    assert len(_urgent(events)) == 1 and "on, to 25%" in _urgent(events)[0].data["message"]
 
 
 async def test_an_off_radiator_is_advised_on_when_the_room_stays_cold(
