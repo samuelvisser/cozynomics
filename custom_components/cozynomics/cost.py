@@ -235,6 +235,31 @@ def room_radiator_base(
     )
 
 
+# A condensing boiler's efficiency by return water temperature: about 98 %
+# at 30 °C, falling in a straight line to about 87 % at 55 °C, where the flue
+# gas stops condensing. Textbook figures: only used to scale the measured
+# cost of gas heat to a cooler flow temperature.
+_CONDENSING_BEST = (30.0, 0.98)
+_CONDENSING_WORST = (55.0, 0.87)
+# How much cooler the water comes back than it goes out.
+_RETURN_DROP = 7.0
+
+
+def condensing_efficiency(flow: float) -> float:
+    (best_t, best), (worst_t, worst) = _CONDENSING_BEST, _CONDENSING_WORST
+    share = min(1.0, max(0.0, (flow - _RETURN_DROP - best_t) / (worst_t - best_t)))
+    return best + (worst - best) * share
+
+
+def cooler_water_gain(normal_flow: float | None, flow: float | None) -> float:
+    """How much more heat a m³ of gas gives with `flow` instead of the
+    usual `normal_flow` (1.1: 10 % more), the measured gas cost being for
+    the usual. 1 when either is unknown or the water isn't cooler."""
+    if normal_flow is None or flow is None or flow >= normal_flow:
+        return 1.0
+    return condensing_efficiency(flow) / condensing_efficiency(normal_flow)
+
+
 def prefers_gas(ratio: float | None) -> bool:
     """Whether a room with both should heat with gas instead of its AC:
     once gas is the cheaper heat."""

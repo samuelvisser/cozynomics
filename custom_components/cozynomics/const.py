@@ -300,6 +300,10 @@ DEFAULT_GENERAL: dict = {
     # of its frost protection temperature opens its radiator valves too, so
     # it doesn't call for the boiler on its own a little later (room_mode.py).
     "frost_join_margin": 1.0,
+    # A room in frost protection colder than this, its frost heating not
+    # keeping up, goes full blast until it is back at frost_recovery above
+    # the frost protection temperature (room_mode.py).
+    "frost_emergency_below": 2.0,
     # With a house heat source other than auto, a room colder than this goes
     # back to auto (see coordinator.async_set_heat_source).
     "heat_source_floor": 16.0,

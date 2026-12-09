@@ -685,6 +685,14 @@ room in frost protection as off.
   protection temperature turns on too, on its radiators only, until it is
   2 °C above it or the other rooms are done: one longer burn instead of
   another short one a little later. A room that uses heat always shows on.
+  Only cost counts in frost protection: no radiator base under the AC for
+  comfort, and gas heat counts as cheaper than usual (the boiler runs on
+  cooler water, about 10 % more heat per m³ at 35 °C than at 55 °C). If a
+  room still drops below **Frost protection emergency below** (2 °C), its
+  frost heating not keeping up, it goes full blast: every heat source, the
+  boiler at its normal water temperature, until it is back at 7 °C. Every
+  other room in frost protection below 7 °C joins that emergency until it
+  is back at 7 °C too.
   While frost protection is all that needs the boiler, the boiler gets cool
   water: the **frost protection flow temperature** (35 °C), rising to the
   **hard frost** one (45 °C) as the outside goes from 0 to −10 °C. That is

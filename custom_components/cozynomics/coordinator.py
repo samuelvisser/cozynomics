@@ -42,6 +42,7 @@ from . import reasoning
 from .config_model import RuntimeConfig, with_room_overrides
 from .const import (
     DEFAULT_GENERAL,
+    BOILER_DEMAND_FLOW_SETPOINT,
     BOILER_DEMAND_THERMOSTAT_SETPOINT,
     DEFAULT_BOILER,
     VALVE_CONTROL_POSITION,
@@ -68,6 +69,7 @@ from .auto_level import DEFAULT_LEVEL
 from .auto_level import level as auto_level
 from .cost import (
     ac_cost_ratio,
+    cooler_water_gain,
     cheapest,
     fuel_prices,
     prefers_gas,
@@ -99,6 +101,7 @@ from .room_mode import (
     ROOM_MODE_HEAT,
     SCHEDULE_OFF_PRESETS,
     FrostWake,
+    frost_flow_setpoint,
     hvac_for_mode,
     mode_from_hvac,
     mode_options,
@@ -1005,6 +1008,16 @@ class CozyNomicsCoordinator:
         recovery = float(general.get("frost_recovery") or DEFAULT_GENERAL["frost_recovery"])
         join = general.get("frost_join_margin")
         join = float(DEFAULT_GENERAL["frost_join_margin"] if join is None else join)
+        emergency = general.get("frost_emergency_below")
+        emergency = float(
+            DEFAULT_GENERAL["frost_emergency_below"] if emergency is None else emergency
+        )
+        # One room's frost heating couldn't keep up: every room in frost
+        # protection below its recovery target goes full blast with it.
+        emergency_on = any(
+            (blast := self.full_blasts.get(r)) is not None and blast.until is not None
+            for r in self._frost_wakes
+        )
         # The boiler fired last cycle for a room other than those joining it.
         others_firing = self.boiler_status.firing and (
             bool(self.boiler_status.valve_entities)
@@ -1023,19 +1036,26 @@ class CozyNomicsCoordinator:
                 if mode in OFF_ROOM_MODES or mode is None:
                     del self._frost_wakes[room_id]  # switched off meanwhile
                 elif (current is not None and current >= wake.target) or (
-                    wake.joined and not others_firing
+                    wake.joined and not others_firing and current is not None
+                    and current >= emergency
                 ):
                     del self._frost_wakes[room_id]
+                    if (blast := self.full_blasts.get(room_id)) and blast.until is not None:
+                        del self.full_blasts[room_id]  # its emergency is over
                     _LOGGER.info("%s: back to frost protection", room_id)
                     if wake.restore is not None:
                         await self._async_apply_targets(room, {EDGE_LOW: wake.restore})
                     await self._async_put_room_mode(
                         room, ROOM_MODE_FROST, OWN_COMMANDS.context()
                     )
+                elif current is not None and (
+                    current < emergency or (emergency_on and current < wake.target)
+                ):
+                    self._frost_emergency(room_id, current, wake)
                 continue
             if mode != ROOM_MODE_FROST or current is None or not self._can_wake(room):
                 continue
-            if current < limit:
+            if current < limit or (emergency_on and current < limit + recovery):
                 joined = False
                 _LOGGER.warning(
                     "%s dropped to %.1f °C, below frost protection (%.1f °C): heating it",
@@ -1059,9 +1079,40 @@ class CozyNomicsCoordinator:
             restore = _as_float(state.attributes.get("temperature"))
             if restore is None:
                 restore = _as_float(state.attributes.get("target_temp_low"))
-            self._frost_wakes[room_id] = FrostWake(target=target, restore=restore, joined=joined)
+            self._frost_wakes[room_id] = wake = FrostWake(
+                target=target, restore=restore, joined=joined
+            )
+            if current < emergency or emergency_on:
+                self._frost_emergency(room_id, current, wake)
             await self._async_put_room_mode(room, ROOM_MODE_HEAT, OWN_COMMANDS.context())
             await self._async_apply_targets(room, {EDGE_LOW: target})
+
+    def _frost_gas_gain(self, config: dict) -> float:
+        """How much cheaper gas heat is while the boiler runs on frost
+        protection's cooler water (flow temperature boilers only)."""
+        boiler = config.get("boiler", {})
+        if boiler.get("demand_strategy") != BOILER_DEMAND_FLOW_SETPOINT:
+            return 1.0
+        outside = float_state(
+            self._hass, config.get("general", {}).get("outside_temp_entity")
+        )
+        return cooler_water_gain(
+            boiler.get("flow_setpoint"), frost_flow_setpoint(boiler, outside)
+        )
+
+    def _frost_emergency(self, room_id: str, current: float, wake: FrostWake) -> None:
+        """Frost heating can't keep up: every heat source at full until the
+        room is back at its frost recovery target."""
+        wake.joined = False  # whatever it takes now, not radiators only
+        if room_id in self.full_blasts:
+            return
+        _LOGGER.warning(
+            "%s dropped to %.1f °C in frost protection: full blast to %.1f °C",
+            room_id, current, wake.target,
+        )
+        self.full_blasts[room_id] = FullBlast(
+            DIRECTION_HEAT, dt_util.utcnow(), until=wake.target
+        )
 
     def _can_wake(self, room: dict) -> bool:
         """Whether the frost guard can turn the room on to heat."""
@@ -1622,7 +1673,11 @@ class CozyNomicsCoordinator:
                 continue
 
             if blast := self.full_blasts.get(room_id):
-                until = RULE_BY_DIRECTION[blast.direction].until(general)
+                until = (
+                    blast.until
+                    if blast.until is not None
+                    else RULE_BY_DIRECTION[blast.direction].until(general)
+                )
                 if blast.manual:
                     # The switch: also within 1 °C of the setpoint, whichever first.
                     heat = blast.direction == DIRECTION_HEAT
@@ -1793,9 +1848,13 @@ class CozyNomicsCoordinator:
                     room_ratio, room_basis = ac_cost_ratio(hass, general, self.heat_yield, room_id)
                     if room_ratio is None:
                         room_ratio, room_basis = self.ac_cost_ratio, self.ac_cost_basis
+                    if decision.frost_wake and room_ratio is not None:
+                        # Frost protection runs the boiler on cooler water,
+                        # which gets more heat out of the gas (room_mode.py).
+                        room_ratio *= self._frost_gas_gain(config)
                     self.room_cost_ratios[room_id] = (room_ratio, room_basis)
                     gas_first = prefers_gas(room_ratio)
-                    base = capped_opening(
+                    base = 0.0 if decision.frost_wake else capped_opening(
                         room_radiator_base(
                             room_ratio,
                             lambda key: self.tuning.value(key, room_id),
@@ -1804,7 +1863,7 @@ class CozyNomicsCoordinator:
                         valve_settings(
                             with_room_overrides(config.get("boiler", {}), room), general
                         ),
-                    )
+                    )  # no radiator base for comfort in frost protection
                     candidates = [
                         source
                         for source, usable in (

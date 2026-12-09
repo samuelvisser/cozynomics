@@ -937,6 +937,8 @@ class Drivers:
         status.general = config.get("general", {})
         by_room = {d.room_id: d for d in decisions}
         status.frost_only = bool(status.room_ids or status.valve_entities) and (
+            not status.full_blast  # frost protection's emergency: all it has
+        ) and (
             all(by_room[r].frost_wake for r in status.room_ids)
             and all(at_standby(hass.states.get(v), standby) for v in status.valve_entities)
         )
