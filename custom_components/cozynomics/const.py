@@ -310,6 +310,11 @@ DEFAULT_GENERAL: dict = {
     "heat_source_floor": 16.0,
     # Named targets a schedule can pick per room (see presets in number.py).
     "schedule_presets": ["Comfort", "Eco", "Sleep"],
+    # The AC fan each auto level asks for (auto_level.LEVEL_SETTINGS);
+    # "none" leaves it to the schedule.
+    "level_ac_fan_mode_1": "quiet",
+    "level_ac_fan_mode_2": "none",
+    "level_ac_fan_mode_3": "none",
     # On/off entities that pause every schedule while on (schedule_pause.py).
     "schedule_pause_entities": [],
     # The house's night (night.py): on while it is night, such as a

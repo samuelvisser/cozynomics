@@ -66,7 +66,7 @@ from .const import (
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available, capped_opening, max_opening, target_data
 from .guard import BoilerGuard
-from .auto_level import DEFAULT_LEVEL
+from .auto_level import DEFAULT_LEVEL, has_levels, level_settings
 from .auto_level import level as auto_level
 from .cost import (
     ac_cost_ratio,
@@ -110,7 +110,7 @@ from .room_mode import (
 )
 from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
 from .schedule_pause import SchedulePause
-from .scheduled_settings import ScheduledSettings
+from .scheduled_settings import SETTINGS, ScheduledSettings
 from .windows import RoomWindow, WindowSettings, hot_water_in_use
 
 _LOGGER = logging.getLogger(__name__)
@@ -1231,6 +1231,19 @@ class CozyNomicsCoordinator:
             return DIRECTION_COOL
         return None
 
+    def _level_settings(self, config: dict) -> None:
+        """Room settings an auto level asks for (the AC fan at level 1,
+        say; general options), above the schedule's (scheduled_settings.py)."""
+        general = config.get("general", {})
+        for room in config.get("rooms", []):
+            if not has_levels(room):
+                continue
+            wanted = level_settings(general, self.room_level(room["id"]))
+            for key in SETTINGS:
+                self.scheduled_settings.override(
+                    self._hass, config, room, key, wanted.get(key)
+                )
+
     def _end_temporaries(self) -> None:
         """Temporary states a schedule change just ended (schedule.py)."""
         for room_id, name in self.schedule.ended:
@@ -1410,6 +1423,7 @@ class CozyNomicsCoordinator:
         try:
             now = dt_util.utcnow()
             self.scheduled_settings.observe(self._hass, config, now)
+            self._level_settings(config)
             await self.scheduled_settings.async_apply(
                 self._hass, config, OWN_COMMANDS.context(), now
             )

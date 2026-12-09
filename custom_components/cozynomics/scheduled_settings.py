@@ -117,8 +117,9 @@ SETTINGS: dict[str, ScheduledSetting] = {s.key: s for s in (AC_FAN_MODE,)}
 
 @dataclass(slots=True)
 class _Scheduled:
-    value: str
-    # Devices that haven't been given it yet.
+    # The schedule's value; None while it never set one.
+    value: str | None
+    # Devices that haven't been given what they should have yet.
     pending: set[str] = field(default_factory=set)
 
 
@@ -152,6 +153,12 @@ class ScheduledSettings:
         self._holds: dict[tuple[str, str], ManualHold] = {}
         # (room, key, device) -> what it showed last.
         self._seen: dict[tuple[str, str, str], _Seen] = {}
+        # (room, key) -> a value CozyNomics itself wants for now (the AC fan
+        # of an auto level), above the schedule's.
+        self._overrides: dict[tuple[str, str], str] = {}
+        # (room, key, device) -> what it had when an override began, given
+        # back when it ends if the schedule never set a value.
+        self._before: dict[tuple[str, str, str], str | None] = {}
 
     def value(self, room_id: str, key: str) -> str | None:
         scheduled = self._values.get((room_id, key))
@@ -184,9 +191,51 @@ class ScheduledSettings:
             self._values[room_key] = _Scheduled(value)
             return False
         self._holds.pop(room_key, None)
+        if room_key in self._overrides:
+            # Kept for when the override ends.
+            self._values[room_key] = _Scheduled(value)
+            return True
         devices = SETTINGS[key].devices(config, room)
         self._values[room_key] = _Scheduled(value, set(devices))
         return True
+
+    def override(
+        self,
+        hass: HomeAssistant,
+        config: dict[str, Any],
+        room: dict[str, Any],
+        key: str,
+        value: str | None,
+    ) -> None:
+        """CozyNomics itself wants `value` for the room's `key` for now (the
+        AC fan an auto level asks for), above the schedule's; None: no
+        longer. A change reaches every device once, like a schedule write,
+        and a person changing a device keeps their choice until the next.
+        When it ends, the devices get the schedule's value, or the one they
+        had before it began."""
+        room_key = (room["id"], key)
+        if self._overrides.get(room_key) == value:
+            return
+        setting = SETTINGS[key]
+        devices = setting.devices(config, room)
+        if room_key not in self._overrides:
+            for entity_id in devices:
+                self._before[(*room_key, entity_id)] = setting.current(hass, entity_id)
+        if value is None:
+            self._overrides.pop(room_key, None)
+        else:
+            self._overrides[room_key] = value
+        scheduled = self._values.setdefault(room_key, _Scheduled(None))
+        scheduled.pending = set(devices)
+
+    def _target(self, room_id: str, key: str, entity_id: str) -> str | None:
+        """What a device of the room should get now."""
+        if (value := self._overrides.get((room_id, key))) is not None:
+            return value
+        scheduled = self._values.get((room_id, key))
+        if scheduled is not None and scheduled.value is not None:
+            return scheduled.value
+        return self._before.get((room_id, key, entity_id))
 
     def pending(self, room_id: str, key: str) -> set[str]:
         scheduled = self._values.get((room_id, key))
@@ -197,6 +246,10 @@ class ScheduledSettings:
             del self._values[room_key]
         for room_key in [k for k in self._holds if k[0] not in room_ids or k[1] not in SETTINGS]:
             del self._holds[room_key]
+        for room_key in [k for k in self._overrides if k[0] not in room_ids or k[1] not in SETTINGS]:
+            del self._overrides[room_key]
+        for before_key in [k for k in self._before if k[0] not in room_ids or k[1] not in SETTINGS]:
+            del self._before[before_key]
         for seen_key in [k for k in self._seen if k[0] not in room_ids or k[1] not in SETTINGS]:
             del self._seen[seen_key]
 
@@ -255,7 +308,12 @@ class ScheduledSettings:
                     continue
                 if setting.only_while_on and state.state == "off":
                     continue
-                value = match(scheduled.value, setting.device_values(hass, entity_id))
+                target = self._target(room_id, key, entity_id)
+                value = (
+                    match(target, setting.device_values(hass, entity_id))
+                    if target is not None
+                    else None
+                )
                 if value is None:
                     # This device has no such value: nothing to give it.
                     scheduled.pending.discard(entity_id)
@@ -268,6 +326,8 @@ class ScheduledSettings:
                     value, state.state != "off", sent_at=now, before=before
                 )
                 scheduled.pending.discard(entity_id)
+                if (room_id, key) not in self._overrides:
+                    self._before.pop((room_id, key, entity_id), None)
 
 
 def options(hass: HomeAssistant, setting: ScheduledSetting, devices: list[str]) -> list[str]:

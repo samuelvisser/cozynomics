@@ -26,6 +26,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
+from .auto_level import LEVEL_OPTIONS
 from .channels import CHANNELS
 from .const import (
     BOILER_DEMAND_STRATEGIES,
@@ -197,6 +198,9 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         else list(DEFAULT_GENERAL["schedule_presets"])
     )
     general["schedule_pause_entities"] = as_entity_list(raw.get("schedule_pause_entities"))
+    for key in LEVEL_OPTIONS:
+        value = str(raw.get(key) or "").strip()
+        general[key] = value or DEFAULT_GENERAL[key]
     general["night_quiet_ac"] = bool(raw.get("night_quiet_ac", DEFAULT_GENERAL["night_quiet_ac"]))
     general["night_quiet_ac_margin"] = as_float(
         raw.get("night_quiet_ac_margin"), DEFAULT_GENERAL["night_quiet_ac_margin"]

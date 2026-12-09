@@ -131,6 +131,16 @@ WINDOW_SENSORS = entity(
     ],
     multiple=True,
 )
+# An AC fan mode: the usual ones, or whatever a unit calls its own; "none"
+# leaves the fan alone.
+AC_FAN_CHOICE = selector.SelectSelector(
+    selector.SelectSelectorConfig(
+        options=["none", "quiet", "low", "medium", "middle", "high", "auto"],
+        translation_key="ac_fan_choice",
+        mode=selector.SelectSelectorMode.DROPDOWN,
+        custom_value=True,
+    )
+)
 TOGGLE = selector.BooleanSelector()
 TEXT = selector.TextSelector()
 TEXT_LIST = selector.TextSelector(selector.TextSelectorConfig(multiple=True))

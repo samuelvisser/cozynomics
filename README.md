@@ -55,6 +55,7 @@ The architecture behind this, and the steps still to come, are in
 | Auto level on the room thermostat itself (its fan modes), for dashboard tiles | ✅ 0.17.0 |
 | Schedule slots set the auto level; settings set by hand hold through the override window | ✅ 0.21.0 |
 | Auto level 3 is called "strong" ("3 fast" still understood) | ✅ 0.23.0 |
+| A level can set the AC fan (level 1: Quiet by default), above the schedule's | ✅ 0.24.0 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
@@ -605,7 +606,12 @@ boiler always run as normal: a radiator is gentle by nature.
 | 2, normal | the target | as normal |
 | 3, strong | 2 °C past the target while the room is more than 0.5 °C behind | join in once the room is more than 1 °C behind |
 
-CozyNomics never touches an AC's fan: the inverter follows the setpoint.
+A level can also set the AC fan (**AC fan at level 1/2/3**, general settings,
+Room defaults). By default level 1 puts it on Quiet and levels 2 and 3 leave
+it alone. That goes above the schedule's fan (Scheduled AC fan): once the
+room leaves level 1, its ACs get the schedule's fan again, or the fan they
+had before. A fan you change by hand stays until the level changes. Pick
+*Leave alone* for a level to let the schedule decide.
 
 **Full blast** (`switch.cozynomics_<room>_full_blast`): everything the room
 has, as with a setpoint past the limits (below), until the room is within

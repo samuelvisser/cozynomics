@@ -65,7 +65,10 @@
               "full_blast_cool_below": "Full blast cooling below",
               "full_blast_cool_until": "Full blast cooling until",
               "heat_source_floor": "Lowest temperature with one heat source",
-              "heating_check_rise": "Heating should warm a room by at least"
+              "heating_check_rise": "Heating should warm a room by at least",
+              "level_ac_fan_mode_1": "AC fan at level 1 (gentle)",
+              "level_ac_fan_mode_2": "AC fan at level 2 (normal)",
+              "level_ac_fan_mode_3": "AC fan at level 3 (strong)"
             },
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
@@ -85,7 +88,10 @@
               "full_blast_cool_below": "Setting a room's cooling setpoint, or its AC, below this asks for as much cooling as possible: the AC at its coldest until the room is down to Full blast cooling until. The setpoint then goes back to this value. 10 turns it off.",
               "full_blast_cool_until": "A room on full blast cooling runs its AC at its coldest until it is this cool.",
               "schedule_pause_entities": "On/off entities, such as an Away input_boolean or a holiday switch, that pause every schedule while any of them is on (the Pause schedules switch). Scheduled temperatures wait meanwhile, and each room takes its current one when the last goes off. The Pause schedules switch can't be switched off while one of these is on.",
-              "heating_check_rise": "How much warmer a heated room must get within that time."
+              "heating_check_rise": "How much warmer a heated room must get within that time.",
+              "level_ac_fan_mode_1": "The fan a room's ACs get while the room is on level 1. Above the schedule's fan; once the level ends, the AC gets the schedule's fan again (or the one it had). A fan changed by hand stays until the level changes. Leave alone: the schedule decides. You can type a fan mode your AC calls differently.",
+              "level_ac_fan_mode_2": "The same for level 2. Leave alone: the schedule decides.",
+              "level_ac_fan_mode_3": "The same for level 3. Leave alone: the schedule decides."
             }
           },
           "night": {
@@ -253,7 +259,10 @@
               "full_blast_cool_below": "Full blast cooling below",
               "full_blast_cool_until": "Full blast cooling until",
               "heat_source_floor": "Lowest temperature with one heat source",
-              "heating_check_rise": "Heating should warm a room by at least"
+              "heating_check_rise": "Heating should warm a room by at least",
+              "level_ac_fan_mode_1": "AC fan at level 1 (gentle)",
+              "level_ac_fan_mode_2": "AC fan at level 2 (normal)",
+              "level_ac_fan_mode_3": "AC fan at level 3 (strong)"
             },
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
@@ -273,7 +282,10 @@
               "full_blast_cool_below": "Setting a room's cooling setpoint, or its AC, below this asks for as much cooling as possible: the AC at its coldest until the room is down to Full blast cooling until. The setpoint then goes back to this value. 10 turns it off.",
               "full_blast_cool_until": "A room on full blast cooling runs its AC at its coldest until it is this cool.",
               "schedule_pause_entities": "On/off entities, such as an Away input_boolean or a holiday switch, that pause every schedule while any of them is on (the Pause schedules switch). Scheduled temperatures wait meanwhile, and each room takes its current one when the last goes off. The Pause schedules switch can't be switched off while one of these is on.",
-              "heating_check_rise": "How much warmer a heated room must get within that time."
+              "heating_check_rise": "How much warmer a heated room must get within that time.",
+              "level_ac_fan_mode_1": "The fan a room's ACs get while the room is on level 1. Above the schedule's fan; once the level ends, the AC gets the schedule's fan again (or the one it had). A fan changed by hand stays until the level changes. Leave alone: the schedule decides. You can type a fan mode your AC calls differently.",
+              "level_ac_fan_mode_2": "The same for level 2. Leave alone: the schedule decides.",
+              "level_ac_fan_mode_3": "The same for level 3. Leave alone: the schedule decides."
             }
           },
           "night": {
@@ -711,6 +723,17 @@
         "gfs_seamless": "GFS (NOAA, USA)",
         "meteofrance_seamless": "Météo-France",
         "ukmo_seamless": "UK Met Office"
+      }
+    },
+    "ac_fan_choice": {
+      "options": {
+        "none": "Leave alone",
+        "quiet": "Quiet",
+        "low": "Low",
+        "medium": "Medium",
+        "middle": "Middle",
+        "high": "High",
+        "auto": "Auto"
       }
     }
   },
