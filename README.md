@@ -428,8 +428,9 @@ measured once there is enough data (see *What heat really costs*). A room's
 Reasoning says which base it got and why. Valves that can't take a position
 are set 1 °C under the target instead. For AC only, set the room's mode.
 
-**Night** (general settings: night from 23:00 to 08:00 by default) gives the
-radiators cooler water: with the flow temperature strategy, the boiler is
+**Night** (general settings, Night: an on/off entity that is on at night,
+such as a Schedule helper with the night's hours; none means no night) gives
+the radiators cooler water: with the flow temperature strategy, the boiler is
 asked for the **night flow temperature** (boiler settings, 40 °C by default)
 instead of the day one, so a radiator next to a bed doesn't get too hot to
 touch. Full blast still gets the day temperature.
@@ -441,16 +442,17 @@ falls 2 °C (settable) below its target still gets its AC, and so does a room
 with nothing else to heat it once it drops below the heat source floor. An
 AC turned on by hand, full blast and cooling are never quieted.
 
-**Empty rooms** (room devices: **Occupancy sensors**): list a room's
-presence, motion or occupancy sensors (several are combined: anyone seen by
-any of them counts). Once all of them have been clear for 20 minutes
-(settable), during the occupancy hours (general settings, Empty rooms,
-09:00 to 21:00 by default), the room is only heated to 17 °C and only cooled
-above 28 °C (house defaults, rooms can set their own). The moment someone is
-seen, the room's own targets apply again. This changes nothing on the room's
-thermostat or schedule, so it never counts as a hand change; a hand change
-on a device still wins. Unavailable sensors are left out, and a room whose
-sensors all are unavailable counts as occupied.
+**Empty rooms** (room devices: **Occupancy**): pick one on/off entity that
+is on while someone is in the room. Make it in Home Assistant, where all the
+"when is a room empty" choices live: a group of the room's presence and
+motion sensors, or a template binary sensor with a delay before it turns
+off (say 20 minutes) and the hours it should count (presence sensing is
+weakest while someone sleeps). While it is off, the room is only heated to
+17 °C and only cooled above 28 °C (house defaults, rooms can set their own).
+The moment it is on again, the room's own targets apply. This changes
+nothing on the room's thermostat or schedule, so it never counts as a hand
+change; a hand change on a device still wins. An entity that is unavailable
+or unknown counts as occupied.
 
 **Largest opening** (`valve_max_opening`, boiler settings, rooms can set
 their own) caps how far a room's valves open in normal use, for a radiator
@@ -671,13 +673,13 @@ A week needs at least a day with the room switched on to count; otherwise it
 runs on. The advice never goes below 25 % by itself, so the radiator keeps
 the room frost-safe; only you can set it lower (off). Advice you don't follow
 is withdrawn once a week shows the setting the radiator is at works. Each change shows once as a notification (replacing the last one
-for that room) and as a `cozynomics_radiator_advice` event. The sensor's
+for that room), as a `cozynomics_radiator_advice` event with the advice, and
+as a `cozynomics_alert` event (see Alerts below). The sensor's
 attributes say why, since when, and when the next review is.
 
 **Emergency.** If a room stays more than 2 °C below its target for 3 hours
 while asking for heat, CozyNomics raises the advice a step straight away and
-also pushes it to the **Emergency notifications** services in the house
-settings (such as `notify.mobile_app_your_phone`). This shows at most once
+sends it as an urgent alert (see Alerts below). This shows at most once
 every 3 days per room.
 
 ### Room modes and frost protection
@@ -710,8 +712,8 @@ room in frost protection as off.
   frost heating not keeping up, it goes full blast: every heat source, the
   boiler at its normal water temperature, until it is back at 7 °C. Every
   other room in frost protection below 7 °C joins that emergency until it
-  is back at 7 °C too. The room that started it sends a critical alert to the
-  **Emergency notifications** services (house settings).
+  is back at 7 °C too. The room that started it sends an urgent alert (see
+  Alerts below).
   While frost protection is all that needs the boiler, the boiler gets cool
   water: the **frost protection flow temperature** (35 °C), rising to the
   **hard frost** one (45 °C) as the outside goes from 0 to −10 °C. That is
@@ -1099,6 +1101,35 @@ actions:
   - action: notify.notify
     data:
       message: "{{ trigger.event.data.room_name }}: {{ trigger.event.data.reason }}"
+```
+
+### Alerts
+
+When something needs a person, CozyNomics shows a notification in Home
+Assistant and fires a `cozynomics_alert` event. It doesn't send pushes
+itself: who hears an alert, on which phone and how loud, is up to an
+automation, next to the rest of the house's notifications. The event data:
+`kind` (`frost_emergency`, `radiator_advice`), `urgent` (a person is needed
+now), `room_id`, `room_name`, `title` and `message`.
+
+Example: urgent alerts as a critical push (plays even on silent):
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: cozynomics_alert
+    event_data:
+      urgent: true
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      title: "{{ trigger.event.data.title }}"
+      message: "{{ trigger.event.data.message }}"
+      data:
+        push:
+          sound: {name: default, critical: 1, volume: 1.0}
+        ttl: 0
+        priority: high
 ```
 
 ---

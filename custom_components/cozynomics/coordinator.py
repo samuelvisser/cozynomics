@@ -80,7 +80,7 @@ from .cost import (
 from .heat_yield import HeatYield, async_measure, heat_inputs, prior_yield
 from .meters import RoomMeters
 from .history import TrustPolicy
-from .night import quiet_ac_waits, valve_settings
+from .night import is_night, quiet_ac_waits, valve_settings
 from .projection import Forecast, async_forecast
 from .forecast_record import SOURCE_WEATHER, VAR_CLOUD, ExpectedWeather, ForecastSeries, async_open_meteo, forecast_series
 from .solar import SolarOutlook, async_solar
@@ -93,7 +93,7 @@ from .overrides import KIND_AC, KIND_HEATER, KIND_VALVE, OWN_COMMANDS, ManualOve
 from .valves import find_position_control
 from .liveness import DATA_CHECK_INS, CheckIns, describe_silence
 from .roomtemp import quiet_sources, room_current, room_max_age, room_sources
-from .emergency import send_emergency
+from .alerts import KIND_FROST_EMERGENCY, send_alert
 from .room_mode import (
     ATTR_MODE_AFTER_AWAY,
     FROST_GUARDED_MODES,
@@ -423,7 +423,8 @@ class CozyNomicsCoordinator:
         config = self._config.data
         return max_opening(
             valve_settings(
-                with_room_overrides(config.get("boiler", {}), room), config.get("general", {})
+                with_room_overrides(config.get("boiler", {}), room),
+                night=is_night(self._hass, config.get("general", {})),
             )
         )
 
@@ -1127,9 +1128,12 @@ class CozyNomicsCoordinator:
         if cause:
             room = self._room(room_id) or {}
             name = room.get("name", room_id)
-            send_emergency(
+            send_alert(
                 self._hass,
-                self._config.data.get("general", {}).get("notify_services") or [],
+                KIND_FROST_EMERGENCY,
+                urgent=True,
+                room_id=room_id,
+                room_name=name,
                 title=f"Frost emergency: {name}",
                 message=(
                     f"{name} dropped to {current:.1f} °C in frost protection: its frost "
@@ -1395,11 +1399,7 @@ class CozyNomicsCoordinator:
             )
         except Exception:  # a fan setting must never stop heating
             _LOGGER.exception("Applying scheduled room settings failed")
-        self.radiator_advice.update(
-            decisions,
-            self.boiler_status.firing,
-            notify_services=config.get("general", {}).get("notify_services") or [],
-        )
+        self.radiator_advice.update(decisions, self.boiler_status.firing)
         try:
             self.meters.update(
                 config,
@@ -1891,6 +1891,7 @@ class CozyNomicsCoordinator:
                     )
                     quiet = ac_ok and quiet_ac_waits(
                         general,
+                        night=is_night(hass, general),
                         short=low - current,
                         current=current,
                         other_source=has_radiator or has_heater,
@@ -1916,7 +1917,8 @@ class CozyNomicsCoordinator:
                             self._min_opening(room),
                         ),
                         valve_settings(
-                            with_room_overrides(config.get("boiler", {}), room), general
+                            with_room_overrides(config.get("boiler", {}), room),
+                            night=is_night(hass, general),
                         ),
                     )  # no radiator base for comfort in frost protection
                     candidates = [

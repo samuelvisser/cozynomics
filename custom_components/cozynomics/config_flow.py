@@ -22,12 +22,13 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.data_entry_flow import section
+from homeassistant.helpers import selector
 from homeassistant.util import slugify
 
 from . import discovery, roomtemp
+from .channels import CHANNELS
 from .config_model import room_id_for
 from .const import (
-    NEIGHBOUR_OPTIONS,
     BOILER_DEMAND_FLOW_SETPOINT,
     BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
@@ -36,6 +37,7 @@ from .const import (
     DOMAIN,
     MODE_AUTO,
     NAME,
+    NEIGHBOUR_OPTIONS,
     OPT_BOILER,
     OPT_GENERAL,
     PRICE_SOURCE_ENTITY,
@@ -51,13 +53,11 @@ from .const import (
     THERMOSTAT_SOURCE_VIRTUAL,
     THERMOSTAT_SOURCES,
     VALVE_CONTROL_INHERIT,
+    VALVE_CONTROLS,
     VALVE_IDLE_MODES,
     VALVE_IDLE_STANDBY,
-    VALVE_CONTROLS,
 )
-from homeassistant.helpers import selector
-
-from .channels import CHANNELS
+from .flags import FLAG_DOMAINS
 from .flow_fields import (
     AREAS,
     DATE,
@@ -65,7 +65,6 @@ from .flow_fields import (
     TEMPERATURE_SENSOR,
     TEXT,
     TEXT_LIST,
-    TIME,
     TOGGLE,
     WINDOW_SENSORS,
     Field,
@@ -76,7 +75,8 @@ from .flow_fields import (
     number,
     read_input,
 )
-from .forecast_record import DEFAULT_MODELS as DEFAULT_FORECAST_MODELS, OPEN_METEO_MODELS
+from .forecast_record import DEFAULT_MODELS as DEFAULT_FORECAST_MODELS
+from .forecast_record import OPEN_METEO_MODELS
 from .migration import CONFIG_ENTRY_VERSION
 from .room_mode import DEFAULT_OFF_MODE, OFF_ROOM_MODES
 
@@ -157,8 +157,6 @@ GENERAL_FIELDS: tuple[Field, ...] = (
             "full_blast_cool_until",
         )
     ),
-    Field("notify_services", TEXT_LIST, section="defaults",
-          default=DEFAULT_GENERAL["notify_services"]),
     Field("default_window_open_delay", number(0, 3600, 5, "s"), section="windows",
           default=DEFAULT_GENERAL["default_window_open_delay"]),
     Field("default_window_close_delay", number(0, 3600, 5, "s"), section="windows",
@@ -169,16 +167,11 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["default_window_drop_min"]),
     Field("default_window_drop_max_minutes", number(5, 240, 5, "min"), section="windows",
           default=DEFAULT_GENERAL["default_window_drop_max_minutes"]),
-    Field("night_start", TIME, section="night", default=DEFAULT_GENERAL["night_start"]),
-    Field("night_end", TIME, section="night", default=DEFAULT_GENERAL["night_end"]),
+    Field("night_entity", entity(FLAG_DOMAINS), section="night"),
     Field("night_quiet_ac", TOGGLE, section="night", required=True,
           default=DEFAULT_GENERAL["night_quiet_ac"]),
     Field("night_quiet_ac_margin", number(0.5, 5, 0.5, "°C"), section="night",
           default=DEFAULT_GENERAL["night_quiet_ac_margin"]),
-    Field("occupancy_start", TIME, section="occupancy", default=DEFAULT_GENERAL["occupancy_start"]),
-    Field("occupancy_end", TIME, section="occupancy", default=DEFAULT_GENERAL["occupancy_end"]),
-    Field("default_occupancy_empty_minutes", number(0, 1440, 5, "min"), section="occupancy",
-          default=DEFAULT_GENERAL["default_occupancy_empty_minutes"]),
     Field("default_occupancy_setback_heat", number(5, 30, 0.5, "°C"), section="occupancy",
           default=DEFAULT_GENERAL["default_occupancy_setback_heat"]),
     Field("default_occupancy_setback_cool", number(16, 35, 0.5, "°C"), section="occupancy",
@@ -440,7 +433,7 @@ ROOM_DEVICE_FIELDS: tuple[Field, ...] = (
     Field("window_entities", WINDOW_SENSORS),
     Field("window_drop_detection", TOGGLE, required=True, default=False),
     Field("hot_water_entities", entity("binary_sensor", multiple=True)),
-    Field("occupancy_entities", entity("binary_sensor", multiple=True)),
+    Field("occupancy_entity", entity(FLAG_DOMAINS)),
     Field("ac_entities", entity("climate", multiple=True)),
     Field("radiator_entities", entity("climate", multiple=True)),
     Field("manual_radiator", TOGGLE, required=True, default=False),
@@ -475,7 +468,6 @@ ROOM_SETTINGS_FIELDS: tuple[Field, ...] = (
           required=True, default=VALVE_IDLE_STANDBY),
     Field("boiler_off_above", number(10, 30, 0.5, "°C"), section="advanced"),
     Field("override_window_hours", number(0, 24, 0.25, "h"), section="advanced"),
-    Field("occupancy_empty_minutes", number(0, 1440, 5, "min"), section="advanced"),
     Field("occupancy_setback_heat", number(5, 30, 0.5, "°C"), section="advanced"),
     Field("occupancy_setback_cool", number(16, 35, 0.5, "°C"), section="advanced"),
     Field("ac_energy_history_entity", entity("sensor", device_class="energy"), section="warmth"),

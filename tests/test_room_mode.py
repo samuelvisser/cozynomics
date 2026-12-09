@@ -507,16 +507,21 @@ async def test_one_frost_emergency_brings_every_cold_frost_room_along(
     ]
 
 
-async def test_an_emergency_is_a_critical_alert(hass: HomeAssistant) -> None:
-    from pytest_homeassistant_custom_component.common import async_mock_service
+async def test_an_alert_is_an_event_and_a_notification(hass: HomeAssistant) -> None:
+    """CozyNomics tells Home Assistant; an automation decides who hears it."""
+    from homeassistant.components import persistent_notification
+    from pytest_homeassistant_custom_component.common import async_capture_events
 
-    from custom_components.cozynomics.emergency import send_emergency
+    from custom_components.cozynomics.alerts import EVENT_ALERT, send_alert
 
-    calls = async_mock_service(hass, "notify", "mobile_app_phone")
-    send_emergency(
-        hass, ["notify.mobile_app_phone", "light.not_a_notifier"],
+    events = async_capture_events(hass, EVENT_ALERT)
+    send_alert(
+        hass, "frost_emergency", urgent=True, room_id="room", room_name="Room",
         title="Frost emergency: Room", message="cold", notification_id="x",
     )
     await hass.async_block_till_done()
-    assert len(calls) == 1
-    assert calls[0].data["data"]["push"]["sound"]["critical"] == 1
+    assert [e.data for e in events] == [{
+        "kind": "frost_emergency", "urgent": True, "room_id": "room", "room_name": "Room",
+        "title": "Frost emergency: Room", "message": "cold",
+    }]
+    assert "x" in persistent_notification._async_get_or_create_notifications(hass)

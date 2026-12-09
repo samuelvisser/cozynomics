@@ -49,7 +49,7 @@ from .auto_level import device_setpoint
 from .auto_level import level as auto_level
 from .full_blast import DEVICE_SETPOINT as FULL_BLAST_SETPOINT
 from .night import flow_setpoint as night_flow
-from .night import valve_settings
+from .night import is_night, valve_settings
 from .guard import thermostat_calling, thermostat_rooms
 from .heaters import heater_available, heater_on, is_switched, set_switched
 from .overrides import OWN_COMMANDS, climate_target
@@ -370,7 +370,9 @@ class FlowSetpointDemand:
             outside = float_state(hass, status.general.get("outside_temp_entity"))
             value = fit_flow(frost_flow_setpoint(boiler, outside))
         else:
-            value = night_flow(boiler, status.general, full_blast=status.full_blast)
+            value = night_flow(
+                boiler, night=is_night(hass, status.general), full_blast=status.full_blast
+            )
         status.setpoint = value
         current = float_state(hass, entity_id)
         stale = (
@@ -669,6 +671,7 @@ class Drivers:
         boiler = config.get("boiler", {})
         standby = boiler.get("valve_standby_temp")
         rooms = {room["id"]: room for room in config.get("rooms", [])}
+        night = is_night(hass, config.get("general", {}))
         openings: dict[str, float | None] = {}
         # The boiler's own thermostat calling for heat fires the boiler
         # whatever CozyNomics wants: its room's radiators open, so the hot
@@ -689,7 +692,7 @@ class Drivers:
             measured_by = [s.entity for s in room_sources(room) if s.weight > 0]
             control = room.get("valve_control") or boiler.get("valve_control")
             room_boiler = valve_settings(
-                with_room_overrides(boiler, room), config.get("general", {})
+                with_room_overrides(boiler, room), night=night
             )
             if not wants_heat:
                 opening = 0.0
