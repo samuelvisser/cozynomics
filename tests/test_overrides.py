@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 from homeassistant.core import Context, HomeAssistant
 
+from custom_components.cozynomics.drivers import set_hvac_mode
 from custom_components.cozynomics.overrides import OWN_COMMANDS
 
 from .test_decision_loop import (
@@ -129,7 +130,12 @@ def _room_thermostat(hass: HomeAssistant, mode: str, target: float = 19.5) -> No
     hass.states.async_set(
         THERMOSTAT,
         mode,
-        {"temperature": target, "hvac_modes": ["off", "heat"], "min_temp": 7, "max_temp": 35},
+        {
+            "temperature": target,
+            "hvac_modes": ["off", "heat"],
+            "min_temp": 7,
+            "max_temp": 35,
+        },
     )
 
 
@@ -344,3 +350,55 @@ async def test_a_valve_set_by_hand_stays_on_position_control(
     assert coordinator.room_decisions["room"].direction is None
     assert services.to("climate.set_temperature", VALVE)[-1]["temperature"] != 35
     assert coordinator.overrides["room"].device == VALVE  # still held until the schedule
+
+
+async def test_a_valve_reporting_its_off_setpoint_after_cozynomics_closed_it_is_no_hand_change(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A TRVZB switched off by CozyNomics reports its setpoint dropping (35 to
+    7) a few seconds later under its own context; that isn't a person."""
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    _thermostat_with_modes(hass, 20)
+    _room_temp(hass, 19.0)
+    _valve(hass, target=35)
+    _emma(hass, own=20.0, target=19.0)
+    await _run(hass, coordinator)
+
+    # CozyNomics closes the valve; the valve confirms, then lowers its setpoint.
+    await set_hvac_mode(hass, VALVE, "off")
+    hass.states.async_set(
+        VALVE,
+        "off",
+        {"temperature": 35, "min_temp": 4, "max_temp": 35},
+        context=OWN_COMMANDS.context(),
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set(VALVE, "off", {"temperature": 7, "min_temp": 4, "max_temp": 35})
+    await hass.async_block_till_done()
+
+    assert coordinator.overrides == {}
+
+
+async def test_a_valve_turned_back_on_by_hand_after_cozynomics_closed_it_still_counts(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    _thermostat_with_modes(hass, 20)
+    _room_temp(hass, 19.0)
+    _valve(hass, target=35)
+    _emma(hass, own=20.0, target=19.0)
+    await _run(hass, coordinator)
+
+    await set_hvac_mode(hass, VALVE, "off")
+    hass.states.async_set(
+        VALVE,
+        "off",
+        {"temperature": 7, "min_temp": 4, "max_temp": 35},
+        context=OWN_COMMANDS.context(),
+    )
+    await hass.async_block_till_done()
+    # Someone turns the knob up: the valve comes back on at 23.
+    _valve(hass, action="heating", target=23)
+    await hass.async_block_till_done()
+
+    assert coordinator.room_decisions["room"].pinned_device == VALVE

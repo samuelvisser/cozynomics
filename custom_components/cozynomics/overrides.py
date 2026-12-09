@@ -127,6 +127,13 @@ class OwnCommands:
         if self.is_own(new.context):
             return False
         expected = self._expected.get(new.entity_id, {})
+        if not mode_changed and new.state == "off" and expected.get("mode") == "off":
+            # A device CozyNomics switched off can still report a new setpoint
+            # afterwards, under a context of its own (a SONOFF TRVZB drops to
+            # its own off setpoint a few seconds later). The setpoint of a
+            # device that is off heats or cools nothing, so it is no
+            # person's change; turning the device back on still is.
+            return False
         wanted = expected.get("target")
         manual = (mode_changed and expected.get("mode") != new.state) or (
             target_changed and (wanted is None or abs(wanted - target) >= 0.05)
