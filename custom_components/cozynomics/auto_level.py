@@ -17,9 +17,11 @@ are gentle by nature, so the boiler and valves always run as normal.
   so it runs harder, and the room's electric heaters join in once it is
   more than `FAST_HEATERS_BEHIND` behind.
 
-Levels 1 and 3 are temporary: like a change by hand they end at the next
-schedule change, or the one after if set shortly before it (schedule.py),
-and the room goes back to 2. Full blast (full_blast.py) is the step past 3.
+A schedule slot can set the level (`select.cozynomics_<room>_scheduled_auto_level`);
+until one does, a room is on 2. A level set by hand is temporary: like a
+change by hand it ends at the next schedule change (of the temperatures or
+of the level), or the one after if set within the override window before
+it (schedule.py), and the room goes back to the schedule's level. Full blast (full_blast.py) is the step past 3.
 """
 
 from __future__ import annotations
