@@ -320,3 +320,78 @@ async def test_a_standby_valve_in_a_guarded_room_doesnt_fire_the_boiler(
     assert coordinator.boiler_status.valve_entities == []
     assert not coordinator.boiler_status.firing
     assert services.to("climate.set_temperature", EMMA) == []
+
+
+async def test_a_room_near_its_frost_limit_heats_along_with_the_boiler(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """The boiler fires for one room; another room in frost protection a
+    little above its limit opens its valve along and stays off, so it
+    doesn't fire the boiler on its own a little later."""
+    other_valve, other_sensor, other_thermostat = (
+        "climate.other_valve", "sensor.other_temperature", "climate.other_thermostat"
+    )
+    coordinator = await _coordinator(
+        hass,
+        _room(radiator_entities=[VALVE]),
+        _room(
+            room_id="other", name="Other", radiator_entities=[other_valve],
+            thermostat_entity=other_thermostat, current_temp_entity=other_sensor,
+        ),
+        boiler=_emma_boiler(),
+    )
+    hass.states.async_set(PLAIN_THERMOSTAT, "heat", {"temperature": 21, "hvac_modes": ["off", "heat"]})
+    _room_temp(hass, 18.0)
+    hass.states.async_set(VALVE, "heat", {"temperature": 21, "hvac_action": "idle", "min_temp": 4, "max_temp": 35})
+    hass.states.async_set(
+        other_thermostat, "off", {"temperature": 20, "hvac_modes": ["off", "heat"], "min_temp": 7}
+    )
+    hass.states.async_set(other_sensor, str(STANDBY + 0.5))
+    hass.states.async_set(
+        other_valve, "heat",
+        {"temperature": STANDBY, "current_temperature": STANDBY + 0.5, "hvac_action": "idle",
+         "min_temp": 4, "max_temp": 35},
+    )
+    _emma(hass, own=20.0)
+
+    await _run(hass, coordinator)
+    assert coordinator.boiler_status.firing
+    services.clear()
+    await _run(hass, coordinator)
+    other = coordinator.room_decisions["other"]
+    assert other.frost_ride and other.mode == "off"
+    assert services.to("climate.set_temperature", other_valve) == [
+        {"entity_id": other_valve, "temperature": 35.0}
+    ]
+    assert services.to("climate.set_hvac_mode", other_thermostat) == []  # stays off
+    # Opened along, it is never a reason for the boiler to keep firing.
+    hass.states.async_set(
+        other_valve, "heat",
+        {"temperature": 35, "current_temperature": STANDBY + 1, "hvac_action": "heating",
+         "min_temp": 4, "max_temp": 35},
+    )
+    await _run(hass, coordinator)
+    assert other_valve not in coordinator.boiler_status.valve_entities
+
+    # Warm enough: back to standby.
+    hass.states.async_set(other_sensor, str(STANDBY + 2.1))
+    services.clear()
+    await _run(hass, coordinator)
+    assert not coordinator.room_decisions["other"].frost_ride
+    assert services.to("climate.set_temperature", other_valve) == [
+        {"entity_id": other_valve, "temperature": STANDBY}
+    ]
+
+
+async def test_no_heating_along_without_another_room_firing(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    _room_thermostat_off(hass)
+    _room_temp(hass, STANDBY + 0.5)
+    _standby_valve(hass, STANDBY + 0.5, "idle")
+    _emma(hass, own=20.0)
+    await _run(hass, coordinator)
+    await _run(hass, coordinator)
+    assert not coordinator.room_decisions["room"].frost_ride
+    assert not coordinator.boiler_status.firing

@@ -14,6 +14,11 @@ Off there:
     temperature, the room turns on and heats to `frost_recovery` above it
     (with whatever is cheapest), then goes back to frost protection.
 
+While the boiler fires anyway, a room in frost protection that is within
+`frost_join_margin` of its frost protection temperature opens its radiator
+valves along (the room stays off) until it reaches `frost_recovery` above
+it, or the boiler stops: one longer burn instead of a short one per room.
+
 `select.cozynomics_<room>_room_mode` shows and sets the mode. Switching the
 thermostat off (the Home app, a dashboard) puts the room in its own
 `off_mode`, frost protection unless the room says otherwise. A schedule can

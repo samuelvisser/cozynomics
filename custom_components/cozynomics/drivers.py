@@ -730,7 +730,7 @@ class Drivers:
                 forced_open = decision.room_id in forced and not (
                     (held_power if held_power is not None else opening if wants_heat else 0) > 0
                 )
-                if forced_open:
+                if forced_open or (decision.frost_ride and not wants_heat):
                     wants_heat, opening = True, max_opening(room_boiler)
                 elif held_power is not None:
                     # Its power was set by hand (fan.py): held there.
@@ -765,7 +765,11 @@ class Drivers:
                     await self._position_valve(valve, position, opening, standby, ctx)
                 else:
                     target = decision.target if wants_heat else standby
-                    if forced_open or (wants_heat and decision.full_blast == DIRECTION_HEAT):
+                    if (
+                        forced_open
+                        or (decision.frost_ride and decision.target is None)
+                        or (wants_heat and decision.full_blast == DIRECTION_HEAT)
+                    ):
                         # As high as the valve goes.
                         target = FULL_BLAST_SETPOINT[DIRECTION_HEAT]
                     elif wants_heat and assist is not None and target is not None:
@@ -932,6 +936,9 @@ class Drivers:
             for valve in d.radiator_entities
             if valve_calling(state := hass.states.get(valve))
             and not (d.frost_guarded and at_standby(state, standby))
+            # Opened along with the boiler (room_mode.py): never a reason
+            # for it to keep firing.
+            and not d.frost_ride
         ]
         status.full_blast = any(d.full_blast == DIRECTION_HEAT for d in decisions)
         status.general = config.get("general", {})

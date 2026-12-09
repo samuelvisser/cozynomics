@@ -369,6 +369,9 @@ class CozyNomicsCoordinator:
         self._off_pending: set[str] = set()
         # Rooms in frost protection that turned on because they got too cold.
         self._frost_wakes: dict[str, FrostWake] = {}
+        # Rooms in frost protection whose valves open along while the boiler
+        # fires for others (room_mode.py), until they reach this temperature.
+        self._frost_rides: dict[str, float] = {}
 
     # -- Radiators ----------------------------------------------------------------
 
@@ -994,11 +997,18 @@ class CozyNomicsCoordinator:
         there, it goes back to frost protection with its old setpoint. Away
         leaves frost to the radiator valves' own standby."""
         if self.away:
+            self._frost_rides.clear()
             return
         limit = self.standby_setpoint
-        recovery = float(
-            config.get("general", {}).get("frost_recovery") or DEFAULT_GENERAL["frost_recovery"]
+        general = config.get("general", {})
+        recovery = float(general.get("frost_recovery") or DEFAULT_GENERAL["frost_recovery"])
+        join = general.get("frost_join_margin")
+        join = float(DEFAULT_GENERAL["frost_join_margin"] if join is None else join)
+        # Firing last cycle for rooms that need it (not for riders alone).
+        firing = self.boiler_status.firing and bool(
+            self.boiler_status.room_ids or self.boiler_status.valve_entities
         )
+        self._update_frost_rides(config, limit, limit + join, limit + recovery, firing)
         for room in config.get("rooms", []):
             room_id = room["id"]
             if room.get("mode") == MODE_OFF:
@@ -1036,6 +1046,30 @@ class CozyNomicsCoordinator:
             )
             await self._async_put_room_mode(room, ROOM_MODE_HEAT, OWN_COMMANDS.context())
             await self._async_apply_targets(room, {EDGE_LOW: target})
+
+    def _update_frost_rides(
+        self, config: dict, limit: float, join_below: float, until: float, firing: bool
+    ) -> None:
+        """Which rooms in frost protection open their valves along with the
+        boiler firing for another room."""
+        if not firing:
+            self._frost_rides.clear()
+            return
+        for room in config.get("rooms", []):
+            room_id = room["id"]
+            current = _room_current(self._hass, room)
+            riding = room_id in self._frost_rides
+            if (
+                room.get("mode") == MODE_OFF
+                or not room.get("radiator_entities")
+                or self.room_mode(room_id) != ROOM_MODE_FROST
+                or current is None
+                or current >= (until if riding else join_below)
+            ):
+                self._frost_rides.pop(room_id, None)
+            elif not riding and current >= limit:
+                # Below the limit, the room turns on by itself instead.
+                self._frost_rides[room_id] = until
 
     def _can_wake(self, room: dict) -> bool:
         """Whether the frost guard can turn the room on to heat."""
@@ -1483,6 +1517,7 @@ class CozyNomicsCoordinator:
                 heater_entities=list(room.get("heater_entities", [])),
                 room_mode=self.room_mode(room_id),
                 frost_wake=room_id in self._frost_wakes,
+                frost_ride=room_id in self._frost_rides,
             )
             # CozyNomics keeps this room from freezing itself (_async_frost_guard,
             # or heating to a target above it), so a radiator valve's own
@@ -1556,7 +1591,9 @@ class CozyNomicsCoordinator:
                 if thermostat is not None and thermostat.state == "off":
                     decision.mode = MODE_OFF
                     decision.note = (
-                        f"frost protection: it turns on below {self.standby_setpoint:g}°C"
+                        "frost protection: its radiators heat along while the boiler is on"
+                        if decision.frost_ride
+                        else f"frost protection: it turns on below {self.standby_setpoint:g}°C"
                         if decision.room_mode == ROOM_MODE_FROST
                         else "the thermostat is off"
                     )
