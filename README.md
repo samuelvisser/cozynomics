@@ -692,7 +692,8 @@ room in frost protection as off.
   frost heating not keeping up, it goes full blast: every heat source, the
   boiler at its normal water temperature, until it is back at 7 °C. Every
   other room in frost protection below 7 °C joins that emergency until it
-  is back at 7 °C too.
+  is back at 7 °C too. The room that started it sends a critical alert to the
+  **Emergency notifications** services (house settings).
   While frost protection is all that needs the boiler, the boiler gets cool
   water: the **frost protection flow temperature** (35 °C), rising to the
   **hard frost** one (45 °C) as the outside goes from 0 to −10 °C. That is

@@ -505,3 +505,18 @@ async def test_one_frost_emergency_brings_every_cold_frost_room_along(
     assert services.to("climate.set_hvac_mode", other_thermostat) == [
         {"entity_id": other_thermostat, "hvac_mode": "heat"}
     ]
+
+
+async def test_an_emergency_is_a_critical_alert(hass: HomeAssistant) -> None:
+    from pytest_homeassistant_custom_component.common import async_mock_service
+
+    from custom_components.cozynomics.emergency import send_emergency
+
+    calls = async_mock_service(hass, "notify", "mobile_app_phone")
+    send_emergency(
+        hass, ["notify.mobile_app_phone", "light.not_a_notifier"],
+        title="Frost emergency: Room", message="cold", notification_id="x",
+    )
+    await hass.async_block_till_done()
+    assert len(calls) == 1
+    assert calls[0].data["data"]["push"]["sound"]["critical"] == 1

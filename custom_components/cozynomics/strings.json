@@ -84,7 +84,7 @@
               "full_blast_heat_until": "A room on full blast heating runs everything at full until it is this warm.",
               "full_blast_cool_below": "Setting a room's cooling setpoint, or its AC, below this asks for as much cooling as possible: the AC at its coldest until the room is down to Full blast cooling until. The setpoint then goes back to this value. 10 turns it off.",
               "full_blast_cool_until": "A room on full blast cooling runs its AC at its coldest until it is this cool.",
-              "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only: a room with a manual radiator that stays far below its target for hours. Everything else stays in Home Assistant's notifications.",
+              "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only, as critical alerts: a room with a manual radiator that stays far below its target for hours, or a room in frost protection that drops below Frost protection emergency below. Everything else stays in Home Assistant's notifications.",
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
@@ -263,7 +263,7 @@
               "full_blast_heat_until": "A room on full blast heating runs everything at full until it is this warm.",
               "full_blast_cool_below": "Setting a room's cooling setpoint, or its AC, below this asks for as much cooling as possible: the AC at its coldest until the room is down to Full blast cooling until. The setpoint then goes back to this value. 10 turns it off.",
               "full_blast_cool_until": "A room on full blast cooling runs its AC at its coldest until it is this cool.",
-              "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only: a room with a manual radiator that stays far below its target for hours. Everything else stays in Home Assistant's notifications.",
+              "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only, as critical alerts: a room with a manual radiator that stays far below its target for hours, or a room in frost protection that drops below Frost protection emergency below. Everything else stays in Home Assistant's notifications.",
               "heating_check_rise": "How much warmer a heated room must get within that time."
             }
           },
