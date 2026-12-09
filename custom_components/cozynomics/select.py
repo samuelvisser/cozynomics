@@ -16,6 +16,10 @@ Auto level: `select.cozynomics_<room>_auto_level` (1 gentle, 2 normal,
 3 fast; see auto_level.py), for rooms with an AC or an electric heater. 1
 and 3 are temporary and go back to 2 at the schedule, like a change by hand.
 The room thermostat offers the same levels as its fan modes.
+
+Scheduled settings: `select.cozynomics_<room>_scheduled_<key>`, one for each
+other room setting a schedule slot can set (scheduled_settings.py), such as
+the AC fan, for rooms with a device it applies to.
 """
 
 from __future__ import annotations
@@ -32,6 +36,9 @@ from .auto_level import level as auto_level
 from .const import DOMAIN, HEAT_SOURCE_AUTO, HEAT_SOURCES, NAME
 from .coordinator import CozyNomicsCoordinator
 from .room_mode import OFF_ROOM_MODES, ROOM_MODE_OPTIONS, SCHEDULE_OFF_PRESETS
+from .scheduled_settings import SETTINGS, ScheduledSetting, options, room_settings
+
+_SETTING = "setting:"
 
 
 def _schedule_options(presets: list[str]) -> list[str]:
@@ -220,6 +227,75 @@ class CozyNomicsHeatSource(SelectEntity, RestoreEntity):
         await self._coordinator.async_set_heat_source(option)
 
 
+class CozyNomicsScheduledSetting(SelectEntity, RestoreEntity):
+    """A room setting a schedule slot sets, such as the AC fan
+    (scheduled_settings.py). Offers the values the room's devices offer;
+    restored, so it still shows the last scheduled value after a restart."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+
+    def __init__(
+        self, coordinator: CozyNomicsCoordinator, room: dict, setting: ScheduledSetting
+    ) -> None:
+        self._coordinator = coordinator
+        self._room_id = room["id"]
+        self._setting = setting
+        self.entity_id = f"select.{DOMAIN}_{self._room_id}_scheduled_{setting.key}"
+        self._attr_unique_id = f"{DOMAIN}_{self._room_id}_scheduled_{setting.key}"
+        self._attr_name = setting.name
+        self._attr_icon = setting.icon
+        self._attr_current_option = None
+        self._attr_options = []
+        self._devices: list[str] = []
+        self._pending: set[str] = set()
+        self.update(room, write_state=False)
+
+    def update(self, room: dict, *_: object, write_state: bool = True) -> None:
+        self._attr_device_info = _room_device(self._room_id, room)
+        self._devices = self._setting.devices(self._coordinator.config_data, room)
+        if write_state and self.hass is not None:
+            self._refresh(force=True)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None and last.state not in ("unknown", "unavailable"):
+            self._coordinator.scheduled_settings.restore(
+                self._room_id, self._setting.key, last.state
+            )
+        self._coordinator.add_listener(self._refresh)
+        self.async_on_remove(lambda: self._coordinator.remove_listener(self._refresh))
+        self._refresh(force=True)
+
+    @callback
+    def _refresh(self, force: bool = False) -> None:
+        """The devices' values may only be known once they report in."""
+        if self.hass is None:
+            return
+        offered = options(self.hass, self._setting, self._devices)
+        current = self._coordinator.scheduled_settings.value(self._room_id, self._setting.key)
+        if current is not None and current not in offered:
+            offered.append(current)
+        pending = self._coordinator.scheduled_settings.pending(self._room_id, self._setting.key)
+        shown = (self._attr_options, self._attr_current_option, self._pending)
+        if force or (offered, current, pending) != shown:
+            self._attr_options = offered
+            self._attr_current_option = current
+            self._pending = pending
+            self.async_write_ha_state()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, list[str]]:
+        """Devices that still have to get the scheduled value (offline, or
+        off for a setting that is only sent while running)."""
+        return {"waiting_for": sorted(self._pending)}
+
+    async def async_select_option(self, option: str) -> None:
+        await self._coordinator.async_scheduled_setting(self._room_id, self._setting.key, option)
+        self._refresh(force=True)
+
+
 class _PresetSelectManager:
     def __init__(
         self,
@@ -244,6 +320,11 @@ class _PresetSelectManager:
             for room_id, room in rooms.items()
             if (room.get("thermostat_entity") or "").startswith("climate.")
         }
+        wanted |= {
+            (room_id, _SETTING + setting.key)
+            for room_id, room in rooms.items()
+            for setting in room_settings(config, room)
+        }
         for key in set(self._entities) - wanted:
             entity = self._entities.pop(key)
             self._hass.async_create_task(
@@ -257,6 +338,10 @@ class _PresetSelectManager:
                 continue
             if kind == "preset":
                 entity = CozyNomicsScheduledPreset(self._coordinator, rooms[room_id], presets)
+            elif kind.startswith(_SETTING):
+                entity = CozyNomicsScheduledSetting(
+                    self._coordinator, rooms[room_id], SETTINGS[kind.removeprefix(_SETTING)]
+                )
             elif kind == "room_mode":
                 entity = CozyNomicsRoomMode(self._coordinator, rooms[room_id])
             else:

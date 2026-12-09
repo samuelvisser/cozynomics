@@ -110,6 +110,7 @@ from .room_mode import (
     room_off_mode,
 )
 from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
+from .scheduled_settings import ScheduledSettings
 from .windows import RoomWindow, WindowSettings, hot_water_in_use
 
 _LOGGER = logging.getLogger(__name__)
@@ -361,6 +362,9 @@ class CozyNomicsCoordinator:
         self.full_blasts: dict[str, FullBlast] = {}
         # Rooms not on auto level 2 (auto_level.py).
         self.auto_levels: dict[str, int] = {}
+        # Other room settings the schedule set, such as the AC fan
+        # (scheduled_settings.py), and the devices still to get them.
+        self.scheduled_settings = ScheduledSettings()
         self._heating_checks: dict[str, HeatingCheck] = {}
         # One set-and-leave setting per manual radiator (manual_radiator.py).
         self.radiator_advice = RadiatorAdvisor(hass)
@@ -374,6 +378,11 @@ class CozyNomicsCoordinator:
         self._off_pending: set[str] = set()
         # Rooms in frost protection that turned on because they got too cold.
         self._frost_wakes: dict[str, FrostWake] = {}
+
+    @property
+    def config_data(self) -> dict[str, Any]:
+        """The configuration as it is now (config_model.py)."""
+        return self._config.data
 
     # -- Radiators ----------------------------------------------------------------
 
@@ -1228,6 +1237,16 @@ class CozyNomicsCoordinator:
             room_id, self.presets.targets(room_id, preset), preset=preset
         )
 
+    async def async_scheduled_setting(self, room_id: str, key: str, value: str) -> None:
+        """A schedule set one of the room's other settings, such as its AC
+        fan (scheduled_settings.py). Its devices get it now, or as soon as
+        they can take it."""
+        room = self._room(room_id)
+        if room is None:
+            return
+        self.scheduled_settings.schedule(self._config.data, room, key, value)
+        await self.async_run_once()
+
     async def async_preset_changed(self, room_id: str, preset: str) -> None:
         """A preset's temperature was changed: a room on that preset follows,
         unless a change by hand holds it (it gets it at the next change)."""
@@ -1370,6 +1389,12 @@ class CozyNomicsCoordinator:
             hold_off=self.away or self.heat_source == HEAT_SOURCE_BOILER_ONLY,
         )
         self.boiler_status.guard = self.boiler_guard
+        try:
+            await self.scheduled_settings.async_apply(
+                self._hass, config, OWN_COMMANDS.context()
+            )
+        except Exception:  # a fan setting must never stop heating
+            _LOGGER.exception("Applying scheduled room settings failed")
         self.radiator_advice.update(
             decisions,
             self.boiler_status.firing,
