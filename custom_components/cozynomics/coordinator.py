@@ -41,6 +41,7 @@ from homeassistant.util import dt as dt_util
 from . import reasoning
 from .config_model import RuntimeConfig, with_room_overrides
 from .const import (
+    DOMAIN,
     DEFAULT_GENERAL,
     BOILER_DEMAND_FLOW_SETPOINT,
     BOILER_DEMAND_THERMOSTAT_SETPOINT,
@@ -92,6 +93,7 @@ from .overrides import KIND_AC, KIND_HEATER, KIND_VALVE, OWN_COMMANDS, ManualOve
 from .valves import find_position_control
 from .liveness import DATA_CHECK_INS, CheckIns, describe_silence
 from .roomtemp import quiet_sources, room_current, room_max_age, room_sources
+from .emergency import send_emergency
 from .room_mode import (
     ATTR_MODE_AFTER_AWAY,
     FROST_GUARDED_MODES,
@@ -1051,7 +1053,7 @@ class CozyNomicsCoordinator:
                 elif current is not None and (
                     current < emergency or (emergency_on and current < wake.target)
                 ):
-                    self._frost_emergency(room_id, current, wake)
+                    self._frost_emergency(room_id, current, wake, cause=current < emergency)
                 continue
             if mode != ROOM_MODE_FROST or current is None or not self._can_wake(room):
                 continue
@@ -1083,7 +1085,7 @@ class CozyNomicsCoordinator:
                 target=target, restore=restore, joined=joined
             )
             if current < emergency or emergency_on:
-                self._frost_emergency(room_id, current, wake)
+                self._frost_emergency(room_id, current, wake, cause=current < emergency)
             await self._async_put_room_mode(room, ROOM_MODE_HEAT, OWN_COMMANDS.context())
             await self._async_apply_targets(room, {EDGE_LOW: target})
 
@@ -1100,9 +1102,12 @@ class CozyNomicsCoordinator:
             boiler.get("flow_setpoint"), frost_flow_setpoint(boiler, outside)
         )
 
-    def _frost_emergency(self, room_id: str, current: float, wake: FrostWake) -> None:
+    def _frost_emergency(
+        self, room_id: str, current: float, wake: FrostWake, *, cause: bool
+    ) -> None:
         """Frost heating can't keep up: every heat source at full until the
-        room is back at its frost recovery target."""
+        room is back at its frost recovery target. The room that started it
+        (`cause`, not one joining it) sends an emergency notification."""
         wake.joined = False  # whatever it takes now, not radiators only
         if room_id in self.full_blasts:
             return
@@ -1110,6 +1115,20 @@ class CozyNomicsCoordinator:
             "%s dropped to %.1f °C in frost protection: full blast to %.1f °C",
             room_id, current, wake.target,
         )
+        if cause:
+            room = self._room(room_id) or {}
+            name = room.get("name", room_id)
+            send_emergency(
+                self._hass,
+                self._config.data.get("general", {}).get("notify_services") or [],
+                title=f"Frost emergency: {name}",
+                message=(
+                    f"{name} dropped to {current:.1f} °C in frost protection: its frost "
+                    f"heating isn't keeping up. Every room in frost protection below "
+                    f"{wake.target:g} °C now heats at full blast. Check windows and the heating."
+                ),
+                notification_id=f"{DOMAIN}_frost_emergency_{room_id}",
+            )
         self.full_blasts[room_id] = FullBlast(
             DIRECTION_HEAT, dt_util.utcnow(), until=wake.target
         )
