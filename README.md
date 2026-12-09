@@ -52,6 +52,7 @@ The architecture behind this, and the steps still to come, are in
 | Full blast: a setpoint past the limits heats (or cools) at full, then as normal | ✅ 0.4.0 |
 | Electric space heaters (smart, or on a smart plug), used when cheapest or needed | ✅ 0.4.0 |
 | Auto level 1/2/3 and a Full blast switch per room, reset by the schedule | ✅ 0.4.0 |
+| Auto level on the room thermostat itself (its fan modes), for dashboard tiles | ✅ 0.17.0 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
@@ -301,8 +302,11 @@ entities in the bridge if you want those in the Home app.
 
 Each room's **Full blast** switch (`switch.cozynomics_<room>_full_blast`)
 shows in the Home app as a switch. Its **Auto level**
-(`select.cozynomics_<room>_auto_level`) shows as one accessory with three
-switches, "1 gentle", "2 normal" and "3 fast", of which one is on. Include
+(`select.cozynomics_<room>_auto_level`, rooms with an AC or an electric heater
+only) shows as one accessory with three switches, "1 gentle", "2 normal" and
+"3 fast", of which one is on. The room thermostat's fan modes carry the same
+levels for dashboards, but under names the bridge doesn't turn into a fan,
+so the Home app's thermostat stays fan-free. Include
 them in the bridge too if you want them there; as with every accessory, set
 the names in Home Assistant before adding them.
 
@@ -572,7 +576,10 @@ Like a car's climate control, each room has two controls beside its setpoint.
 Both are temporary.
 
 **Auto level** (`select.cozynomics_<room>_auto_level`): how hard the room's
-noisy sources, the AC and electric heaters, work toward the setpoint. When
+noisy sources, the AC and electric heaters, work toward the setpoint. A room
+with neither has no level. The room thermostat offers the same three levels
+as its fan modes, so a dashboard tile can set the level right under the
+setpoint (tile card feature "Climate fan modes"), as with an AC's fan. When
 the room calls for heat or cooling doesn't change, and radiators and the
 boiler always run as normal: a radiator is gentle by nature.
 

@@ -15,9 +15,13 @@ what the loop is doing for the room as its `hvac_action` (heating, cooling,
 idle), so a dashboard or the Home app can show whether the room is heating.
 
 It is deliberately small, so it is safe to share with HomeKit: a mode and a
-target temperature, nothing else. No fan mode and no swing, so the Home app
-has no fan to switch on. Fan speed and vanes stay on the AC units' own
-entities. The source preset (auto / ac / boiler) is for dashboards and
+target temperature, nothing else the Home app shows. A room with noisy
+sources (AC, electric heater) offers its auto level (auto_level.py) as fan
+modes, so a dashboard can set it straight from the thermostat tile. Those
+are named "1 gentle" and so on, never low/medium/high, and the HomeKit
+Bridge only builds a fan for those names, so the Home app still has no fan
+to switch on (the level reaches HomeKit through its select instead). Fan
+speed and vanes stay on the AC units' own entities. The source preset (auto / ac / boiler) is for dashboards and
 automations; the Home app doesn't show presets.
 
 Entities are created and torn down dynamically as the config changes — a room
@@ -51,6 +55,9 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import CozyNomicsConfigEntry
+from .auto_level import OPTIONS as LEVEL_OPTIONS
+from .auto_level import from_option, has_levels
+from .auto_level import level as auto_level
 from .const import (
     DIRECTION_COOL,
     DIRECTION_HEAT,
@@ -140,6 +147,8 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
 
     _attr_has_entity_name = True
     _attr_name = "Thermostat"
+    # For the fan mode (auto level) icons in icons.json; the name stays as set.
+    _attr_translation_key = "thermostat"
     _attr_should_poll = False
     _attr_target_temperature_step = VIRTUAL_THERMOSTAT_STEP
     _attr_min_temp = VIRTUAL_THERMOSTAT_MIN_TEMP
@@ -168,7 +177,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._max_age = None
         self._remove_temp_tracker = None
         self._attr_hvac_action = HVACAction.OFF
-        self._shown: tuple[HVACAction, HVACMode] | None = None
+        self._shown: tuple[HVACAction, HVACMode, str | None] | None = None
         # A physical thermostat that shows and sets this room's setpoint
         # (linked_thermostat.py).
         self._link_hass = hass
@@ -197,6 +206,11 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
             if self._range
             else ClimateEntityFeature.TARGET_TEMPERATURE
         )
+        # The auto level, for rooms where it changes something.
+        self._levels = has_levels(room) and self._coordinator is not None
+        if self._levels:
+            self._attr_supported_features |= ClimateEntityFeature.FAN_MODE
+        self._attr_fan_modes = list(LEVEL_OPTIONS) if self._levels else None
         modes = _hvac_modes_for_room(room)
         self._attr_hvac_modes = modes
         if self._attr_hvac_mode not in modes:
@@ -419,6 +433,26 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
             return HVACAction.COOLING
         return HVACAction.IDLE
 
+    @property
+    def fan_mode(self) -> str | None:
+        """The room's auto level; the coordinator holds it, so the select,
+        this thermostat and the schedule's reset always agree."""
+        if not self._levels or self._coordinator is None:
+            return None
+        return auto_level(self._coordinator.auto_levels.get(self._room_id)).option
+
+    async def async_set_fan_mode(self, fan_mode: str) -> None:
+        if not self._levels or self._coordinator is None:
+            raise ServiceValidationError(
+                "This room has no level: only an AC or an electric heater follows one."
+            )
+        try:
+            chosen = from_option(fan_mode)
+        except ValueError as err:
+            raise ServiceValidationError(str(err)) from err
+        await self._coordinator.async_set_auto_level(self._room_id, chosen.level)
+        self.async_write_ha_state()
+
     @callback
     def _thermostat_changed(self) -> None:
         """A new target or mode from anywhere but CozyNomics itself ends a
@@ -443,7 +477,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
             if link_key != self._link_key:
                 self._link_key = link_key
                 self._schedule_link_push()
-        shown = (self.hvac_action, self.hvac_mode)
+        shown = (self.hvac_action, self.hvac_mode, self.fan_mode)
         if self.hass is not None and shown != self._shown:
             self._shown = shown
             self._attr_hvac_action = self.hvac_action

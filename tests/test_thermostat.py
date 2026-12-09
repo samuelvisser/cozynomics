@@ -48,8 +48,10 @@ async def _setup(hass: HomeAssistant) -> MockConfigEntry:
     return entry
 
 
-async def test_thermostat_offers_no_fan_or_swing(hass: HomeAssistant) -> None:
-    """HomeKit adds a fan to any thermostat with fan modes; this one has none."""
+async def test_thermostat_gives_homekit_no_fan_or_swing(hass: HomeAssistant) -> None:
+    """The HomeKit Bridge adds a fan to a thermostat whose fan modes include
+    low/middle/medium/high, or auto with on. The room's fan modes are its
+    auto levels ("1 gentle"...), none of those, so the Home app gets no fan."""
     await _setup(hass)
     state = hass.states.get(THERMOSTAT)
     features = ClimateEntityFeature(state.attributes["supported_features"])
@@ -58,14 +60,16 @@ async def test_thermostat_offers_no_fan_or_swing(hass: HomeAssistant) -> None:
     # Plugwise Emma, and no single target next to it.
     assert ClimateEntityFeature.TARGET_TEMPERATURE_RANGE in features
     assert ClimateEntityFeature.TARGET_TEMPERATURE not in features
+    assert ClimateEntityFeature.FAN_MODE in features
+    homekit_fan_names = {"low", "middle", "medium", "high", "auto", "on", "off"}
+    assert not homekit_fan_names & {mode.lower() for mode in state.attributes["fan_modes"]}
     for unwanted in (
-        ClimateEntityFeature.FAN_MODE,
         ClimateEntityFeature.SWING_MODE,
         ClimateEntityFeature.SWING_HORIZONTAL_MODE,
         ClimateEntityFeature.TARGET_HUMIDITY,
     ):
         assert unwanted not in features
-    assert "fan_modes" not in state.attributes
+    assert "swing_modes" not in state.attributes
     assert state.attributes["current_temperature"] == 18.0
 
 

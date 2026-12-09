@@ -40,9 +40,16 @@ class AutoLevel:
 
     @property
     def option(self) -> str:
-        """The select's option, such as "1_gentle". HomeKit shows a select
-        as one switch per option, named after it ("1 gentle")."""
-        return f"{self.level}_{self.name}"
+        """The option the select and the room thermostat's fan modes show,
+        such as "1 gentle". Readable as is, because HomeKit shows a select as
+        one switch per option and names each after the raw option."""
+        return f"{self.level} {self.name}"
+
+    @property
+    def aliases(self) -> tuple[str, ...]:
+        """Other spellings that ask for this level: the number alone, and
+        "1_gentle" as the options were spelled before 0.17."""
+        return (self.option, str(self.level), f"{self.level}_{self.name}")
 
 
 GENTLE_LEAD = 1.0
@@ -62,12 +69,22 @@ def level(value: int | None) -> AutoLevel:
     return LEVELS.get(value or DEFAULT_LEVEL, LEVELS[DEFAULT_LEVEL])
 
 
+OPTIONS: list[str] = [candidate.option for candidate in LEVELS.values()]
+
+
 def from_option(option: str) -> AutoLevel:
-    """The level for a select option; a bare number works too."""
+    """The level for an option; a bare number or the old spelling works too."""
     for candidate in LEVELS.values():
-        if option in (candidate.option, str(candidate.level)):
+        if option in candidate.aliases:
             return candidate
     raise ValueError(f"Not an auto level: {option}")
+
+
+def has_levels(room: dict) -> bool:
+    """Whether a level changes anything in this room: only its noisy
+    sources (AC units, electric heaters) follow it. A radiator-only room
+    gets no level control at all, so nobody sets one that does nothing."""
+    return bool(room.get("ac_unit_ids") or room.get("heater_entities"))
 
 
 def device_setpoint(
