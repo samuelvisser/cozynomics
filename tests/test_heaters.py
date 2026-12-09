@@ -146,12 +146,12 @@ async def test_full_blast_turns_every_heater_on(hass: HomeAssistant, services: S
     assert services.to("climate.set_temperature", SMART) == [{"entity_id": SMART, "temperature": 30}]
 
 
-async def test_away_switches_a_heater_off(hass: HomeAssistant, services: Services) -> None:
+async def test_boiler_only_switches_a_heater_off(hass: HomeAssistant, services: Services) -> None:
     coordinator = await _coordinator(hass, _room(heater_entities=[PLUG]))
     _thermostat(hass, 20)
     _room_temp(hass, 18.0)
     hass.states.async_set(PLUG, "on")  # turned on by someone else
-    await coordinator.async_set_away(True)
+    await coordinator.async_set_heat_source("boiler_only")
     await _run(hass, coordinator)
     assert {"entity_id": PLUG} in services.to("switch.turn_off", PLUG)
 

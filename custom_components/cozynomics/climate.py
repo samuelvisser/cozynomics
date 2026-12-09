@@ -78,7 +78,6 @@ from .const import (
 from .coordinator import CozyNomicsCoordinator
 from .device_control import DeviceControlManager
 from .linked_thermostat import Setpoints, ThermostatLink, available
-from .room_mode import ATTR_MODE_AFTER_AWAY
 from .roomtemp import TemperatureSource, room_max_age, room_sources, room_temperature
 
 _LOGGER = logging.getLogger(__name__)
@@ -255,7 +254,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
 
     def _link_paused(self) -> bool:
         """No link, or CozyNomics holds the linked device itself right now
-        (the boiler's thermostat during Away or AC only)."""
+        (the boiler's thermostat during AC only)."""
         return self._link is None or (
             self._coordinator is not None
             and self._coordinator.thermostat_link_paused(self._link.entity_id)
@@ -329,7 +328,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
                 self._async_sync_link(), f"cozynomics_link_{self._room_id}"
             )
             return
-        if self._link_paused() or self._away:
+        if self._link_paused():
             return
         shown = self._link.read(new)
         if shown is None or shown.same_as(self._link.read(old)) or self._link.is_echo(new):
@@ -386,20 +385,8 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         )
 
     @property
-    def _away(self) -> bool:
-        return self._coordinator is not None and self._coordinator.away
-
-    @property
     def hvac_mode(self) -> HVACMode:
-        """The room's mode, shown as Off while everyone is away (away.py):
-        nothing heats then, and the Home app shouldn't suggest otherwise.
-        The room's own mode comes back when Away ends."""
-        return HVACMode.OFF if self._away else self._attr_hvac_mode
-
-    @property
-    def extra_state_attributes(self) -> dict[str, Any] | None:
-        # Kept across a restart during Away, when the state itself says off.
-        return {ATTR_MODE_AFTER_AWAY: self._attr_hvac_mode} if self._away else None
+        return self._attr_hvac_mode
 
     @property
     def hvac_action(self) -> HVACAction:
@@ -472,7 +459,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
     @callback
     def _handle_decisions(self) -> None:
         if self._link is not None:
-            # Away starting or ending, or the boiler's thermostat released.
+            # The room switched off or on, or the boiler's thermostat released.
             link_key = (self._link_paused(), self.hvac_mode)
             if link_key != self._link_key:
                 self._link_key = link_key
@@ -492,7 +479,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
 
         last_state = await self.async_get_last_state()
         if last_state is not None:
-            last_mode = last_state.attributes.get(ATTR_MODE_AFTER_AWAY) or last_state.state
+            last_mode = last_state.state
             if last_mode in HVACMode._value2member_map_:
                 self._attr_hvac_mode = _closest_mode(HVACMode(last_mode), self._attr_hvac_modes)
             for key, attr in (

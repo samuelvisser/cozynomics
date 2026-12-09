@@ -11,7 +11,8 @@ that only works while running) gets it as soon as it can. After that the
 device is left alone: a person changing it by hand keeps their choice until
 the schedule writes the setting again. These writes are independent of the
 temperature schedule: a slot that only sets the fan doesn't end a
-temperature set by hand (schedule.py), and Away doesn't hold them back.
+temperature set by hand (schedule.py), and pausing schedules
+(schedule_pause.py) doesn't hold them back.
 
 Adding a setting means adding a `ScheduledSetting` to `SETTINGS`: which of
 the room's devices it applies to, the values they offer, and how to set and

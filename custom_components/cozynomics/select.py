@@ -24,6 +24,8 @@ the AC fan, for rooms with a device it applies to.
 
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity import DeviceInfo
@@ -37,6 +39,8 @@ from .const import DOMAIN, HEAT_SOURCE_AUTO, HEAT_SOURCES, NAME
 from .coordinator import CozyNomicsCoordinator
 from .room_mode import OFF_ROOM_MODES, ROOM_MODE_OPTIONS, SCHEDULE_OFF_PRESETS
 from .scheduled_settings import SETTINGS, ScheduledSetting, options, room_settings
+
+ATTR_RESTORE_SETPOINT = "restore_setpoint"
 
 _SETTING = "setting:"
 
@@ -135,7 +139,7 @@ class CozyNomicsAutoLevel(SelectEntity):
 
     @callback
     def _handle_cycle(self) -> None:
-        # The schedule (or Away) may have put it back to 2.
+        # The schedule may have put it back to 2.
         option = auto_level(self._coordinator.auto_levels.get(self._room_id)).option
         if option != self._attr_current_option and self.hass is not None:
             self._attr_current_option = option
@@ -197,8 +201,9 @@ class CozyNomicsRoomMode(SelectEntity, RestoreEntity):
 class CozyNomicsHeatSource(SelectEntity, RestoreEntity):
     """Which source may heat the house: auto (each room chooses), AC only
     or boiler only. For comparing costs on test days, or while a boiler or
-    AC is broken. Away still beats it; a room colder than the house's
-    `heat_source_floor` goes back to auto until it warms up."""
+    AC is broken. A room colder than the house's `heat_source_floor` goes
+    back to auto until it warms up. AC only lowers the boiler's own
+    thermostat; the setpoint to give back afterwards survives a restart."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "heat_source"
@@ -213,13 +218,30 @@ class CozyNomicsHeatSource(SelectEntity, RestoreEntity):
     def __init__(self, coordinator: CozyNomicsCoordinator) -> None:
         self._coordinator = coordinator
         self._attr_current_option = HEAT_SOURCE_AUTO
+        self._written_restore: float | None = None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {ATTR_RESTORE_SETPOINT: self._coordinator.thermostat_restore}
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        self._coordinator.add_listener(self._handle_cycle)
+        self.async_on_remove(lambda: self._coordinator.remove_listener(self._handle_cycle))
         last = await self.async_get_last_state()
-        if last is not None and last.state in HEAT_SOURCES:
+        if last is None:
+            return
+        self._coordinator.thermostat_restore = last.attributes.get(ATTR_RESTORE_SETPOINT)
+        if last.state in HEAT_SOURCES:
             self._attr_current_option = last.state
             self._coordinator.heat_source = last.state
+
+    @callback
+    def _handle_cycle(self) -> None:
+        # Something raised the lowered thermostat: remember its setpoint.
+        if self.hass and self._coordinator.thermostat_restore != self._written_restore:
+            self._written_restore = self._coordinator.thermostat_restore
+            self.async_write_ha_state()
 
     async def async_select_option(self, option: str) -> None:
         self._attr_current_option = option

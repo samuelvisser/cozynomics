@@ -8,6 +8,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.cozynomics.config_model import ac_unit_id, build_config
 from custom_components.cozynomics.const import (
     DOMAIN,
+    OPT_BOILER,
     OPT_GENERAL,
     SUBENTRY_COMPRESSOR_GROUP,
     SUBENTRY_ROOM,
@@ -85,6 +86,22 @@ def test_general_defaults_and_price_sources() -> None:
     assert general["gas_price_source"] == "none"
     assert general["default_comfort_band"] == 0.4
     assert config["boiler"]["enabled"] is False
+
+
+def test_the_lowered_setpoint_keeps_its_old_away_name() -> None:
+    """Stored as `away_setpoint` before 0.20, when Away lowered the boiler's
+    thermostat too."""
+    config = build_config(_entry(options={OPT_BOILER: {"away_setpoint": 12}}))
+    assert config["boiler"]["lowered_setpoint"] == 12
+    config = build_config(_entry(options={OPT_BOILER: {"lowered_setpoint": 14, "away_setpoint": 12}}))
+    assert config["boiler"]["lowered_setpoint"] == 14
+
+
+def test_schedule_pause_entities() -> None:
+    config = build_config(
+        _entry(options={OPT_GENERAL: {"schedule_pause_entities": ["input_boolean.away", "", "input_boolean.away"]}})
+    )
+    assert config["general"]["schedule_pause_entities"] == ["input_boolean.away"]
 
 
 def test_room_size() -> None:

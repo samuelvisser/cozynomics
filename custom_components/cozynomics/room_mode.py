@@ -55,8 +55,6 @@ DEFAULT_OFF_MODE = ROOM_MODE_FROST
 # freezing (the boiler needn't fire for a valve's own frost standby).
 FROST_GUARDED_MODES = (ROOM_MODE_HEAT, ROOM_MODE_AUTO, ROOM_MODE_FROST)
 
-# The virtual thermostat's own mode while Away shows it as off (climate.py).
-ATTR_MODE_AFTER_AWAY = "mode_after_away"
 
 # Presets a schedule can pick to switch a room off (select.py), by name.
 SCHEDULE_OFF_PRESETS: dict[str, str] = {
