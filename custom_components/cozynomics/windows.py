@@ -30,6 +30,14 @@ the street. Two ways to notice it:
       - a pause of 30 minutes at most: Danfoss Eco and Danfoss Link;
       - 15 minutes' rest afterwards: tado°'s block after a window pause.
 
+A drop isn't a window when hot water explains it. A shower or bath fills a
+small room with warm steam: its temperature jumps by several degrees, then
+falls just as fast once the steam clears, which looks exactly like an open
+window. A room can list "hot water in use" sensors (a shower detected from
+humidity, a flow switch); while any of them is on, and for `HOT_WATER_SETTLE`
+after the last one turns off, a falling temperature doesn't pause the room.
+The temperature itself is left as it is: the room really is warmer.
+
 Either way a pause ends after `window_override_minutes` (0 = never): a room
 aired all afternoon is heated again rather than left to go cold. While
 paused, radiator valves fall back to their standby temperature, so the room
@@ -55,6 +63,11 @@ DROP_SPAN = timedelta(minutes=15)
 DROP_MIN_SPAN = timedelta(minutes=8)
 # After a drop pause, no new one for this long (as tado° does).
 DROP_COOLDOWN = timedelta(minutes=15)
+# After hot water stops, its steam keeps clearing (and the room cooling) for
+# about this long. Measured on a bathroom (8 Dec 2026): the room fell from
+# 22.9 to 18.9 °C within 45 minutes of a shower, most of it in the first 25.
+# A drop judged over DROP_SPAN must not reach back into that.
+HOT_WATER_SETTLE = timedelta(minutes=30)
 
 
 @dataclass(slots=True)
@@ -84,6 +97,21 @@ class WindowSettings:
             drop_min=float(pick("window_drop_min", cls.drop_min)),
             drop_max_minutes=int(pick("window_drop_max_minutes", cls.drop_max_minutes)),
         )
+
+
+def hot_water_in_use(
+    hass: HomeAssistant, entities: list[str], now: datetime, settle: timedelta = HOT_WATER_SETTLE
+) -> bool:
+    """Whether hot water is warming the room: one of `entities` is on, or
+    the last one turned off less than `settle` ago. A sensor without data
+    says nothing."""
+    for entity_id in entities:
+        state = hass.states.get(entity_id)
+        if state is None or state.state in _NO_DATA:
+            continue
+        if state.state in OPEN_STATES or now - state.last_changed < settle:
+            return True
+    return False
 
 
 def slope_per_hour(samples: list[tuple[datetime, float]]) -> float | None:
@@ -139,8 +167,10 @@ class RoomWindow:
             return closed_for < settings.close_delay
         return False
 
-    def _drop_open(self, now: datetime, settings: WindowSettings, cooling: bool) -> bool:
-        if not settings.drop_detection or cooling:
+    def _drop_open(
+        self, now: datetime, settings: WindowSettings, cooling: bool, hot_water: bool
+    ) -> bool:
+        if not settings.drop_detection or cooling or hot_water:
             self.drop_since = None
             return False
         samples = list(self.samples)
@@ -180,12 +210,15 @@ class RoomWindow:
         settings: WindowSettings,
         *,
         cooling: bool = False,
+        hot_water: bool = False,
     ) -> str | None:
-        """Whether the room should pause now, and why ("sensor" or "drop")."""
+        """Whether the room should pause now, and why ("sensor" or "drop").
+        `hot_water`: steam is warming the room (see `hot_water_in_use`), so a
+        drop is it clearing, not a window."""
         cause = None
         if self._sensor_open(hass, entities, now, settings):
             cause = "sensor"
-        elif self._drop_open(now, settings, cooling):
+        elif self._drop_open(now, settings, cooling, hot_water):
             cause = "drop"
         if cause is None:
             self.paused_since = None

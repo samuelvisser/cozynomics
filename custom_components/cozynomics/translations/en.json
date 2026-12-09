@@ -454,7 +454,8 @@
             "manual_radiator": "Has a radiator that must be opened by hand",
             "heater_entities": "Electric heaters",
             "mode": "Heat source",
-            "window_drop_detection": "Detect open windows from a temperature drop"
+            "window_drop_detection": "Detect open windows from a temperature drop",
+            "hot_water_entities": "Hot water in use"
           },
           "data_description": {
             "thermostat_source": "Let CozyNomics create a thermostat for this room, or use one you already have.",
@@ -466,7 +467,8 @@
             "manual_radiator": "A radiator only you can turn. CozyNomics advises one setting to leave it on, and revises it at most once a week.",
             "heater_entities": "Smart electric heaters, or the smart plug or switch a heater is plugged into. Used when they are the cheapest heat, when nothing else can heat the room, and on full blast.",
             "mode": "Auto lets CozyNomics pick the cheapest source.",
-            "window_drop_detection": "Pauses the room when its temperature suddenly drops, as when a window is opened. For rooms without window sensors."
+            "window_drop_detection": "Pauses the room when its temperature suddenly drops, as when a window is opened. For rooms without window sensors.",
+            "hot_water_entities": "Sensors that are on while a shower or bath warms the room, such as a shower detected from humidity. Its temperature then falling again is the steam clearing, not an open window."
           }
         },
         "reconfigure": {
