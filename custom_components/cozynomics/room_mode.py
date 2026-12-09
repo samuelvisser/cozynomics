@@ -1,0 +1,103 @@
+"""Room modes: what a room is set to do.
+
+A room is off, heats, cools, picks either as needed (auto), or sits in frost
+protection. Its thermostat (`climate.cozynomics_<room>`, or the room's own
+climate entity) shows the mode, except that both ways of being off show as
+Off there:
+
+  * Off: nothing runs for the room, and its radiator valves are switched
+    off too. For a room that is aired all day; nothing protects it.
+  * Frost protection: nothing runs either, but the radiator valves stay on at
+    the house's frost protection temperature (`valve_standby_temp`), so they
+    keep the room from freezing on their own if Home Assistant stops.
+    CozyNomics watches the room as well: once it drops below that
+    temperature, the room turns on and heats to `frost_recovery` above it
+    (with whatever is cheapest), then goes back to frost protection.
+
+`select.cozynomics_<room>_room_mode` shows and sets the mode. Switching the
+thermostat off (the Home app, a dashboard) puts the room in its own
+`off_mode`, frost protection unless the room says otherwise. A schedule can
+pick either off mode like a preset (`select.cozynomics_<room>_scheduled_preset`),
+and a later scheduled temperature turns the room back on.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from typing import Any
+
+ROOM_MODE_OFF = "off"
+ROOM_MODE_HEAT = "heat"
+ROOM_MODE_COOL = "cool"
+ROOM_MODE_AUTO = "auto"
+ROOM_MODE_FROST = "frost_protection"
+# In the order a person reads them.
+ROOM_MODE_OPTIONS = [ROOM_MODE_OFF, ROOM_MODE_HEAT, ROOM_MODE_COOL, ROOM_MODE_AUTO, ROOM_MODE_FROST]
+# Both show as Off on the room's thermostat.
+OFF_ROOM_MODES = (ROOM_MODE_OFF, ROOM_MODE_FROST)
+DEFAULT_OFF_MODE = ROOM_MODE_FROST
+# Rooms that heat when they get cold: CozyNomics itself keeps these from
+# freezing (the boiler needn't fire for a valve's own frost standby).
+FROST_GUARDED_MODES = (ROOM_MODE_HEAT, ROOM_MODE_AUTO, ROOM_MODE_FROST)
+
+# The virtual thermostat's own mode while Away shows it as off (climate.py).
+ATTR_MODE_AFTER_AWAY = "mode_after_away"
+
+# Presets a schedule can pick to switch a room off (select.py), by name.
+SCHEDULE_OFF_PRESETS: dict[str, str] = {
+    "Frost protection": ROOM_MODE_FROST,
+    "Off": ROOM_MODE_OFF,
+}
+
+# Thermostat (hvac) modes per room mode, best first; auto is heat_cool on a
+# thermostat with a heating and a cooling setpoint.
+_HVAC_FOR_MODE: dict[str, tuple[str, ...]] = {
+    ROOM_MODE_HEAT: ("heat",),
+    ROOM_MODE_COOL: ("cool",),
+    ROOM_MODE_AUTO: ("auto", "heat_cool"),
+}
+
+
+def room_off_mode(room: Mapping[str, Any]) -> str:
+    """What Off on the room's thermostat means for this room."""
+    mode = room.get("off_mode")
+    return mode if mode in OFF_ROOM_MODES else DEFAULT_OFF_MODE
+
+
+def mode_from_hvac(hvac: str | None, off_mode: str) -> str | None:
+    """The room mode a thermostat in `hvac` mode stands for; None when the
+    thermostat isn't there to say."""
+    if hvac is None or hvac in ("unknown", "unavailable"):
+        return None
+    if hvac == "off":
+        return off_mode
+    for mode, hvacs in _HVAC_FOR_MODE.items():
+        if hvac in hvacs:
+            return mode
+    return None
+
+
+def hvac_for_mode(mode: str, hvac_modes: Iterable[str]) -> str | None:
+    """The thermostat mode that puts a room in `mode`, among what the
+    thermostat offers; None if it offers none."""
+    offered = list(hvac_modes)
+    if mode in OFF_ROOM_MODES:
+        return "off" if "off" in offered else None
+    return next((h for h in _HVAC_FOR_MODE.get(mode, ()) if h in offered), None)
+
+
+def mode_options(hvac_modes: Iterable[str]) -> list[str]:
+    """The room modes a thermostat offering `hvac_modes` can be put in."""
+    offered = list(hvac_modes)
+    return [mode for mode in ROOM_MODE_OPTIONS if hvac_for_mode(mode, offered) is not None]
+
+
+@dataclass(slots=True)
+class FrostWake:
+    """A room in frost protection that turned itself on because it got too
+    cold: it heats to `target` and then goes back to frost protection, with
+    the setpoint it had before (`restore`) back on its thermostat."""
+
+    target: float
+    restore: float | None

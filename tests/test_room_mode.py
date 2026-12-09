@@ -1,0 +1,306 @@
+"""Room modes: off, heat, cool, auto and frost protection (room_mode.py)."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from homeassistant.config_entries import ConfigSubentryData
+from homeassistant.core import HomeAssistant
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+from custom_components.cozynomics.const import (
+    DEFAULT_BOILER,
+    DOMAIN,
+    OPT_BOILER,
+    OPT_GENERAL,
+    SUBENTRY_ROOM,
+)
+from custom_components.cozynomics.migration import CONFIG_ENTRY_VERSION
+from custom_components.cozynomics.room_mode import (
+    ROOM_MODE_AUTO,
+    ROOM_MODE_COOL,
+    ROOM_MODE_FROST,
+    ROOM_MODE_HEAT,
+    ROOM_MODE_OFF,
+    hvac_for_mode,
+    mode_from_hvac,
+    mode_options,
+)
+
+from .test_decision_loop import (
+    EMMA,
+    VALVE,
+    Services,
+    _coordinator,
+    _emma,
+    _emma_boiler,
+    _room,
+    _room_temp,
+    _run,
+)
+from .test_decision_loop import (
+    THERMOSTAT as PLAIN_THERMOSTAT,
+)
+
+THERMOSTAT = "climate.cozynomics_bedroom"
+MODE = "select.cozynomics_bedroom_room_mode"
+PRESET = "select.cozynomics_bedroom_scheduled_preset"
+SCHEDULED = "number.cozynomics_bedroom_scheduled_temperature"
+SENSOR = "sensor.bedroom_temperature"
+AC = "climate.bedroom_ac"
+STANDBY = DEFAULT_BOILER["valve_standby_temp"]
+
+
+# -- The mapping ---------------------------------------------------------------------
+
+
+def test_both_off_modes_show_as_off_on_the_thermostat() -> None:
+    hvacs = ["off", "heat", "cool", "heat_cool"]
+    assert hvac_for_mode(ROOM_MODE_FROST, hvacs) == "off"
+    assert hvac_for_mode(ROOM_MODE_OFF, hvacs) == "off"
+    assert hvac_for_mode(ROOM_MODE_AUTO, hvacs) == "heat_cool"
+    assert mode_from_hvac("off", ROOM_MODE_FROST) == ROOM_MODE_FROST
+    assert mode_from_hvac("heat_cool", ROOM_MODE_FROST) == ROOM_MODE_AUTO
+
+
+def test_a_heat_only_room_offers_no_cool() -> None:
+    assert mode_options(["off", "heat", "auto"]) == [
+        ROOM_MODE_OFF, ROOM_MODE_HEAT, ROOM_MODE_AUTO, ROOM_MODE_FROST
+    ]
+
+
+# -- In Home Assistant -----------------------------------------------------------------
+
+
+async def _setup(hass: HomeAssistant, **room: Any) -> MockConfigEntry:
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=CONFIG_ENTRY_VERSION,
+        unique_id=DOMAIN,
+        options={OPT_GENERAL: {}, OPT_BOILER: dict(DEFAULT_BOILER)},
+        subentries_data=[
+            ConfigSubentryData(
+                data={
+                    "room_id": "bedroom",
+                    "name": "Bedroom",
+                    "current_temp_entity": SENSOR,
+                    "ac_entities": [AC],
+                    **room,
+                },
+                subentry_type=SUBENTRY_ROOM,
+                title="Bedroom",
+                unique_id="bedroom",
+            )
+        ],
+    )
+    entry.add_to_hass(hass)
+    hass.states.async_set(SENSOR, "18.0")
+    hass.states.async_set(AC, "off", {"temperature": 20, "target_temp_step": 1})
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def _select(hass: HomeAssistant, entity_id: str, option: str) -> None:
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": entity_id, "option": option}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+
+async def _hvac(hass: HomeAssistant, mode: str) -> None:
+    await hass.services.async_call(
+        "climate", "set_hvac_mode", {"entity_id": THERMOSTAT, "hvac_mode": mode}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+
+async def _cycle(hass: HomeAssistant, entry: MockConfigEntry) -> None:
+    await entry.runtime_data.coordinator.async_run_once()
+    await hass.async_block_till_done()
+
+
+async def test_the_room_mode_select_sets_the_thermostat(hass: HomeAssistant) -> None:
+    await _setup(hass)
+    assert hass.states.get(MODE).attributes["options"] == [
+        ROOM_MODE_OFF, ROOM_MODE_HEAT, ROOM_MODE_COOL, ROOM_MODE_AUTO, ROOM_MODE_FROST
+    ]
+
+    await _select(hass, MODE, ROOM_MODE_HEAT)
+    assert hass.states.get(THERMOSTAT).state == "heat"
+    assert hass.states.get(MODE).state == ROOM_MODE_HEAT
+
+    await _select(hass, MODE, ROOM_MODE_FROST)
+    assert hass.states.get(THERMOSTAT).state == "off"
+    assert hass.states.get(MODE).state == ROOM_MODE_FROST
+
+    await _select(hass, MODE, ROOM_MODE_OFF)
+    assert hass.states.get(THERMOSTAT).state == "off"
+    assert hass.states.get(MODE).state == ROOM_MODE_OFF
+
+    await _select(hass, MODE, ROOM_MODE_AUTO)
+    assert hass.states.get(THERMOSTAT).state == "heat_cool"
+
+
+@pytest.mark.parametrize(("off_mode", "expected"), [(None, ROOM_MODE_FROST), ("off", ROOM_MODE_OFF)])
+async def test_switching_the_thermostat_off_uses_the_rooms_off_mode(
+    hass: HomeAssistant, off_mode: str | None, expected: str
+) -> None:
+    await _setup(hass, **({"off_mode": off_mode} if off_mode else {}))
+    await _hvac(hass, "heat")
+    await _select(hass, MODE, ROOM_MODE_OFF if expected == ROOM_MODE_FROST else ROOM_MODE_FROST)
+    await _hvac(hass, "heat")
+    await _hvac(hass, "off")  # the Home app
+    assert hass.states.get(MODE).state == expected
+
+
+async def test_a_room_in_frost_protection_turns_on_when_too_cold(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    await _hvac(hass, "heat")
+    await hass.services.async_call(
+        "climate", "set_temperature",
+        {"entity_id": THERMOSTAT, "target_temp_low": 20, "target_temp_high": 25},
+        blocking=True,
+    )
+    await _select(hass, MODE, ROOM_MODE_FROST)
+    await _cycle(hass, entry)
+    assert hass.states.get("sensor.bedroom_reasoning").state.startswith("frost protection")
+
+    hass.states.async_set(SENSOR, str(STANDBY - 0.5))
+    await _cycle(hass, entry)
+    state = hass.states.get(THERMOSTAT)
+    assert state.state == "heat"
+    assert state.attributes["target_temp_low"] == STANDBY + 2
+    assert hass.states.get(MODE).state == ROOM_MODE_HEAT
+
+    hass.states.async_set(SENSOR, str(STANDBY + 1))
+    await _cycle(hass, entry)
+    assert hass.states.get(THERMOSTAT).state == "heat"  # not there yet
+
+    hass.states.async_set(SENSOR, str(STANDBY + 2.1))
+    await _cycle(hass, entry)
+    state = hass.states.get(THERMOSTAT)
+    assert state.state == "off"
+    assert state.attributes["target_temp_low"] == 20  # its own setpoint back
+    assert hass.states.get(MODE).state == ROOM_MODE_FROST
+
+
+async def test_a_room_switched_off_doesnt_turn_on_when_cold(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    await _select(hass, MODE, ROOM_MODE_OFF)
+    hass.states.async_set(SENSOR, str(STANDBY - 3))
+    await _cycle(hass, entry)
+    assert hass.states.get(THERMOSTAT).state == "off"
+
+
+async def test_a_person_changing_a_woken_room_keeps_it_on(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    await _select(hass, MODE, ROOM_MODE_FROST)
+    hass.states.async_set(SENSOR, str(STANDBY - 1))
+    await _cycle(hass, entry)
+    await hass.services.async_call(
+        "climate", "set_temperature",
+        {"entity_id": THERMOSTAT, "target_temp_low": 19, "target_temp_high": 25},
+        blocking=True,
+    )
+    hass.states.async_set(SENSOR, str(STANDBY + 5))
+    await _cycle(hass, entry)
+    assert hass.states.get(THERMOSTAT).state == "heat"
+
+
+async def test_a_schedule_switches_the_room_to_frost_protection_and_back(
+    hass: HomeAssistant,
+) -> None:
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data.coordinator
+    await _hvac(hass, "heat")
+    coordinator.schedule.room("bedroom").hold = None  # no change by hand pending
+
+    await _select(hass, PRESET, "Frost protection")
+    assert hass.states.get(THERMOSTAT).state == "off"
+    assert hass.states.get(MODE).state == ROOM_MODE_FROST
+
+    coordinator.schedule.room("bedroom").last_change = None  # the next slot
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": SCHEDULED, "value": 20}, blocking=True
+    )
+    await hass.async_block_till_done()
+    state = hass.states.get(THERMOSTAT)
+    assert state.state == "heat"
+    assert state.attributes["target_temp_low"] == 20
+
+
+async def test_a_schedule_leaves_a_room_switched_off_by_hand_off(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data.coordinator
+    await _hvac(hass, "off")  # by hand
+    coordinator.schedule.room("bedroom").hold = None
+    await hass.services.async_call(
+        "number", "set_value", {"entity_id": SCHEDULED, "value": 20}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(THERMOSTAT).state == "off"
+
+
+# -- Radiator valves and the boiler ----------------------------------------------------------
+
+
+@pytest.fixture
+def services(hass: HomeAssistant) -> Services:
+    return Services(hass)
+
+
+def _room_thermostat_off(hass: HomeAssistant) -> None:
+    hass.states.async_set(
+        PLAIN_THERMOSTAT, "off", {"temperature": 20, "hvac_modes": ["off", "heat"], "min_temp": 7}
+    )
+
+
+def _standby_valve(hass: HomeAssistant, current: float, action: str = "heating") -> None:
+    hass.states.async_set(
+        VALVE,
+        "heat",
+        {
+            "temperature": STANDBY,
+            "current_temperature": current,
+            "hvac_action": action,
+            "min_temp": 4,
+            "max_temp": 35,
+        },
+    )
+
+
+async def test_frost_protection_keeps_the_valve_on_standby(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """Even in a room whose valves go off while idle: frost protection
+    always keeps them at the frost protection temperature."""
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE], valve_idle="off"))
+    _room_thermostat_off(hass)
+    _room_temp(hass, 18.0)
+    _standby_valve(hass, 18.0, "idle")
+    await _run(hass, coordinator)
+    assert services.to("climate.set_hvac_mode", VALVE) == []
+
+    coordinator.off_modes["room"] = ROOM_MODE_OFF
+    await _run(hass, coordinator)
+    assert services.to("climate.set_hvac_mode", VALVE) == [{"entity_id": VALVE, "hvac_mode": "off"}]
+
+
+async def test_a_standby_valve_in_a_guarded_room_doesnt_fire_the_boiler(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """The valve at its frost standby calls for heat by itself; the room's
+    own temperature is fine, so CozyNomics doesn't fire the boiler for it
+    (it turns the room on itself if it gets that cold)."""
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_emma_boiler())
+    _room_thermostat_off(hass)
+    _room_temp(hass, STANDBY + 3)
+    _standby_valve(hass, STANDBY - 1)  # its own sensor reads low
+    _emma(hass, own=20.0)
+
+    await _run(hass, coordinator)
+    assert coordinator.boiler_status.valve_entities == []
+    assert not coordinator.boiler_status.firing
+    assert services.to("climate.set_temperature", EMMA) == []

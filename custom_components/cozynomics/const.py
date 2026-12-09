@@ -287,6 +287,10 @@ DEFAULT_GENERAL: dict = {
     # the room's minimum. Switching a device on counts too (see
     # coordinator._keeps_room_off).
     "wake_room_min_change": 3.0,
+    # A room in frost protection that drops below the frost protection
+    # temperature (the boiler's `valve_standby_temp`) turns on and heats to
+    # this far above it, then goes back to frost protection (room_mode.py).
+    "frost_recovery": 2.0,
     # With a house heat source other than auto, a room colder than this goes
     # back to auto (see coordinator.async_set_heat_source).
     "heat_source_floor": 16.0,

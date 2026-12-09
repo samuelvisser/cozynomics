@@ -28,6 +28,7 @@ from homeassistant.util import slugify
 
 from .channels import CHANNELS
 from .night import parse_time
+from .room_mode import room_off_mode
 from .const import (
     RADIATOR_HISTORIES,
     RADIATOR_HISTORY_UNKNOWN,
@@ -168,6 +169,7 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "ac_hold_release",
         "override_window_hours",
         "wake_room_min_change",
+        "frost_recovery",
         "heat_source_floor",
         "full_blast_heat_above",
         "full_blast_heat_until",
@@ -347,6 +349,8 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         # Sensors that say hot water is warming the room (a shower detected
         # from humidity): a drop then is steam clearing, not a window.
         "hot_water_entities": as_entity_list(raw.get("hot_water_entities")),
+        # What Off on the room's thermostat means (room_mode.py).
+        "off_mode": room_off_mode(raw),
         "valve_idle": (
             raw.get("valve_idle")
             if raw.get("valve_idle") in VALVE_IDLE_MODES
