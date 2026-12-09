@@ -13,8 +13,9 @@ Room mode: `select.cozynomics_<room>_room_mode` (off, heat, cool, auto,
 frost protection; room_mode.py), for rooms with a climate thermostat.
 
 Auto level: `select.cozynomics_<room>_auto_level` (1 gentle, 2 normal,
-3 fast; see auto_level.py). 1 and 3 are temporary and go back to 2 at the
-schedule, like a change by hand.
+3 fast; see auto_level.py), for rooms with an AC or an electric heater. 1
+and 3 are temporary and go back to 2 at the schedule, like a change by hand.
+The room thermostat offers the same levels as its fan modes.
 """
 
 from __future__ import annotations
@@ -26,7 +27,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import CozyNomicsConfigEntry
-from .auto_level import LEVELS, from_option
+from .auto_level import OPTIONS, from_option, has_levels
 from .auto_level import level as auto_level
 from .const import DOMAIN, HEAT_SOURCE_AUTO, HEAT_SOURCES, NAME
 from .coordinator import CozyNomicsCoordinator
@@ -105,8 +106,7 @@ class CozyNomicsAutoLevel(SelectEntity):
     _attr_has_entity_name = True
     _attr_should_poll = False
     _attr_translation_key = "auto_level"
-    _attr_icon = "mdi:speedometer"
-    _attr_options = [option.option for option in LEVELS.values()]
+    _attr_options = OPTIONS
 
     def __init__(self, coordinator: CozyNomicsCoordinator, room: dict) -> None:
         self._coordinator = coordinator
@@ -236,7 +236,7 @@ class _PresetSelectManager:
     def sync(self, config: dict) -> None:
         rooms = {room["id"]: room for room in config.get("rooms", [])}
         presets = config.get("general", {}).get("schedule_presets", [])
-        wanted = {(room_id, "auto_level") for room_id in rooms}
+        wanted = {(room_id, "auto_level") for room_id, room in rooms.items() if has_levels(room)}
         # Every room can be scheduled off, even with no presets named.
         wanted |= {(room_id, "preset") for room_id in rooms}
         wanted |= {

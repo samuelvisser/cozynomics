@@ -713,9 +713,9 @@
       "auto_level": {
         "name": "Auto level",
         "state": {
-          "1_gentle": "1 (gentle)",
-          "2_normal": "2 (normal)",
-          "3_fast": "3 (fast)"
+          "1 gentle": "1 (gentle)",
+          "2 normal": "2 (normal)",
+          "3 fast": "3 (fast)"
         }
       },
       "heat_source": {
@@ -724,6 +724,21 @@
           "auto": "Auto",
           "ac_only": "AC only",
           "boiler_only": "Boiler only"
+        }
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "name": "Thermostat",
+        "state_attributes": {
+          "fan_mode": {
+            "name": "Level",
+            "state": {
+              "1 gentle": "1 (gentle)",
+              "2 normal": "2 (normal)",
+              "3 fast": "3 (fast)"
+            }
+          }
         }
       }
     }

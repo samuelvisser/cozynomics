@@ -8,7 +8,13 @@ import pytest
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import async_mock_service
 
-from custom_components.cozynomics.auto_level import device_setpoint, level
+from custom_components.cozynomics.auto_level import (
+    OPTIONS,
+    device_setpoint,
+    from_option,
+    has_levels,
+    level,
+)
 from custom_components.cozynomics.schedule import EDGE_LOW, ScheduleHolds
 
 from .test_decision_loop import (
@@ -131,7 +137,7 @@ async def test_select_and_switch_reset_at_the_schedule(hass: HomeAssistant) -> N
     coordinator = entry.runtime_data.coordinator
     level = "select.cozynomics_bedroom_auto_level"
     blast = "switch.cozynomics_bedroom_full_blast"
-    assert hass.states.get(level).state == "2_normal"
+    assert hass.states.get(level).state == "2 normal"
     assert hass.states.get(blast).state == "off"
 
     await _number(hass, SCHEDULED, 21)
@@ -139,7 +145,7 @@ async def test_select_and_switch_reset_at_the_schedule(hass: HomeAssistant) -> N
     coordinator.schedule.room("bedroom").hold = None
     coordinator.schedule.room("bedroom").last_change = None
     await hass.services.async_call(
-        "select", "select_option", {"entity_id": level, "option": "3_fast"}, blocking=True
+        "select", "select_option", {"entity_id": level, "option": "3 fast"}, blocking=True
     )
     await hass.services.async_call("switch", "turn_on", {"entity_id": blast}, blocking=True)
     await hass.async_block_till_done()
@@ -149,13 +155,13 @@ async def test_select_and_switch_reset_at_the_schedule(hass: HomeAssistant) -> N
 
     # Set just now, so the next schedule change carries them; the one after ends them.
     await _number(hass, SCHEDULED, 21.5)
-    assert hass.states.get(level).state == "3_fast"
+    assert hass.states.get(level).state == "3 fast"
     coordinator.schedule.room("bedroom").last_change = None
     for temp in coordinator.schedule.room("bedroom").temporary.values():
         temp.since -= timedelta(hours=3)
     await _number(hass, SCHEDULED, 21)
     await hass.async_block_till_done()
-    assert hass.states.get(level).state == "2_normal"
+    assert hass.states.get(level).state == "2 normal"
     assert hass.states.get(blast).state == "off"
 
 
@@ -186,3 +192,44 @@ async def test_the_switch_does_nothing_when_close_already(hass: HomeAssistant) -
     await hass.async_block_till_done()
     assert hass.states.get("switch.cozynomics_bedroom_full_blast").state == "off"
     assert "bedroom" not in entry.runtime_data.coordinator.full_blasts
+
+
+def test_options_read_well_and_old_spellings_still_work() -> None:
+    assert OPTIONS == ["1 gentle", "2 normal", "3 fast"]
+    assert from_option("1 gentle").level == 1
+    assert from_option("3_fast").level == 3  # as spelled before 0.17
+    assert from_option("2").level == 2
+    with pytest.raises(ValueError):
+        from_option("4 warp")
+
+
+def test_only_rooms_with_noisy_sources_have_levels() -> None:
+    assert has_levels({"ac_unit_ids": ["clim3"]})
+    assert has_levels({"heater_entities": ["switch.heater"]})
+    assert not has_levels({"radiator_entities": ["climate.valve"], "ac_unit_ids": []})
+
+
+async def test_the_room_thermostat_sets_the_level_as_its_fan_mode(hass: HomeAssistant) -> None:
+    entry = await _setup(hass)
+    coordinator = entry.runtime_data.coordinator
+    thermostat = "climate.cozynomics_bedroom"
+    attrs = hass.states.get(thermostat).attributes
+    assert attrs["fan_modes"] == OPTIONS
+    assert attrs["fan_mode"] == "2 normal"
+
+    await hass.services.async_call(
+        "climate", "set_fan_mode", {"entity_id": thermostat, "fan_mode": "3 fast"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    assert coordinator.auto_levels["bedroom"] == 3
+    assert hass.states.get("select.cozynomics_bedroom_auto_level").state == "3 fast"
+    assert hass.states.get(thermostat).attributes["fan_mode"] == "3 fast"
+
+    # The select moves the thermostat along.
+    await hass.services.async_call(
+        "select", "select_option",
+        {"entity_id": "select.cozynomics_bedroom_auto_level", "option": "1 gentle"},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+    assert hass.states.get(thermostat).attributes["fan_mode"] == "1 gentle"

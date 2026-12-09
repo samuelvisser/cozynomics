@@ -1,0 +1,28 @@
+{
+  "entity": {
+    "select": {
+      "auto_level": {
+        "default": "mdi:speedometer",
+        "state": {
+          "1 gentle": "mdi:speedometer-slow",
+          "2 normal": "mdi:speedometer-medium",
+          "3 fast": "mdi:speedometer"
+        }
+      }
+    },
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "fan_mode": {
+            "default": "mdi:speedometer",
+            "state": {
+              "1 gentle": "mdi:speedometer-slow",
+              "2 normal": "mdi:speedometer-medium",
+              "3 fast": "mdi:speedometer"
+            }
+          }
+        }
+      }
+    }
+  }
+}
