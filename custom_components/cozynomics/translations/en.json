@@ -55,6 +55,7 @@
               "heating_check_minutes": "Check heating after",
               "override_window_hours": "Hand changes before a schedule change",
               "wake_room_min_change": "Device change that turns an off room on",
+              "frost_recovery": "Frost protection heats up by",
               "schedule_presets": "Presets",
               "notify_services": "Emergency notifications",
               "full_blast_heat_above": "Full blast heating above",
@@ -72,6 +73,7 @@
               "heating_check_minutes": "How long a room may be heated without getting warmer before CozyNomics flags it. 0 turns the check off.",
               "override_window_hours": "A target set by hand holds until the next schedule change. Set this close before a schedule change, it also holds through the block after it. Rooms can set their own.",
               "wake_room_min_change": "A device's temperature changed by hand (a valve knob, an AC remote) turns a room that is off on only if it moved at least this much. Smaller changes, such as a one-step blip on a valve at standby, are ignored, and so is a setting below the room's minimum. Switching a device on counts too.",
+              "frost_recovery": "A room in frost protection that gets colder than the frost protection temperature turns on and heats to this much above it, then goes back to frost protection.",
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "full_blast_heat_above": "Setting a room's thermostat, or one of its devices, to heat above this asks for as much heat as possible: every heat source at full until the room reaches Full blast heating until. The setpoint then goes back to this value and the room heats on as normal. 35 turns it off.",
@@ -228,6 +230,7 @@
               "heating_check_minutes": "Check heating after",
               "override_window_hours": "Hand changes before a schedule change",
               "wake_room_min_change": "Device change that turns an off room on",
+              "frost_recovery": "Frost protection heats up by",
               "schedule_presets": "Presets",
               "notify_services": "Emergency notifications",
               "full_blast_heat_above": "Full blast heating above",
@@ -245,6 +248,7 @@
               "heating_check_minutes": "How long a room may be heated without getting warmer before CozyNomics flags it. 0 turns the check off.",
               "override_window_hours": "A target set by hand holds until the next schedule change. Set this close before a schedule change, it also holds through the block after it. Rooms can set their own.",
               "wake_room_min_change": "A device's temperature changed by hand (a valve knob, an AC remote) turns a room that is off on only if it moved at least this much. Smaller changes, such as a one-step blip on a valve at standby, are ignored, and so is a setting below the room's minimum. Switching a device on counts too.",
+              "frost_recovery": "A room in frost protection that gets colder than the frost protection temperature turns on and heats to this much above it, then goes back to frost protection.",
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "full_blast_heat_above": "Setting a room's thermostat, or one of its devices, to heat above this asks for as much heat as possible: every heat source at full until the room reaches Full blast heating until. The setpoint then goes back to this value and the room heats on as normal. 35 turns it off.",
@@ -362,7 +366,7 @@
               "standby_setpoint": "Thermostat standby setpoint",
               "demand_offset": "Raise by",
               "max_setpoint": "Highest thermostat setpoint",
-              "valve_standby_temp": "Valve standby temperature",
+              "valve_standby_temp": "Frost protection temperature",
               "valve_control": "How radiator valves are driven",
               "valve_full_open_below": "Fully open at",
               "valve_min_opening": "Smallest opening",
@@ -383,7 +387,7 @@
               "standby_setpoint": "Thermostat setpoint only: what it is set to while no room needs boiler heat. Leave empty to return to the setpoint it had before CozyNomics raised it, so your own setting and schedule stay in charge.",
               "demand_offset": "Thermostat setpoint only: how far above its own temperature it is set while a room needs heat.",
               "max_setpoint": "Thermostat setpoint only: never set it higher than this, which caps how warm its own room gets.",
-              "valve_standby_temp": "What smart radiator valves are set to while their room doesn't need boiler heat. Also their frost protection: a closed valve still opens below this.",
+              "valve_standby_temp": "What smart radiator valves are set to while their room doesn't need boiler heat, and in frost protection, so a closed valve still opens below this if Home Assistant stops. A room in frost protection colder than this turns on.",
               "valve_control": "Thermostatic: each valve gets the room's target and regulates itself. Position: CozyNomics sets how far each valve opens, so only the rooms that need heat get hot water. Valves that can't take a position stay thermostatic.",
               "valve_full_open_below": "Position control: how far below its target a room must be for its valves to open fully. Closer to the target they open proportionally less.",
               "valve_min_opening": "Position control: the least a valve opens while its room calls for heat, so water still flows.",
@@ -511,6 +515,7 @@
                 "valve_max_opening_night": "Largest opening at night",
                 "valve_coast_minutes": "Radiators stay warm for",
                 "boiler_off_above": "Keep the boiler off above",
+                "off_mode": "Thermostat off means",
                 "valve_idle": "Radiator valves while no heat is needed",
                 "override_window_hours": "Hand changes before a schedule change",
                 "heater_power": "Power of the electric heaters"
@@ -528,7 +533,8 @@
                 "valve_max_opening_night": "Position control: the same during the night (general settings, Night), for a radiator next to a cot. Empty follows the boiler's night setting, else this room's largest opening.",
                 "valve_coast_minutes": "Minutes of stored radiator heat this room may finish on before reaching its target. Empty follows the boiler setting; 0 turns coasting off for this room.",
                 "boiler_off_above": "Only for a room with a manual radiator. While this room is warmer than this, the boiler isn't used for other rooms. Empty follows the boiler setting.",
-                "valve_idle": "Frost standby keeps the valves at the boiler's valve standby temperature, so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection.",
+                "off_mode": "What switching the room's thermostat off does. Frost protection keeps the radiator valves at the frost protection temperature and turns the room on if it gets that cold; Off switches everything off, with no frost protection.",
+                "valve_idle": "While the room is on but needs no radiator heat. Frost standby keeps the valves at the boiler's valve standby temperature, so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection.",
                 "override_window_hours": "A target set by hand this close before a schedule change also holds through the block after it. Empty follows the house setting.",
                 "heater_power": "All of this room's electric heaters together, from their labels. For the cost estimates; empty if unknown."
               }
@@ -641,6 +647,12 @@
         "position": "Position (CozyNomics sets how far it opens)"
       }
     },
+    "off_mode": {
+      "options": {
+        "frost_protection": "Frost protection",
+        "off": "Off"
+      }
+    },
     "valve_idle": {
       "options": {
         "standby": "Frost standby",
@@ -676,6 +688,16 @@
       }
     },
     "select": {
+      "room_mode": {
+        "name": "Room mode",
+        "state": {
+          "off": "Off",
+          "heat": "Heat",
+          "cool": "Cool",
+          "auto": "Auto",
+          "frost_protection": "Frost protection"
+        }
+      },
       "auto_level": {
         "name": "Auto level",
         "state": {

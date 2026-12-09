@@ -78,6 +78,7 @@ from .flow_fields import (
 )
 from .forecast_record import DEFAULT_MODELS as DEFAULT_FORECAST_MODELS, OPEN_METEO_MODELS
 from .migration import CONFIG_ENTRY_VERSION
+from .room_mode import DEFAULT_OFF_MODE, OFF_ROOM_MODES
 
 # Suggestions below this score are too much of a guess to pre-fill.
 _SUGGESTION_MIN_SCORE = 80
@@ -136,6 +137,8 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["override_window_hours"]),
     Field("wake_room_min_change", number(0, 10, 0.5, "°C"), section="defaults",
           default=DEFAULT_GENERAL["wake_room_min_change"]),
+    Field("frost_recovery", number(0.5, 10, 0.5, "°C"), section="defaults",
+          default=DEFAULT_GENERAL["frost_recovery"]),
     Field("heat_source_floor", number(5, 25, 0.5, "°C"), section="defaults",
           default=DEFAULT_GENERAL["heat_source_floor"]),
     Field("schedule_presets", TEXT_LIST, section="defaults",
@@ -448,6 +451,8 @@ ROOM_SETTINGS_FIELDS: tuple[Field, ...] = (
     Field("valve_max_opening", number(5, 100, 5, "%"), section="advanced"),
     Field("valve_max_opening_night", number(5, 100, 5, "%"), section="advanced"),
     Field("valve_coast_minutes", number(0, 120, 5, "min"), section="advanced"),
+    Field("off_mode", choice(list(OFF_ROOM_MODES), "off_mode"), section="advanced",
+          required=True, default=DEFAULT_OFF_MODE),
     Field("valve_idle", choice(VALVE_IDLE_MODES, "valve_idle"), section="advanced",
           required=True, default=VALVE_IDLE_STANDBY),
     Field("boiler_off_above", number(10, 30, 0.5, "°C"), section="advanced"),

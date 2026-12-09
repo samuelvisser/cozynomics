@@ -55,6 +55,13 @@ class RoomSchedule:
     # Temporary states (an auto level, full blast) by name, ending at a
     # schedule change like a change by hand.
     temporary: dict[str, ManualHold] = field(default_factory=dict)
+    # An off mode the schedule picked during Away, applied when Away ends
+    # (room_mode.py); None once the schedule asked for temperatures again.
+    off: str | None = None
+    # The mode the schedule switched the room off from: a later scheduled
+    # temperature turns it back on in it. None when a person switched the
+    # room off, or changed it since.
+    resume: str | None = None
 
 
 # Defaults for a new room's preset temperatures: (heating, cooling).

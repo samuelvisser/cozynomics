@@ -137,7 +137,9 @@ async def test_the_schedule_sets_the_room_unless_held_by_hand(hass: HomeAssistan
 
 async def test_a_preset_sets_its_temperatures(hass: HomeAssistant) -> None:
     await _setup(hass)
-    assert hass.states.get(PRESET).attributes["options"] == ["Comfort", "Eco", "Sleep"]
+    assert hass.states.get(PRESET).attributes["options"] == [
+        "Comfort", "Eco", "Sleep", "Frost protection", "Off"
+    ]
     assert hass.states.get("number.cozynomics_bedroom_eco_temperature").state == "17.0"
 
     await hass.services.async_call(
@@ -213,7 +215,8 @@ async def test_status_says_off_or_away_not_unavailable(hass: HomeAssistant) -> N
     await coordinator.async_run_once()
     await hass.async_block_till_done()
     assert hass.states.get("sensor.bedroom_status").state == "off"  # thermostat off
-    assert hass.states.get("sensor.bedroom_reasoning").state == "the thermostat is off"
+    # Off on the thermostat is frost protection by default (room_mode.py).
+    assert hass.states.get("sensor.bedroom_reasoning").state.startswith("frost protection")
 
     await coordinator.async_set_away(True)
     await hass.async_block_till_done()

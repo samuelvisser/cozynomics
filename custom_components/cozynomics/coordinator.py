@@ -90,6 +90,19 @@ from .overrides import KIND_AC, KIND_HEATER, KIND_VALVE, OWN_COMMANDS, ManualOve
 from .valves import find_position_control
 from .liveness import DATA_CHECK_INS, CheckIns, describe_silence
 from .roomtemp import quiet_sources, room_current, room_max_age, room_sources
+from .room_mode import (
+    ATTR_MODE_AFTER_AWAY,
+    FROST_GUARDED_MODES,
+    OFF_ROOM_MODES,
+    ROOM_MODE_FROST,
+    ROOM_MODE_HEAT,
+    SCHEDULE_OFF_PRESETS,
+    FrostWake,
+    hvac_for_mode,
+    mode_from_hvac,
+    mode_options,
+    room_off_mode,
+)
 from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
 from .windows import RoomWindow, WindowSettings, hot_water_in_use
 
@@ -348,6 +361,13 @@ class CozyNomicsCoordinator:
         # Radiator valves whose power (opening, %) was set by hand (fan.py),
         # held until the schedule moves on like any change by hand.
         self.valve_power: dict[str, float] = {}
+        # Which off each room is in while its thermostat shows Off: off or
+        # frost protection (room_mode.py); the room's `off_mode` if unset.
+        self.off_modes: dict[str, str] = {}
+        # Rooms whose off mode was just picked, while their thermostat goes off.
+        self._off_pending: set[str] = set()
+        # Rooms in frost protection that turned on because they got too cold.
+        self._frost_wakes: dict[str, FrostWake] = {}
 
     # -- Radiators ----------------------------------------------------------------
 
@@ -798,6 +818,9 @@ class CozyNomicsCoordinator:
             for room_id, targets in self.schedule.release_all().items():
                 if (room := self._room(room_id)) is not None:
                     await self._async_apply_targets(room, targets)
+            for room in self._config.data.get("rooms", []):
+                if (off := self.schedule.room(room["id"]).off) is not None:
+                    await self._async_schedule_off(room, off)
         await self.async_run_once()
         return self.away_restore
 
@@ -882,11 +905,163 @@ class CozyNomicsCoordinator:
         Home app or a person set a new target, so CozyNomics takes over."""
         if not OWN_COMMANDS.is_own(context):
             self.overrides.pop(room_id, None)
+            # A person has the room now: no going back to frost protection
+            # or to the mode the schedule switched it off from.
+            self._frost_wakes.pop(room_id, None)
+            self.schedule.room(room_id).resume = None
             if (blast := self.full_blasts.get(room_id)) and not blast.manual:
                 # A new setpoint replaces the one that asked for it; the
                 # Full blast switch stays on, as in a car.
                 del self.full_blasts[room_id]
             self.schedule.manual_change(room_id, dt_util.utcnow())
+
+    # -- Room modes (room_mode.py) -----------------------------------------------
+
+    def _thermostat_state(self, room: dict) -> State | None:
+        entity_id = room.get("thermostat_entity") or ""
+        if not entity_id.startswith("climate."):
+            return None  # a number or input_number: no modes
+        return self._hass.states.get(entity_id)
+
+    def room_mode(self, room_id: str) -> str | None:
+        """What the room is set to: off, heat, cool, auto or frost
+        protection; None without a climate thermostat that says. During
+        Away, the mode the room goes back to."""
+        room = self._room(room_id)
+        state = self._thermostat_state(room) if room is not None else None
+        if room is None or state is None:
+            return None
+        hvac = state.attributes.get(ATTR_MODE_AFTER_AWAY) or state.state
+        return mode_from_hvac(hvac, self.off_modes.get(room_id) or room_off_mode(room))
+
+    def room_mode_options(self, room_id: str) -> list[str]:
+        """The modes the room's thermostat can put it in."""
+        room = self._room(room_id)
+        state = self._thermostat_state(room) if room is not None else None
+        return mode_options(state.attributes.get("hvac_modes", [])) if state is not None else []
+
+    @callback
+    def room_switched_off(self, room_id: str) -> None:
+        """The room's thermostat went to Off. Unless an off mode was just
+        picked for it, the room's own `off_mode` applies."""
+        if room_id in self._off_pending or (room := self._room(room_id)) is None:
+            return
+        self.off_modes[room_id] = room_off_mode(room)
+
+    async def async_set_room_mode(
+        self, room_id: str, mode: str, context: Context | None = None
+    ) -> None:
+        """A person (select.py) put the room in `mode`."""
+        room = self._room(room_id)
+        if room is None:
+            raise ServiceValidationError(f"{room_id} isn't a CozyNomics room")
+        if not await self._async_put_room_mode(room, mode, context):
+            raise ServiceValidationError(
+                f"{room.get('name', room_id)} can't be put in {mode}: its thermostat has no such mode"
+            )
+        await self.async_run_once()
+
+    async def _async_put_room_mode(
+        self, room: dict, mode: str, context: Context | None
+    ) -> bool:
+        """Put the room's thermostat in the mode that stands for `mode`.
+        Returns False if it has none."""
+        room_id = room["id"]
+        state = self._thermostat_state(room)
+        hvac = hvac_for_mode(mode, state.attributes.get("hvac_modes", [])) if state else None
+        if state is None or hvac is None:
+            return False
+        if mode in OFF_ROOM_MODES:
+            self.off_modes[room_id] = mode
+        if (state.attributes.get(ATTR_MODE_AFTER_AWAY) or state.state) == hvac:
+            self._notify_listeners()  # off <-> frost protection: the thermostat stays off
+            return True
+        self._off_pending.add(room_id)
+        try:
+            await self._hass.services.async_call(
+                "climate", "set_hvac_mode",
+                {"entity_id": state.entity_id, "hvac_mode": hvac},
+                blocking=True, context=context,
+            )
+        finally:
+            self._off_pending.discard(room_id)
+        return True
+
+    async def _async_frost_guard(self, config: dict) -> None:
+        """A room in frost protection colder than the frost protection
+        temperature turns on and heats to `frost_recovery` above it; once
+        there, it goes back to frost protection with its old setpoint. Away
+        leaves frost to the radiator valves' own standby."""
+        if self.away:
+            return
+        limit = self.standby_setpoint
+        recovery = float(
+            config.get("general", {}).get("frost_recovery") or DEFAULT_GENERAL["frost_recovery"]
+        )
+        for room in config.get("rooms", []):
+            room_id = room["id"]
+            if room.get("mode") == MODE_OFF:
+                continue
+            mode = self.room_mode(room_id)
+            current = _room_current(self._hass, room)
+            if (wake := self._frost_wakes.get(room_id)) is not None:
+                if mode in OFF_ROOM_MODES or mode is None:
+                    del self._frost_wakes[room_id]  # switched off meanwhile
+                elif current is not None and current >= wake.target:
+                    del self._frost_wakes[room_id]
+                    _LOGGER.info("%s is warm enough again: back to frost protection", room_id)
+                    if wake.restore is not None:
+                        await self._async_apply_targets(room, {EDGE_LOW: wake.restore})
+                    await self._async_put_room_mode(
+                        room, ROOM_MODE_FROST, OWN_COMMANDS.context()
+                    )
+                continue
+            if mode != ROOM_MODE_FROST or current is None or current >= limit:
+                continue
+            if not self._can_wake(room):
+                continue
+            state = self._thermostat_state(room)
+            assert state is not None
+            target = limit + recovery
+            if (floor := _as_float(state.attributes.get("min_temp"))) is not None:
+                target = max(target, floor)
+            restore = _as_float(state.attributes.get("temperature"))
+            if restore is None:
+                restore = _as_float(state.attributes.get("target_temp_low"))
+            self._frost_wakes[room_id] = FrostWake(target=target, restore=restore)
+            _LOGGER.warning(
+                "%s dropped to %.1f °C, below frost protection (%.1f °C): heating it to %.1f °C",
+                room_id, current, limit, target,
+            )
+            await self._async_put_room_mode(room, ROOM_MODE_HEAT, OWN_COMMANDS.context())
+            await self._async_apply_targets(room, {EDGE_LOW: target})
+
+    def _can_wake(self, room: dict) -> bool:
+        """Whether the frost guard can turn the room on to heat."""
+        state = self._thermostat_state(room)
+        return state is not None and hvac_for_mode(
+            ROOM_MODE_HEAT, state.attributes.get("hvac_modes", [])
+        ) is not None
+
+    async def _async_schedule_off(self, room: dict, mode: str) -> None:
+        """The schedule switches the room off (or to frost protection); a
+        later scheduled temperature turns it back on in the mode it had."""
+        state = self.schedule.room(room["id"])
+        state.off = None
+        before = self.room_mode(room["id"])
+        if before is not None and before not in OFF_ROOM_MODES:
+            state.resume = before
+        self._frost_wakes.pop(room["id"], None)
+        await self._async_put_room_mode(room, mode, OWN_COMMANDS.context())
+
+    async def _async_schedule_on(self, room: dict) -> None:
+        """A scheduled temperature applied: a room the schedule switched off
+        comes back on."""
+        state = self.schedule.room(room["id"])
+        state.off = None
+        resume, state.resume = state.resume, None
+        if resume is not None and self.room_mode(room["id"]) in OFF_ROOM_MODES:
+            await self._async_put_room_mode(room, resume, OWN_COMMANDS.context())
 
     # -- Auto level and the Full blast switch ------------------------------------
 
@@ -939,7 +1114,11 @@ class CozyNomicsCoordinator:
         self.schedule.ended.clear()
 
     async def async_scheduled_preset(self, room_id: str, preset: str) -> None:
-        """A schedule picked one of the room's presets (select.py)."""
+        """A schedule picked one of the room's presets (select.py), or one
+        that switches it off (room_mode.SCHEDULE_OFF_PRESETS)."""
+        if (off_mode := SCHEDULE_OFF_PRESETS.get(preset)) is not None:
+            await self._async_scheduled_off(room_id, off_mode, preset)
+            return
         await self.async_scheduled_targets(
             room_id, self.presets.targets(room_id, preset), preset=preset
         )
@@ -970,6 +1149,7 @@ class CozyNomicsCoordinator:
         self.schedule.room(room_id).preset = preset
         if self.away:
             self.schedule.room(room_id).targets.update(targets)
+            self.schedule.room(room_id).off = None
             return
         applies = self.schedule.scheduled(
             room_id, targets, dt_util.utcnow(), self._override_window(room)
@@ -980,7 +1160,32 @@ class CozyNomicsCoordinator:
             await self.async_run_once()
             return
         self.overrides.pop(room_id, None)
+        self._frost_wakes.pop(room_id, None)
         await self._async_apply_targets(room, targets)
+        await self._async_schedule_on(room)
+        await self.async_run_once()
+
+    async def _async_scheduled_off(self, room_id: str, mode: str, preset: str) -> None:
+        """A schedule asked for an off mode: like a schedule change, unless
+        a change by hand holds it back, or everyone is away (then it waits
+        until Away ends)."""
+        room = self._room(room_id)
+        if room is None:
+            return
+        state = self.schedule.room(room_id)
+        state.preset = preset
+        if self.away:
+            state.off = mode
+            return
+        applies = self.schedule.scheduled(
+            room_id, {}, dt_util.utcnow(), self._override_window(room)
+        )
+        self._end_temporaries()
+        if applies:
+            self.overrides.pop(room_id, None)
+            await self._async_schedule_off(room, mode)
+        else:
+            _LOGGER.debug("%s: schedule held back by a change by hand", room_id)
         await self.async_run_once()
 
     def _room(self, room_id: str) -> dict | None:
@@ -1044,6 +1249,7 @@ class CozyNomicsCoordinator:
         previous = self.room_decisions
         if self.thermostat_lowered:
             await self._async_hold_away(config.get("boiler", {}))
+        await self._async_frost_guard(config)
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
         self._apply_valve_power(decisions)
@@ -1266,6 +1472,17 @@ class CozyNomicsCoordinator:
                 manual_radiator=bool(room.get("manual_radiator", False)),
                 manual_setting=self.radiator_advice.current_setting(room_id),
                 heater_entities=list(room.get("heater_entities", [])),
+                room_mode=self.room_mode(room_id),
+            )
+            # CozyNomics keeps this room from freezing itself (_async_frost_guard,
+            # or heating to a target above it), so a radiator valve's own
+            # frost standby needn't fire the boiler.
+            decision.frost_guarded = (
+                not self.away
+                and mode != MODE_OFF
+                and decision.room_mode in FROST_GUARDED_MODES
+                and _room_current(hass, room) is not None
+                and (decision.room_mode != ROOM_MODE_FROST or self._can_wake(room))
             )
             decisions.append(decision)
             decision.schedule_hold = self.schedule.describe(room_id)
@@ -1328,7 +1545,11 @@ class CozyNomicsCoordinator:
                 thermostat = hass.states.get(room.get("thermostat_entity") or "")
                 if thermostat is not None and thermostat.state == "off":
                     decision.mode = MODE_OFF
-                    decision.note = "the thermostat is off"
+                    decision.note = (
+                        f"frost protection: it turns on below {self.standby_setpoint:g}°C"
+                        if decision.room_mode == ROOM_MODE_FROST
+                        else "the thermostat is off"
+                    )
                 elif current is None:
                     quiet = quiet_sources(hass, room_sources(room), room_max_age(room))
                     decision.note = (

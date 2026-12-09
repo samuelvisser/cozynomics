@@ -6,6 +6,12 @@ writing the room's scheduled temperature (number.py): the room gets that
 preset's temperatures, unless a change by hand holds them back (schedule.py).
 A schedule slot can pick a preset here, or set a custom temperature there.
 
+Two more options switch the room off from a schedule: Frost protection and
+Off (room_mode.py). A scheduled temperature or preset later turns it back on.
+
+Room mode: `select.cozynomics_<room>_room_mode` (off, heat, cool, auto,
+frost protection; room_mode.py), for rooms with a climate thermostat.
+
 Auto level: `select.cozynomics_<room>_auto_level` (1 gentle, 2 normal,
 3 fast; see auto_level.py). 1 and 3 are temporary and go back to 2 at the
 schedule, like a change by hand.
@@ -24,6 +30,12 @@ from .auto_level import LEVELS, from_option
 from .auto_level import level as auto_level
 from .const import DOMAIN, HEAT_SOURCE_AUTO, HEAT_SOURCES, NAME
 from .coordinator import CozyNomicsCoordinator
+from .room_mode import OFF_ROOM_MODES, ROOM_MODE_OPTIONS, SCHEDULE_OFF_PRESETS
+
+
+def _schedule_options(presets: list[str]) -> list[str]:
+    """The presets, then the ways a schedule can switch the room off."""
+    return [*presets, *(name for name in SCHEDULE_OFF_PRESETS if name not in presets)]
 
 
 class CozyNomicsScheduledPreset(SelectEntity, RestoreEntity):
@@ -41,7 +53,8 @@ class CozyNomicsScheduledPreset(SelectEntity, RestoreEntity):
         self.update(room, presets, write_state=False)
 
     def update(self, room: dict, presets: list[str], *, write_state: bool = True) -> None:
-        self._attr_options = list(presets)
+        presets = _schedule_options(presets)
+        self._attr_options = presets
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, f"room_{self._room_id}")},
             name=room.get("name") or "Room",
@@ -127,6 +140,53 @@ class CozyNomicsAutoLevel(SelectEntity):
         await self._coordinator.async_set_auto_level(self._room_id, from_option(option).level)
 
 
+class CozyNomicsRoomMode(SelectEntity, RestoreEntity):
+    """What the room is set to: off, heat, cool, auto or frost protection
+    (room_mode.py). Mirrors the room's thermostat, which shows both off
+    modes as Off; restored only to tell those two apart."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "room_mode"
+    _attr_icon = "mdi:home-thermometer"
+
+    def __init__(self, coordinator: CozyNomicsCoordinator, room: dict) -> None:
+        self._coordinator = coordinator
+        self._room_id = room["id"]
+        self.entity_id = f"select.{DOMAIN}_{self._room_id}_room_mode"
+        self._attr_unique_id = f"{DOMAIN}_{self._room_id}_room_mode"
+        self._attr_options = list(ROOM_MODE_OPTIONS)
+        self._attr_current_option = None
+        self.update(room, write_state=False)
+
+    def update(self, room: dict, *_: object, write_state: bool = True) -> None:
+        self._attr_device_info = _room_device(self._room_id, room)
+        if write_state and self.hass is not None:
+            self._handle_cycle()
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None and last.state in OFF_ROOM_MODES:
+            self._coordinator.off_modes.setdefault(self._room_id, last.state)
+        self._coordinator.add_listener(self._handle_cycle)
+        self.async_on_remove(lambda: self._coordinator.remove_listener(self._handle_cycle))
+        self._handle_cycle()
+
+    @callback
+    def _handle_cycle(self) -> None:
+        options = self._coordinator.room_mode_options(self._room_id) or list(ROOM_MODE_OPTIONS)
+        mode = self._coordinator.room_mode(self._room_id)
+        if (options, mode) != (self._attr_options, self._attr_current_option) and self.hass:
+            self._attr_options = options
+            self._attr_current_option = mode
+            self.async_write_ha_state()
+
+    async def async_select_option(self, option: str) -> None:
+        await self._coordinator.async_set_room_mode(self._room_id, option, self._context)
+        self._handle_cycle()
+
+
 class CozyNomicsHeatSource(SelectEntity, RestoreEntity):
     """Which source may heat the house: auto (each room chooses), AC only
     or boiler only. For comparing costs on test days, or while a boiler or
@@ -177,8 +237,13 @@ class _PresetSelectManager:
         rooms = {room["id"]: room for room in config.get("rooms", [])}
         presets = config.get("general", {}).get("schedule_presets", [])
         wanted = {(room_id, "auto_level") for room_id in rooms}
-        if presets:  # no presets named: nothing to pick
-            wanted |= {(room_id, "preset") for room_id in rooms}
+        # Every room can be scheduled off, even with no presets named.
+        wanted |= {(room_id, "preset") for room_id in rooms}
+        wanted |= {
+            (room_id, "room_mode")
+            for room_id, room in rooms.items()
+            if (room.get("thermostat_entity") or "").startswith("climate.")
+        }
         for key in set(self._entities) - wanted:
             entity = self._entities.pop(key)
             self._hass.async_create_task(
@@ -190,11 +255,12 @@ class _PresetSelectManager:
             if (entity := self._entities.get(key)) is not None:
                 entity.update(rooms[room_id], presets)
                 continue
-            entity = (
-                CozyNomicsScheduledPreset(self._coordinator, rooms[room_id], presets)
-                if kind == "preset"
-                else CozyNomicsAutoLevel(self._coordinator, rooms[room_id])
-            )
+            if kind == "preset":
+                entity = CozyNomicsScheduledPreset(self._coordinator, rooms[room_id], presets)
+            elif kind == "room_mode":
+                entity = CozyNomicsRoomMode(self._coordinator, rooms[room_id])
+            else:
+                entity = CozyNomicsAutoLevel(self._coordinator, rooms[room_id])
             self._entities[key] = entity
             new.append(entity)
         if new:

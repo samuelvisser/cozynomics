@@ -53,6 +53,7 @@ from .night import valve_settings
 from .guard import thermostat_calling, thermostat_rooms
 from .heaters import heater_available, heater_on, is_switched, set_switched
 from .overrides import OWN_COMMANDS, climate_target
+from .room_mode import ROOM_MODE_FROST, ROOM_MODE_OFF
 from .roomtemp import room_current, room_sources
 from .valves import (
     PositionControl,
@@ -309,6 +310,16 @@ def valve_calling(state: State | None) -> bool:
         return float(current) < target
     except (TypeError, ValueError):
         return True
+
+
+def at_standby(state: State | None, standby: float | None) -> bool:
+    """Whether a radiator valve is set no higher than the frost standby: it
+    asks for heat only to keep its room from freezing. In a room CozyNomics
+    guards against frost itself (room_mode.py), that call doesn't fire the
+    boiler: the room turns on instead and the cheapest source heats it. A
+    TRVZB at standby also reports heating long after it closed."""
+    target = climate_target(state) if state is not None else None
+    return standby is not None and target is not None and target <= standby + 0.25
 
 
 class FlowSetpointDemand:
@@ -728,9 +739,16 @@ class Drivers:
                     else None
                 )
                 openings[valve] = (opening if wants_heat else 0.0) if position else None
-                if not wants_heat and room.get("valve_idle") == VALVE_IDLE_OFF:
-                    # The room asked for its valves off while it needs no
-                    # heat (a room aired all day, say): no frost standby.
+                if not wants_heat and (
+                    decision.room_mode == ROOM_MODE_OFF
+                    or (
+                        room.get("valve_idle") == VALVE_IDLE_OFF
+                        and decision.room_mode != ROOM_MODE_FROST
+                    )
+                ):
+                    # The room is off, or asked for its valves off while it
+                    # needs no heat (a room aired all day, say): no frost
+                    # standby. Frost protection always keeps it.
                     await set_climate(hass, valve, None, None, ctx)
                     continue
                 if position is not None:
@@ -897,11 +915,13 @@ class Drivers:
             or d.radiator_assist is not None
             or any(power > 0 for power in d.valve_power.values())
         ]
+        standby = boiler.get("valve_standby_temp")
         status.valve_entities = [
             valve
             for d in decisions
             for valve in d.radiator_entities
-            if valve_calling(hass.states.get(valve))
+            if valve_calling(state := hass.states.get(valve))
+            and not (d.frost_guarded and at_standby(state, standby))
         ]
         status.full_blast = any(d.full_blast == DIRECTION_HEAT for d in decisions)
         status.general = config.get("general", {})

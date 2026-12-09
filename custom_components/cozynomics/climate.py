@@ -71,12 +71,11 @@ from .const import (
 from .coordinator import CozyNomicsCoordinator
 from .device_control import DeviceControlManager
 from .linked_thermostat import Setpoints, ThermostatLink, available
+from .room_mode import ATTR_MODE_AFTER_AWAY
 from .roomtemp import TemperatureSource, room_max_age, room_sources, room_temperature
 
 _LOGGER = logging.getLogger(__name__)
 
-# The room's own mode while Away shows it as off.
-ATTR_MODE_AFTER_AWAY = "mode_after_away"
 
 
 def _hvac_modes_for_room(room: dict) -> list[HVACMode]:
@@ -548,6 +547,13 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
                 f"{hvac_mode} isn't available for this room — nothing capable of it"
                 " is wired up in CozyNomics room settings."
             )
+        if (
+            hvac_mode == HVACMode.OFF
+            and self._attr_hvac_mode != HVACMode.OFF
+            and self._coordinator is not None
+        ):
+            # Off or frost protection (room_mode.py).
+            self._coordinator.room_switched_off(self._room_id)
         self._attr_hvac_mode = hvac_mode
         self._thermostat_changed()
         self.async_write_ha_state()

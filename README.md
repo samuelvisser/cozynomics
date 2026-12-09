@@ -662,6 +662,30 @@ also pushes it to the **Emergency notifications** services in the house
 settings (such as `notify.mobile_app_your_phone`). This shows at most once
 every 3 days per room.
 
+### Room modes and frost protection
+
+Each room with a climate thermostat has a **Room mode**
+(`select.cozynomics_<room>_room_mode`): *Off*, *Heat*, *Cool*, *Auto* or
+*Frost protection* (Cool only where an AC can cool). The room's thermostat
+shows the mode, and both off modes show as Off there, so the Home app shows a
+room in frost protection as off.
+
+- **Frost protection** runs nothing, but leaves the radiator valves on at the
+  **frost protection temperature** (the boiler's valve standby), even in a
+  room whose valves go off while idle. If Home Assistant stops, the valves
+  still open by themselves below it. CozyNomics also watches the room: once
+  it drops below that temperature, the room turns on and heats to
+  **Frost protection heats up by** (2 °C, Defaults) above it with the
+  cheapest source, then goes back to frost protection with its old setpoint.
+  A valve sitting at that standby no longer fires the boiler by itself while
+  CozyNomics guards the room (it has a temperature, and Away is off); during
+  Away, the valves' own standby does.
+- **Off** switches everything off, the radiator valves too: no frost
+  protection.
+
+Switching the thermostat off (the Home app, a dashboard) picks the room's
+**Thermostat off means** (room, Advanced): Frost protection unless set to Off.
+
 ### Schedules, presets and changes by hand
 
 A schedule (the Scheduler integration, an automation) doesn't write a room's
@@ -675,6 +699,11 @@ way CozyNomics can tell a schedule from a person.
 and Sleep to start with). Each room has its own temperatures for them, on the
 room's device page (`number.cozynomics_<room>_comfort_temperature`, ...).
 Changing the temperature of the preset a room is on moves the room along.
+
+A schedule can also switch a room off: **Scheduled preset** offers *Frost
+protection* and *Off* after the presets. The next scheduled temperature or
+preset turns the room back on, in the mode it had. A room someone switched
+off by hand stays off.
 
 **Changes by hand** (on the room's thermostat, or on one of its devices) hold
 until the next schedule change. A change made shortly before a schedule change

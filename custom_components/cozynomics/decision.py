@@ -18,6 +18,12 @@ class RoomDecision:
     name: str
     mode: str
     thermostat_entity: str | None = None
+    # What the room is set to (room_mode.py): off, heat, cool, auto or
+    # frost protection; None without a thermostat that says.
+    room_mode: str | None = None
+    # CozyNomics keeps the room from freezing by itself (room_mode.py), so
+    # its radiator valves' own frost standby needn't fire the boiler.
+    frost_guarded: bool = False
     target: float | None = None
     current: float | None = None
     window_open: bool = False
