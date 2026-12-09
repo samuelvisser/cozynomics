@@ -26,9 +26,6 @@ class RoomDecision:
     frost_guarded: bool = False
     # Turned on by frost protection because it got too cold (room_mode.py).
     frost_wake: bool = False
-    # In frost protection and close to its limit while the boiler fires for
-    # another room: its radiator valves open along, the room stays off.
-    frost_ride: bool = False
     target: float | None = None
     current: float | None = None
     window_open: bool = False

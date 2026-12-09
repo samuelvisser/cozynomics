@@ -14,10 +14,11 @@ Off there:
     temperature, the room turns on and heats to `frost_recovery` above it
     (with whatever is cheapest), then goes back to frost protection.
 
-While the boiler fires anyway, a room in frost protection that is within
-`frost_join_margin` of its frost protection temperature opens its radiator
-valves along (the room stays off) until it reaches `frost_recovery` above
-it, or the boiler stops: one longer burn instead of a short one per room.
+While the boiler fires for other rooms anyway, a room in frost protection
+within `frost_join_margin` of its frost protection temperature turns on too,
+on its radiators only, until it reaches `frost_recovery` above it or the
+others are done: one longer burn instead of a short one per room. A room
+that uses heat always shows on.
 
 `select.cozynomics_<room>_room_mode` shows and sets the mode. Switching the
 thermostat off (the Home app, a dashboard) puts the room in its own
@@ -129,8 +130,11 @@ def frost_flow_setpoint(boiler: Mapping[str, Any], outside: float | None) -> flo
 @dataclass(slots=True)
 class FrostWake:
     """A room in frost protection that turned itself on because it got too
-    cold: it heats to `target` and then goes back to frost protection, with
+    cold, or to join the boiler: it heats to `target` and then goes back to frost protection, with
     the setpoint it had before (`restore`) back on its thermostat."""
 
     target: float
     restore: float | None
+    # Turned on to join the boiler firing for other rooms (radiators only,
+    # back once they are done) rather than because it got too cold.
+    joined: bool = False
