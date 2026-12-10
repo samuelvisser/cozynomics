@@ -189,6 +189,11 @@ DEFAULT_BOILER: dict = {
     # above this (°C), CozyNomics doesn't ask the boiler for heat. Rooms can
     # set their own. None = no limit.
     "boiler_off_above": None,
+    # The radiator base under a heating AC fires the boiler only while every
+    # room with a manual radiator still wants warmth (guard.assist_hold). A
+    # room that is off and has no schedule counts as warm enough at this
+    # (°C). Rooms can set their own.
+    "manual_warm_enough": 19.0,
     # While heat source AC only holds it lowered, the boiler's own thermostat
     # is set to this (°C), and back to what it had afterwards. None = left
     # alone.
