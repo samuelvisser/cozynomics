@@ -1303,6 +1303,7 @@ class CozyNomicsCoordinator:
         if room is None or not targets:
             return
         self.schedule.room(room_id).preset = preset
+        self.schedule.room(room_id).scheduled_off = False
         if self.schedules_paused:
             self.schedule.room(room_id).targets.update(targets)
             self.schedule.room(room_id).off = None
@@ -1330,6 +1331,7 @@ class CozyNomicsCoordinator:
             return
         state = self.schedule.room(room_id)
         state.preset = preset
+        state.scheduled_off = True
         if self.schedules_paused:
             state.off = mode
             return
@@ -1343,6 +1345,12 @@ class CozyNomicsCoordinator:
         else:
             _LOGGER.debug("%s: schedule held back by a change by hand", room_id)
         await self.async_run_once()
+
+    def _scheduled_heat_target(self, room: dict) -> float | None:
+        """The heating target the room's schedule asks for now: None without
+        a schedule, or while its latest slot is an off mode."""
+        state = self.schedule.room(room["id"])
+        return None if state.scheduled_off else state.targets.get(EDGE_LOW)
 
     def _room(self, room_id: str) -> dict | None:
         return next((r for r in self._config.data.get("rooms", []) if r["id"] == room_id), None)
@@ -1629,7 +1637,7 @@ class CozyNomicsCoordinator:
                 for r in config.get("rooms", [])
             },
             target=lambda r: None if r.get("mode") == MODE_OFF else _room_target(hass, r),
-            scheduled=lambda r: self.schedule.room(r["id"]).targets.get(EDGE_LOW),
+            scheduled=self._scheduled_heat_target,
             band=lambda r: r.get("comfort_band") or default_band,
         )
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""

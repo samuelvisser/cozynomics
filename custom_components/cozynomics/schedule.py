@@ -76,6 +76,9 @@ class RoomSchedule:
     # An off mode the schedule picked during a pause, applied when it ends
     # (room_mode.py); None once the schedule asked for temperatures again.
     off: str | None = None
+    # The schedule's latest slot is an off mode: `targets` then still holds
+    # the temperatures of the slot before it.
+    scheduled_off: bool = False
     # The mode the schedule switched the room off from: a later scheduled
     # temperature turns it back on in it. None when a person switched the
     # room off, or changed it since.

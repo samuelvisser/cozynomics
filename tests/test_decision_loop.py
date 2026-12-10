@@ -1029,6 +1029,20 @@ async def test_an_off_manual_room_is_warm_enough_at_its_schedule(
     assert coordinator.room_decisions["room"].radiator_assist is None
 
 
+async def test_an_off_schedule_slot_counts_as_no_schedule(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _guarded(hass, manual_warm_enough=19.0)
+    coordinator.schedule.room("living").targets["low"] = 17.0
+    coordinator.schedule.room("living").scheduled_off = True  # an off slot since
+    hass.states.async_set(GUARD, "18.0")
+
+    await _run(hass, coordinator)
+
+    assert coordinator.assist_hold is None  # 18.0 is short of 19, not of 17
+    assert coordinator.room_decisions["room"].radiator_assist == 30
+
+
 async def test_an_on_manual_room_is_warm_enough_at_its_target(
     hass: HomeAssistant, services: Services
 ) -> None:

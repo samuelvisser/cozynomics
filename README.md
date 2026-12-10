@@ -592,9 +592,10 @@ A radiator base under a heating AC (see the cost preferences) is extra
 warmth, so it is held to a stricter rule: it only fires the boiler while
 every room with a manual radiator (not set to 0 %) still wants warmth. Such a
 room counts as warm enough once it is within its comfort band of its own
-target while it is on, of what its schedule last asked for while it is off,
-or of **Manual radiator rooms are warm enough at** (boiler settings, 19 °C by
-default; rooms can set their own) when it is off without a schedule. The
+target while it is on, of what its schedule asks for while it is off, or of
+**Manual radiator rooms are warm enough at** (boiler settings, 19 °C by
+default; rooms can set their own) when it is off without a schedule, or in a
+schedule slot that is itself off. The
 room's reasoning then says "no radiator base" and why. Rooms that only have
 radiators still use the boiler as usual.
 

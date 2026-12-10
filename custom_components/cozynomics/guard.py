@@ -23,7 +23,8 @@ is extra warmth, never needed: it may fire the boiler only while every room
 with a manual radiator that is on (set above 0 %) still wants warmth
 (`assist_hold`). Such a room is warm enough once it is within its comfort
 band of what it asks for: its heating target when it is on, what its
-schedule last asked for when it is off, else its `manual_warm_enough` (the
+schedule asks for when it is off (a schedule slot that is itself off
+counts as no schedule), else its `manual_warm_enough` (the
 boiler's house-wide value, 19 °C by default). Rooms that only have
 radiators still use the boiler as usual.
 """
@@ -136,7 +137,8 @@ def manual_room_wants(
 ) -> float:
     """The temperature a room with a manual radiator counts as warm enough
     at: its heating `target` while it is on, else the `scheduled` target its
-    schedule last asked for, else its `manual_warm_enough` setting."""
+    schedule asks for now (None in an off slot), else its
+    `manual_warm_enough` setting."""
     if target is not None:
         return target
     if scheduled is not None:
