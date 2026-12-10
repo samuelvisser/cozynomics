@@ -72,6 +72,7 @@ The architecture behind this, and the steps still to come, are in
 | Manual radiators: one set-and-leave setting, revised at most weekly | ✅ 0.4.0 |
 | Manual radiators know what they're set to (0 % = off: the room's other sources only) | ✅ 0.7.0 |
 | No radiator base under the AC while a manual radiator room is already warm enough | ✅ 0.25.0 |
+| The radiator base under the AC ends at the target | ✅ 0.25.0 |
 | Costs after solar, past and coming day: the panels pay for the AC first, hour by hour | ✅ 0.9.0 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
@@ -432,6 +433,11 @@ Pool, ENTSO-E, Tibber and the like), else today's price. The ratio itself is
 measured once there is enough data (see *What heat really costs*). A room's
 Reasoning says which base it got and why. Valves that can't take a position
 are set 1 °C under the target instead. For AC only, set the room's mode.
+
+The base is warmth on the way up. It ends once the room reaches its target,
+or once the radiator's stored heat will carry it there (the room's radiator
+coast time), even while the AC stays on above the target. It comes back
+only when the room falls a comfort band short again.
 
 **Night** (general settings, Night: an on/off entity that is on at night,
 such as a Schedule helper with the night's hours; none means no night) gives

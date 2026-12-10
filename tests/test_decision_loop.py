@@ -797,6 +797,34 @@ async def test_ac_heats_with_a_radiator_base(hass: HomeAssistant, services: Serv
     assert coordinator.boiler_status.firing is True
 
 
+async def test_the_radiator_base_ends_at_the_target(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(hass)
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].radiator_assist == 30
+
+    # At the target the AC holds on (up to target + ac_hold_release), but
+    # the radiator base is done.
+    _ac(hass, mode="heat", target=21)
+    _room_temp(hass, 21.0)
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "ac"
+    assert decision.radiator_assist is None
+    assert "the radiator base is done" in decision.note
+
+    # Still done within the comfort band below the target...
+    _room_temp(hass, 20.7)
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].radiator_assist is None
+
+    # ...and back once the room falls a band short.
+    _room_temp(hass, 20.5)
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].radiator_assist == 30
+
+
 async def test_a_room_caps_its_radiator(
     hass: HomeAssistant, services: Services
 ) -> None:

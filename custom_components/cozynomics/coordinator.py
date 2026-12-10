@@ -362,6 +362,10 @@ class CozyNomicsCoordinator:
         self.boiler_guard: str | None = None
         # Why no room may fire the boiler for a radiator base (guard.py), or None.
         self.assist_hold: str | None = None
+        # Rooms whose radiator base under the AC is done: the room reached
+        # its target (or the radiator's stored heat will carry it there),
+        # until it falls a comfort band short again.
+        self._base_done: set[str] = set()
         self._can_use_boiler = False
         # Rooms on full blast (full_blast.py).
         self.full_blasts: dict[str, FullBlast] = {}
@@ -1964,6 +1968,16 @@ class CozyNomicsCoordinator:
                         room_ratio *= self._frost_gas_gain(config)
                     self.room_cost_ratios[room_id] = (room_ratio, room_basis)
                     gas_first = prefers_gas(room_ratio)
+                    # The base is warmth on the way up: it ends once the room
+                    # reaches its target, or the radiator's stored heat will
+                    # carry it there, even while the AC holds on above it.
+                    if current >= low or will_coast_to(
+                        low, current, trend.rate(), coast_minutes
+                    ):
+                        self._base_done.add(room_id)
+                    elif current <= low - band:
+                        self._base_done.discard(room_id)
+                    base_done = room_id in self._base_done
                     base = 0.0 if decision.frost_wake else capped_opening(
                         room_radiator_base(
                             room_ratio,
@@ -2003,6 +2017,7 @@ class CozyNomicsCoordinator:
                         and room_can_use_boiler
                         and base > 0
                         and self.assist_hold is None
+                        and not base_done
                     ):
                         # Radiator heat lingers and feels better; the AC is
                         # cheaper and fast. The valve gives a base, the AC
@@ -2012,6 +2027,18 @@ class CozyNomicsCoordinator:
                         decision.note = (
                             f"the AC heats to the target, the radiator adds a {base:.0f}% base"
                             + self._cost_reason(room_id)
+                        )
+                    elif (
+                        ac_ok
+                        and decision.radiator_entities
+                        and room_can_use_boiler
+                        and base > 0
+                        and base_done
+                    ):
+                        decision.source = SOURCE_AC
+                        decision.note = (
+                            "heat comes from the AC, the radiator base is done: "
+                            "the room has reached its target or the radiator's heat will carry it there"
                         )
                     elif ac_ok and decision.radiator_entities and room_can_use_boiler and base > 0:
                         # The radiator base would heat a warm manual-radiator room too.
