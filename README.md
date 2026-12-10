@@ -71,6 +71,7 @@ The architecture behind this, and the steps still to come, are in
 | Pause schedules: by hand, or while flags such as Away are on | ✅ 0.20.0 |
 | Manual radiators: one set-and-leave setting, revised at most weekly | ✅ 0.4.0 |
 | Manual radiators know what they're set to (0 % = off: the room's other sources only) | ✅ 0.7.0 |
+| No radiator base under the AC while a manual radiator room is already warm enough | ✅ 0.25.0 |
 | Costs after solar, past and coming day: the panels pay for the AC first, hour by hour | ✅ 0.9.0 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
@@ -586,6 +587,16 @@ use their AC. It stops applying to a room once its radiators are controlled
 it calls for heat for its own room, the boiler fires anyway. The guard lifts
 once the room is 0.3 °C under the limit. The boiler status sensor's `guard`
 attribute says why the boiler is held off.
+
+A radiator base under a heating AC (see the cost preferences) is extra
+warmth, so it is held to a stricter rule: it only fires the boiler while
+every room with a manual radiator (not set to 0 %) still wants warmth. Such a
+room counts as warm enough once it is within its comfort band of its own
+target while it is on, of what its schedule last asked for while it is off,
+or of **Manual radiator rooms are warm enough at** (boiler settings, 19 °C by
+default; rooms can set their own) when it is off without a schedule. The
+room's reasoning then says "no radiator base" and why. Rooms that only have
+radiators still use the boiler as usual.
 
 ### Auto level and the Full blast switch
 

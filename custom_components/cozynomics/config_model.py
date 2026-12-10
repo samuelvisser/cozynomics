@@ -264,6 +264,9 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         boiler[key] = as_float(raw.get(key), DEFAULT_BOILER[key])
     boiler["other_radiator_volume"] = as_float(raw.get("other_radiator_volume"), 0.0)
     boiler["boiler_off_above"] = as_float(raw.get("boiler_off_above"))
+    boiler["manual_warm_enough"] = as_float(
+        raw.get("manual_warm_enough"), DEFAULT_BOILER["manual_warm_enough"]
+    )
     boiler["valve_max_opening_night"] = as_float(raw.get("valve_max_opening_night"))
     # Called `away_setpoint` before 0.20, when Away lowered it too.
     boiler["lowered_setpoint"] = as_float(raw.get("lowered_setpoint", raw.get("away_setpoint")))
@@ -380,6 +383,8 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         ),
         # Manual radiators only; None follows the boiler's `boiler_off_above`.
         "boiler_off_above": as_float(raw.get("boiler_off_above")),
+        # Manual radiators only; None follows the boiler's `manual_warm_enough`.
+        "manual_warm_enough": as_float(raw.get("manual_warm_enough")),
         # None follows the house-wide `override_window_hours`.
         "override_window_hours": as_float(raw.get("override_window_hours")),
         # None follows the boiler's setting of the same name.

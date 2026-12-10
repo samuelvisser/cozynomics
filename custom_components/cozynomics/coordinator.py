@@ -65,7 +65,7 @@ from .const import (
 )
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available, capped_opening, max_opening, target_data
-from .guard import BoilerGuard
+from .guard import BoilerGuard, assist_hold
 from .auto_level import DEFAULT_LEVEL, has_levels, level_settings
 from .auto_level import level as auto_level
 from .cost import (
@@ -360,6 +360,8 @@ class CozyNomicsCoordinator:
         self.presets = Presets()
         # Why the boiler is held off this cycle (see guard.py), or None.
         self.boiler_guard: str | None = None
+        # Why no room may fire the boiler for a radiator base (guard.py), or None.
+        self.assist_hold: str | None = None
         self._can_use_boiler = False
         # Rooms on full blast (full_blast.py).
         self.full_blasts: dict[str, FullBlast] = {}
@@ -1615,6 +1617,21 @@ class CozyNomicsCoordinator:
             self.ac_cost_ratio, self.tuning.value, self._min_opening({})
         )
         self.room_cost_ratios = {}
+        # The radiator base is extra warmth: it may not fire the boiler
+        # while a room it would also heat through a manual radiator is
+        # already warm enough (guard.assist_hold).
+        self.assist_hold = assist_hold(
+            hass,
+            config.get("rooms", []),
+            boiler,
+            {
+                r["id"]: self.radiator_advice.current_setting(r["id"])
+                for r in config.get("rooms", [])
+            },
+            target=lambda r: None if r.get("mode") == MODE_OFF else _room_target(hass, r),
+            scheduled=lambda r: self.schedule.room(r["id"]).targets.get(EDGE_LOW),
+            band=lambda r: r.get("comfort_band") or default_band,
+        )
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
@@ -1972,7 +1989,13 @@ class CozyNomicsCoordinator:
                         # set it, costs no more than the AC's: radiators only.
                         decision.source = SOURCE_BOILER
                         decision.note = "heat comes from the radiator" + self._cost_reason(room_id)
-                    elif ac_ok and decision.radiator_entities and room_can_use_boiler and base > 0:
+                    elif (
+                        ac_ok
+                        and decision.radiator_entities
+                        and room_can_use_boiler
+                        and base > 0
+                        and self.assist_hold is None
+                    ):
                         # Radiator heat lingers and feels better; the AC is
                         # cheaper and fast. The valve gives a base, the AC
                         # heats to the target.
@@ -1981,6 +2004,12 @@ class CozyNomicsCoordinator:
                         decision.note = (
                             f"the AC heats to the target, the radiator adds a {base:.0f}% base"
                             + self._cost_reason(room_id)
+                        )
+                    elif ac_ok and decision.radiator_entities and room_can_use_boiler and base > 0:
+                        # The radiator base would heat a warm manual-radiator room too.
+                        decision.source = SOURCE_AC
+                        decision.note = (
+                            f"heat comes from the AC, no radiator base: {self.assist_hold}"
                         )
                     elif ac_ok:
                         decision.source = SOURCE_AC

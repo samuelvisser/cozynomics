@@ -900,10 +900,11 @@ async def _guarded(hass: HomeAssistant, **living: Any) -> CozyNomicsCoordinator:
         _room(
             room_id="living",
             name="Living room",
-            mode="off",
             manual_radiator=True,
             current_temp_entity=GUARD,
-            **living,
+            # Out of the way of the guard's own tests (see the radiator base
+            # tests below).
+            **{"mode": "off", "manual_warm_enough": 25.0, **living},
         ),
         boiler=_emma_boiler(valve_control="position", boiler_off_above=21),
     )
@@ -971,6 +972,91 @@ async def test_guard_gives_way_to_the_emmas_own_call(
     await _run(hass, coordinator)
 
     assert coordinator.boiler_guard is None
+    assert coordinator.room_decisions["room"].radiator_assist == 30
+
+
+# -- The radiator base and manual radiators ---------------------------------------------
+
+
+async def test_warm_manual_radiator_room_stops_the_radiator_base(
+    hass: HomeAssistant, services: Services
+) -> None:
+    # Off, no schedule: warm enough within its comfort band of 19 °C.
+    coordinator = await _guarded(hass, manual_warm_enough=19.0)
+    hass.states.async_set(GUARD, "18.7")
+
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert coordinator.boiler_guard is None
+    assert decision.source == "ac"
+    assert decision.radiator_assist is None
+    assert "no radiator base: Living room is already 18.7°C (warm enough at 19.0°C)" in decision.note
+    assert coordinator.boiler_status.firing is False
+
+    hass.states.async_set(GUARD, "18.5")  # below the band: the base is back
+    await _run(hass, coordinator)
+    assert coordinator.assist_hold is None
+    assert coordinator.room_decisions["room"].radiator_assist == 30
+
+
+async def test_warm_enough_follows_the_house_setting(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _guarded(
+        hass,
+        manual_warm_enough=None,
+    )
+    coordinator._config.data["boiler"]["manual_warm_enough"] = 18.0
+    hass.states.async_set(GUARD, "17.7")
+
+    await _run(hass, coordinator)
+
+    assert coordinator.assist_hold is not None
+    assert coordinator.room_decisions["room"].radiator_assist is None
+
+
+async def test_an_off_manual_room_is_warm_enough_at_its_schedule(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _guarded(hass)  # 25 °C without a schedule
+    coordinator.schedule.room("living").targets["low"] = 17.0
+    hass.states.async_set(GUARD, "17.0")
+
+    await _run(hass, coordinator)
+
+    assert "warm enough at 17.0°C" in coordinator.assist_hold
+    assert coordinator.room_decisions["room"].radiator_assist is None
+
+
+async def test_an_on_manual_room_is_warm_enough_at_its_target(
+    hass: HomeAssistant, services: Services
+) -> None:
+    living = "climate.living_room_cozynomics"
+    coordinator = await _guarded(hass, mode="auto", thermostat_entity=living)
+    hass.states.async_set(living, "heat", {"temperature": 20.0})
+    hass.states.async_set(GUARD, "19.8")
+
+    await _run(hass, coordinator)
+
+    assert "warm enough at 20.0°C" in coordinator.assist_hold
+    assert coordinator.room_decisions["room"].radiator_assist is None
+
+    hass.states.async_set(living, "heat", {"temperature": 21.0})
+    await _run(hass, coordinator)
+    assert coordinator.assist_hold is None
+
+
+async def test_a_manual_radiator_set_to_off_is_left_out(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _guarded(hass, manual_warm_enough=19.0)
+    coordinator.radiator_advice.set_current("living", 0)
+    hass.states.async_set(GUARD, "20.0")
+
+    await _run(hass, coordinator)
+
+    assert coordinator.assist_hold is None
     assert coordinator.room_decisions["room"].radiator_assist == 30
 
 
