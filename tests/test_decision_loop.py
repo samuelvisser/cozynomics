@@ -14,6 +14,7 @@ from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_mock_service,
@@ -281,16 +282,40 @@ async def test_ac_target_rounds_up_for_heat_and_down_for_cool(
     assert services.to("climate.set_temperature", AC)[-1]["temperature"] == 22
 
 
-async def test_ac_running_by_hand_is_left_alone(hass: HomeAssistant, services: Services) -> None:
-    """CozyNomics only switches off an AC it switched on itself."""
+async def test_room_off_switches_off_any_running_ac(hass: HomeAssistant, services: Services) -> None:
+    """A room switched off runs none of its ACs, also one CozyNomics no
+    longer knew it had switched on (it missed an off command, say)."""
     coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
     _thermostat(hass, 21, mode="off")
     _room_temp(hass, 18.0)
     _ac(hass, "heat", 24)
 
     await _run(hass, coordinator)
-    assert services.to("climate.set_hvac_mode", AC) == []
+    assert services.to("climate.set_hvac_mode", AC)[-1]["hvac_mode"] == "off"
     assert services.to("climate.set_temperature", AC) == []
+
+
+async def test_ac_stays_ours_until_it_reports_off(hass: HomeAssistant, services: Services) -> None:
+    """An AC that misses the off command is switched off again next cycle."""
+    coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
+    _thermostat(hass, 21, mode="heat")
+    _room_temp(hass, 18.0)
+    _ac(hass, "heat", 21)
+    await _run(hass, coordinator)  # heating: CozyNomics drives it
+
+    # Warm enough: released, but the unit doesn't take the command.
+    _room_temp(hass, 24.0)
+    services.clear()
+    await _run(hass, coordinator)
+    assert services.to("climate.set_hvac_mode", AC)[-1]["hvac_mode"] == "off"
+    services.clear()
+    await _run(hass, coordinator)
+    assert services.to("climate.set_hvac_mode", AC)[-1]["hvac_mode"] == "off"
+
+    _ac(hass, "off", 21)
+    services.clear()
+    await _run(hass, coordinator)
+    assert services.to("climate.set_hvac_mode", AC) == []
 
 
 async def test_ac_released_when_the_thermostat_turns_off(
@@ -1537,3 +1562,117 @@ async def test_empty_room_heats_to_its_setback_only(
     await _run(hass, coordinator)
     assert coordinator.room_decisions["room"].empty_room is None
     assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "heat"}]
+
+
+# -- Making room for the boiler (boiler_room.py) -------------------------------------
+
+LIVING_THERMOSTAT = "climate.living_thermostat"
+BATH_SCHEDULE = "switch.schedule_bathroom"
+
+
+async def _bath_and_living(hass: HomeAssistant, **living: Any) -> CozyNomicsCoordinator:
+    """A bathroom only radiators heat, and a living room with an AC and a
+    manual radiator the boiler heats too."""
+    _register_trvzb(hass, position=True)
+    coordinator = await _coordinator(
+        hass,
+        _room(room_id="bath", name="Bathroom", radiator_entities=[VALVE]),
+        _room(
+            room_id="living",
+            name="Living room",
+            thermostat_entity=LIVING_THERMOSTAT,
+            current_temp_entity=GUARD,
+            ac_entities=[AC],
+            manual_radiator=True,
+            **living,
+        ),
+        boiler=_emma_boiler(valve_control="position", boiler_off_above=21),
+    )
+    _thermostat(hass, 7, mode="heat")
+    _room_temp(hass, 17.5)
+    _valve(hass)
+    _ac(hass, "heat", 19)
+    _emma(hass, own=19.2, target=15)
+    hass.states.async_set(LIVING_THERMOSTAT, "heat", {"temperature": 19})
+    hass.states.async_set(GUARD, "19.2")
+    return coordinator
+
+
+def _bath_slot(hass: HomeAssistant, minutes: float, value: float = 20) -> None:
+    hass.states.async_set(
+        BATH_SCHEDULE,
+        "on",
+        {
+            "entities": [
+                "select.cozynomics_bath_scheduled_preset",
+                "number.cozynomics_bath_scheduled_temperature",
+            ],
+            "actions": [
+                {"service": "select.select_option", "data": {"option": "Frost protection"}},
+                {"service": "number.set_value", "data": {"value": value}},
+            ],
+            "next_slot": 1,
+            "next_trigger": (dt_util.now() + timedelta(minutes=minutes)).isoformat(),
+        },
+    )
+
+
+async def test_manual_room_makes_room_before_a_boiler_slot(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _bath_and_living(hass)
+    _bath_slot(hass, minutes=60)
+
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["living"]
+    assert decision.target == 18
+    assert decision.direction is None  # 19.2 °C: warm enough for now
+    assert "allowed down to 18°C to make room for the bathroom" in decision.reason
+
+    # Colder: the AC heats it, to the lowered target.
+    hass.states.async_set(GUARD, "17.5")
+    await _run(hass, coordinator)
+    assert services.to("climate.set_temperature", AC)[-1]["temperature"] == 18
+
+
+async def test_no_room_made_without_a_slot_in_reach(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _bath_and_living(hass)
+
+    _bath_slot(hass, minutes=120)  # beyond the 90 minutes
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["living"].target == 19
+
+    _bath_slot(hass, minutes=30, value=17)  # the bathroom is warm enough for it
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["living"].target == 19
+
+    hass.states.async_set(BATH_SCHEDULE, "off", dict(hass.states.get(BATH_SCHEDULE).attributes))
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["living"].making_room is None
+
+
+async def test_room_sets_its_own_headroom(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _bath_and_living(hass, boiler_headroom=0)
+    _bath_slot(hass, minutes=60)
+
+    await _run(hass, coordinator)
+
+    assert coordinator.room_decisions["living"].target == 19
+
+
+async def test_manual_room_makes_room_while_the_boiler_heats_the_bathroom(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _bath_and_living(hass)
+    _thermostat(hass, 20, mode="heat")  # the bathroom's slot started
+
+    await _run(hass, coordinator)  # the boiler starts for the bathroom
+    assert coordinator.boiler_status.room_ids == ["bath"]
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["living"]
+    assert decision.target == 18
+    assert "while the boiler heats it" in decision.reason

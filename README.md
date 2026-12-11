@@ -57,7 +57,7 @@ The architecture behind this, and the steps still to come, are in
 | Auto level 3 is called "strong" ("3 fast" still understood) | ✅ 0.23.0 |
 | A level can set the AC fan (level 1: Quiet by default), above the schedule's | ✅ 0.24.0 |
 | Full blast sets the AC fan too (High by default) | ✅ 0.26.0 |
-| Changes by hand (a device switched off, a level) survive a restart | ✅ 0.26.1 |
+| Changes by hand (a device switched off, a level) survive a restart | ✅ 0.27.1 |
 | A valve CozyNomics closed that then reports its own off setpoint is not taken for a hand change | ✅ 0.24.1 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
@@ -606,6 +606,18 @@ default; rooms can set their own) when it is off without a schedule, or in a
 schedule slot that is itself off. The
 room's reasoning then says "no radiator base" and why. Rooms that only have
 radiators still use the boiler as usual.
+
+**Making room for the boiler.** A room that only radiators heat (a bathroom,
+say) gets little boiler time when a manual-radiator room is already near its
+limit. So, within **Make room this long before a slot** (90 minutes by
+default) before a schedule slot asks such a room for more warmth than it has,
+and while the boiler is heating such a room, a room with a manual radiator
+may drop below its target by **Make room for the boiler by** (boiler
+settings, 1 °C by default; rooms can set their own; 0 turns it off). Its AC
+heats less, and the boiler can run that much longer before the guard stops
+it. Upcoming slots are read from the Scheduler integration's schedules that
+write a room's scheduled temperature or preset. The room's reasoning says
+"allowed down to … to make room for the bathroom".
 
 ### Auto level and the Full blast switch
 
