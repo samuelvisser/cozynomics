@@ -320,6 +320,8 @@ DEFAULT_GENERAL: dict = {
     "level_ac_fan_mode_1": "quiet",
     "level_ac_fan_mode_2": "none",
     "level_ac_fan_mode_3": "none",
+    # And the AC fan while a room is on full blast (full_blast.py).
+    "level_ac_fan_mode_full_blast": "high",
     # On/off entities that pause every schedule while on (schedule_pause.py).
     "schedule_pause_entities": [],
     # The house's night (night.py): on while it is night, such as a

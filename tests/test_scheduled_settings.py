@@ -260,3 +260,29 @@ async def test_the_level_fan_is_a_setting(hass: HomeAssistant) -> None:
     assert level_settings({"level_ac_fan_mode_1": "quiet"}, 1) == {"ac_fan_mode": "quiet"}
     assert level_settings({"level_ac_fan_mode_1": "none"}, 1) == {}
     assert level_settings({"level_ac_fan_mode_3": "High"}, 3) == {"ac_fan_mode": "High"}
+    assert level_settings({"level_ac_fan_mode_full_blast": "high"}, "full_blast") == {
+        "ac_fan_mode": "high"
+    }
+
+
+async def test_full_blast_puts_the_fan_on_high_and_gives_it_back(hass: HomeAssistant) -> None:
+    from custom_components.cozynomics.full_blast import FullBlast
+    from homeassistant.util import dt as dt_util
+
+    await _setup(hass)
+    fan_calls = _mock(hass)
+    _ac(hass, fan="auto")
+    coordinator = hass.config_entries.async_entries("cozynomics")[0].runtime_data.coordinator
+    await _cycle(hass, coordinator)
+    assert fan_calls == []
+
+    coordinator.full_blasts["bedroom"] = FullBlast("heat", dt_util.utcnow())
+    await _cycle(hass, coordinator)
+    assert [c.data["fan_mode"] for c in fan_calls] == ["high"]
+    _ac(hass, fan="high")
+    await _cycle(hass, coordinator)
+    assert len(fan_calls) == 1  # once
+
+    del coordinator.full_blasts["bedroom"]  # over: the fan it had
+    await _cycle(hass, coordinator)
+    assert [c.data["fan_mode"] for c in fan_calls] == ["high", "auto"]
