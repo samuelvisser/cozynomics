@@ -37,6 +37,7 @@ from .const import (
     DIRECTION_COOL,
     DIRECTION_HEAT,
     DOMAIN,
+    MODE_OFF,
     SOURCE_AC,
     SOURCE_BOILER,
     SOURCE_HEATER,
@@ -188,6 +189,12 @@ def fit_to_device(
 def _offline(hass: HomeAssistant, entity_id: str) -> bool:
     state = hass.states.get(entity_id)
     return state is None or state.state in ("unavailable", "unknown")
+
+
+def _room_off(decision: RoomDecision | None) -> bool:
+    """The room is switched off: none of its ACs may run, whoever turned
+    them on, and whether CozyNomics still knew it had."""
+    return decision is not None and decision.mode == MODE_OFF and not decision.pinned_device
 
 
 def _is_on(hass: HomeAssistant, entity_id: str) -> bool:
@@ -572,7 +579,8 @@ class Drivers:
                 )
                 self._driven_ac.add(entity_id)
             elif entity_id in self._driven_ac or (
-                (hold_off or unit["id"] in quiet) and _is_on(hass, entity_id)
+                (hold_off or unit["id"] in quiet or _room_off(owner.get(unit["id"])))
+                and _is_on(hass, entity_id)
             ):
                 if _offline(hass, entity_id):
                     # It can't take the command (just after a restart, or
@@ -580,11 +588,16 @@ class Drivers:
                     # once it's back, or it would run on with nobody
                     # releasing it.
                     continue
+                if not _is_on(hass, entity_id):
+                    self._driven_ac.discard(entity_id)  # off: released
+                    continue
                 room = owner.get(unit["id"])
                 await set_climate(
                     hass, entity_id, None, None, contexts.get(room.room_id) if room else None
                 )
-                self._driven_ac.discard(entity_id)
+                # Still ours until it reports off: a unit that misses the
+                # command (its board rebooting just then) would otherwise
+                # run on with nobody to switch it off.
 
         # Units no longer in the config at all are released too.
         configured = {u.get("climate_entity") for u in config.get("ac_units", [])}

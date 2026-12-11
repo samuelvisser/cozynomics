@@ -194,6 +194,12 @@ DEFAULT_BOILER: dict = {
     # room that is off and has no schedule counts as warm enough at this
     # (°C). Rooms can set their own.
     "manual_warm_enough": 19.0,
+    # Making room for the boiler (boiler_room.py): within this many minutes
+    # before a schedule slot asks a radiator-only room for more warmth (and
+    # while the boiler heats such a room), a room with a manual radiator may
+    # drop this far (°C) below its target. Rooms can set their own; 0 = off.
+    "boiler_headroom": 1.0,
+    "boiler_headroom_minutes": 90.0,
     # While heat source AC only holds it lowered, the boiler's own thermostat
     # is set to this (°C), and back to what it had afterwards. None = left
     # alone.
