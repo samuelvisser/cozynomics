@@ -61,6 +61,9 @@ class RoomDecision:
     # Set while nobody is in the room and it is held at its setback
     # temperatures (occupancy.py): the sentence saying so.
     empty_room: str | None = None
+    # Set while the room may drop below its target so the boiler can run
+    # longer for a room only it heats (boiler_room.py): the sentence saying so.
+    making_room: str | None = None
     # Why the room's target isn't what its schedule asks (see schedule.py).
     schedule_hold: str | None = None
     # The two fields below are derived from everything above, filled in by

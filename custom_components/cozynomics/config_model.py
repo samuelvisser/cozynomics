@@ -260,6 +260,8 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "min_on_minutes",
         "min_off_minutes",
         "flow_refresh_seconds",
+        "boiler_headroom",
+        "boiler_headroom_minutes",
     ):
         boiler[key] = as_float(raw.get(key), DEFAULT_BOILER[key])
     boiler["other_radiator_volume"] = as_float(raw.get("other_radiator_volume"), 0.0)
@@ -385,6 +387,8 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "boiler_off_above": as_float(raw.get("boiler_off_above")),
         # Manual radiators only; None follows the boiler's `manual_warm_enough`.
         "manual_warm_enough": as_float(raw.get("manual_warm_enough")),
+        # Manual radiators only; None follows the boiler's `boiler_headroom`.
+        "boiler_headroom": as_float(raw.get("boiler_headroom")),
         # None follows the house-wide `override_window_hours`.
         "override_window_hours": as_float(raw.get("override_window_hours")),
         # None follows the boiler's setting of the same name.

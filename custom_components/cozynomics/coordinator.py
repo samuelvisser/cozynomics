@@ -66,6 +66,7 @@ from .const import (
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available, capped_opening, max_opening, target_data
 from .guard import BoilerGuard, assist_hold
+from .boiler_room import BoilerNeed, boiler_need, room_headroom
 from .auto_level import DEFAULT_LEVEL, FULL_BLAST_STEP, has_levels, level_settings
 from .auto_level import level as auto_level
 from .cost import (
@@ -340,6 +341,7 @@ class CozyNomicsCoordinator:
         self._run_lock = asyncio.Lock()
         self.room_decisions: dict[str, RoomDecision] = {}
         self.boiler_status = BoilerStatus()
+        self.boiler_need: BoilerNeed | None = None
         # Rooms following a device someone changed by hand (overrides.py).
         self.overrides: dict[str, ManualOverride] = {}
         self._device_rooms: dict[str, str] = {}
@@ -1362,6 +1364,13 @@ class CozyNomicsCoordinator:
         state = self.schedule.room(room["id"])
         return None if state.scheduled_off else state.targets.get(EDGE_LOW)
 
+    def _preset_heat_target(self, room_id: str, preset: str) -> float | None:
+        """The heating target a preset gives a room; None for one that
+        switches it off."""
+        if preset in SCHEDULE_OFF_PRESETS:
+            return None
+        return self.presets.targets(room_id, preset).get(EDGE_LOW)
+
     def _room(self, room_id: str) -> dict | None:
         return next((r for r in self._config.data.get("rooms", []) if r["id"] == room_id), None)
 
@@ -1536,6 +1545,8 @@ class CozyNomicsCoordinator:
             )
             if decision.empty_room and decision.mode != MODE_OFF and not decision.window_open:
                 decision.reason = f"{decision.reason} — {decision.empty_room}"
+            if decision.making_room and decision.mode != MODE_OFF and not decision.window_open:
+                decision.reason = f"{decision.reason} — {decision.making_room}"
             if decision.problem:
                 decision.blocked = True
                 decision.reason = f"{decision.reason} — {decision.problem}"
@@ -1651,6 +1662,21 @@ class CozyNomicsCoordinator:
             band=lambda r: r.get("comfort_band") or default_band,
         )
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
+        # Rooms with a manual radiator drop a little ahead of (and while)
+        # the boiler runs for a room only it heats (boiler_room.py).
+        self.boiler_need = (
+            boiler_need(
+                hass,
+                config.get("rooms", []),
+                boiler,
+                now=dt_util.utcnow(),
+                current=lambda r: _room_current(hass, r),
+                preset_target=self._preset_heat_target,
+                firing_for=self.boiler_status.room_ids if self.boiler_status.firing else (),
+            )
+            if boiler_up and house != HEAT_SOURCE_AC_ONLY
+            else None
+        )
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
         groups_by_id = {g["id"]: g for g in config.get("compressor_groups", [])}
@@ -1768,6 +1794,16 @@ class CozyNomicsCoordinator:
                 decision.empty_room = occupancy.describe(
                     empty, heating=self._calling.get(room_id) != DIRECTION_COOL
                 )
+
+            if (
+                self.boiler_need is not None
+                and decision.manual_radiator_open
+                and (headroom := room_headroom(room, boiler)) > 0
+            ):
+                # Leave the boiler room to heat this room for another one.
+                low = low - headroom
+                decision.target = low
+                decision.making_room = self.boiler_need.describe(low)
 
             window = self._windows.setdefault(room_id, RoomWindow())
             now = dt_util.utcnow()

@@ -606,6 +606,18 @@ schedule slot that is itself off. The
 room's reasoning then says "no radiator base" and why. Rooms that only have
 radiators still use the boiler as usual.
 
+**Making room for the boiler.** A room that only radiators heat (a bathroom,
+say) gets little boiler time when a manual-radiator room is already near its
+limit. So, within **Make room this long before a slot** (90 minutes by
+default) before a schedule slot asks such a room for more warmth than it has,
+and while the boiler is heating such a room, a room with a manual radiator
+may drop below its target by **Make room for the boiler by** (boiler
+settings, 1 °C by default; rooms can set their own; 0 turns it off). Its AC
+heats less, and the boiler can run that much longer before the guard stops
+it. Upcoming slots are read from the Scheduler integration's schedules that
+write a room's scheduled temperature or preset. The room's reasoning says
+"allowed down to … to make room for the bathroom".
+
 ### Auto level and the Full blast switch
 
 Like a car's climate control, each room has two controls beside its setpoint.

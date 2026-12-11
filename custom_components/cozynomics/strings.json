@@ -425,6 +425,8 @@
               "flow_refresh_seconds": "Rewrite the flow temperature every",
               "boiler_off_above": "Keep the boiler off above",
               "manual_warm_enough": "Manual radiator rooms are warm enough at",
+              "boiler_headroom": "Make room for the boiler by",
+              "boiler_headroom_minutes": "Make room this long before a slot",
               "lowered_setpoint": "Thermostat while AC only",
               "other_radiator_volume": "Space heated by other radiators"
             },
@@ -451,6 +453,8 @@
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "boiler_off_above": "For rooms with a manual radiator, which the boiler heats whether they need it or not. While such a room is warmer than this, CozyNomics doesn't ask the boiler for heat and rooms that still need heat use their AC. The boiler's own thermostat calling for its own room still fires it. Empty means no limit; rooms can set their own.",
               "manual_warm_enough": "A radiator base under a heating AC is extra warmth, so it only fires the boiler while every room with a manual radiator (not set to off) still wants warmth. Such a room is warm enough near its own target when on, or near what its schedule last asked for when off. This is the temperature for a room that is off and has no schedule. Rooms can set their own.",
+              "boiler_headroom": "A room with a manual radiator gets warm whenever the boiler runs for another room, until it reaches \"Keep the boiler off above\". Ahead of a schedule slot that asks a room heated only by radiators for more warmth, and while the boiler heats such a room, a manual-radiator room may drop this far below its target, so the boiler can run longer before it gets too warm. 0 turns this off. Rooms can set their own.",
+              "boiler_headroom_minutes": "How long before such a slot manual-radiator rooms start making room for the boiler.",
               "lowered_setpoint": "While heat source AC only is on, the boiler's own thermostat is set to this, so its own room calling doesn't fire the boiler, and back to its own setpoint afterwards. Empty leaves it alone.",
               "other_radiator_volume": "Rooms CozyNomics doesn't know (a hallway, a kitchen) that radiators heat too, in m³. Their part of the gas isn't counted against your rooms."
             }
@@ -566,6 +570,7 @@
                 "valve_coast_minutes": "Radiators stay warm for",
                 "boiler_off_above": "Keep the boiler off above",
                 "manual_warm_enough": "Warm enough at (off, no schedule)",
+                "boiler_headroom": "Make room for the boiler by",
                 "off_mode": "Thermostat off means",
                 "valve_idle": "Radiator valves while no heat is needed",
                 "override_window_hours": "Hand changes before a schedule change",
@@ -587,6 +592,7 @@
                 "valve_coast_minutes": "Minutes of stored radiator heat this room may finish on before reaching its target. Empty follows the boiler setting; 0 turns coasting off for this room.",
                 "boiler_off_above": "Only for a room with a manual radiator. While this room is warmer than this, the boiler isn't used for other rooms. Empty follows the boiler setting.",
                 "manual_warm_enough": "Only for a room with a manual radiator. While this room is off and has no schedule, other rooms don't fire the boiler for a radiator base once it is this warm. Empty follows the boiler setting.",
+                "boiler_headroom": "Only for a room with a manual radiator. How far it may drop below its target before (and while) the boiler heats a room only radiators heat. 0 turns it off for this room. Empty follows the boiler setting.",
                 "off_mode": "What switching the room's thermostat off does. Frost protection keeps the radiator valves at the frost protection temperature and turns the room on if it gets that cold; Off switches everything off, with no frost protection.",
                 "valve_idle": "While the room is on but needs no radiator heat. Frost standby keeps the valves at the boiler's valve standby temperature, so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection.",
                 "override_window_hours": "A target set by hand this close before a schedule change also holds through the block after it. Empty follows the house setting.",
