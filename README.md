@@ -57,6 +57,7 @@ The architecture behind this, and the steps still to come, are in
 | Auto level 3 is called "strong" ("3 fast" still understood) | ✅ 0.23.0 |
 | A level can set the AC fan (level 1: Quiet by default), above the schedule's | ✅ 0.24.0 |
 | Full blast sets the AC fan too (High by default) | ✅ 0.26.0 |
+| Changes by hand (a device switched off, a level) survive a restart | ✅ 0.27.1 |
 | A valve CozyNomics closed that then reports its own off setpoint is not taken for a hand change | ✅ 0.24.1 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
