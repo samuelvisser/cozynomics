@@ -66,7 +66,7 @@ from .const import (
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available, capped_opening, max_opening, target_data
 from .guard import BoilerGuard, assist_hold
-from .auto_level import DEFAULT_LEVEL, has_levels, level_settings
+from .auto_level import DEFAULT_LEVEL, FULL_BLAST_STEP, has_levels, level_settings
 from .auto_level import level as auto_level
 from .cost import (
     ac_cost_ratio,
@@ -1239,12 +1239,18 @@ class CozyNomicsCoordinator:
 
     def _level_settings(self, config: dict) -> None:
         """Room settings an auto level asks for (the AC fan at level 1,
-        say; general options), above the schedule's (scheduled_settings.py)."""
+        say; general options), above the schedule's (scheduled_settings.py).
+        A room on full blast takes full blast's (the AC fan at High)."""
         general = config.get("general", {})
         for room in config.get("rooms", []):
             if not has_levels(room):
                 continue
-            wanted = level_settings(general, self.room_level(room["id"]))
+            step = (
+                FULL_BLAST_STEP
+                if room["id"] in self.full_blasts
+                else self.room_level(room["id"])
+            )
+            wanted = level_settings(general, step)
             for key in SETTINGS:
                 self.scheduled_settings.override(
                     self._hass, config, room, key, wanted.get(key)

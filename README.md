@@ -56,6 +56,7 @@ The architecture behind this, and the steps still to come, are in
 | Schedule slots set the auto level; settings set by hand hold through the override window | ✅ 0.21.0 |
 | Auto level 3 is called "strong" ("3 fast" still understood) | ✅ 0.23.0 |
 | A level can set the AC fan (level 1: Quiet by default), above the schedule's | ✅ 0.24.0 |
+| Full blast sets the AC fan too (High by default) | ✅ 0.26.0 |
 | A valve CozyNomics closed that then reports its own off setpoint is not taken for a hand change | ✅ 0.24.1 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
@@ -630,7 +631,9 @@ Room defaults). By default level 1 puts it on Quiet and levels 2 and 3 leave
 it alone. That goes above the schedule's fan (Scheduled AC fan): once the
 room leaves level 1, its ACs get the schedule's fan again, or the fan they
 had before. A fan you change by hand stays until the level changes. Pick
-*Leave alone* for a level to let the schedule decide.
+*Leave alone* for a level to let the schedule decide. Full blast has its own
+(**AC fan on full blast**, High by default): a room on full blast, however it
+started, runs its ACs' fan at that, and gets its level's fan back afterwards.
 
 **Full blast** (`switch.cozynomics_<room>_full_blast`): everything the room
 has, as with a setpoint past the limits (below), until the room is within

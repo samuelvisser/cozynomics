@@ -18,7 +18,8 @@ are gentle by nature, so the boiler and valves always run as normal.
   more than `STRONG_HEATERS_BEHIND` behind.
 
 A level can also set some of the room's settings (`LEVEL_SETTINGS`, general
-options): by default level 1 puts the AC fan on Quiet. That goes above the
+options): by default level 1 puts the AC fan on Quiet, and full blast on
+High. That goes above the
 schedule's fan (scheduled_settings.py); once the level ends the AC gets the
 schedule's fan again, or the one it had before.
 
@@ -99,27 +100,33 @@ def from_option(option: str) -> AutoLevel:
 
 
 # Room settings (scheduled_settings.py) a level can ask for, and the general
-# option naming the value per level: the AC fan at level 1 is
+# option naming the value per step: the AC fan at level 1 is
 # `level_ac_fan_mode_1`. "none" (or empty) leaves the setting to the schedule.
 LEVEL_SETTINGS: tuple[str, ...] = ("ac_fan_mode",)
 LEAVE_ALONE = "none"
+# Full blast (full_blast.py), the step past 3, asks for its own settings
+# too: `level_ac_fan_mode_full_blast`, the AC fan at its highest by default.
+FULL_BLAST_STEP = "full_blast"
+# Every step with settings of its own: the levels, then full blast.
+STEPS: tuple[int | str, ...] = (*LEVELS, FULL_BLAST_STEP)
 
 
-def level_option(key: str, level_number: int) -> str:
-    return f"level_{key}_{level_number}"
+def level_option(key: str, step: int | str) -> str:
+    return f"level_{key}_{step}"
 
 
 # Every such general option, for the options form and the config model.
 LEVEL_OPTIONS: tuple[str, ...] = tuple(
-    level_option(key, number) for key in LEVEL_SETTINGS for number in LEVELS
+    level_option(key, step) for key in LEVEL_SETTINGS for step in STEPS
 )
 
 
-def level_settings(general: dict, level_number: int) -> dict[str, str]:
-    """The room settings this level asks for, such as {"ac_fan_mode": "quiet"}."""
+def level_settings(general: dict, step: int | str) -> dict[str, str]:
+    """The room settings a level (or full blast, `FULL_BLAST_STEP`) asks
+    for, such as {"ac_fan_mode": "quiet"}."""
     wanted: dict[str, str] = {}
     for key in LEVEL_SETTINGS:
-        value = general.get(level_option(key, level_number))
+        value = general.get(level_option(key, step))
         if value and str(value).strip().casefold() != LEAVE_ALONE:
             wanted[key] = str(value).strip()
     return wanted

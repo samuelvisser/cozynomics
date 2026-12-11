@@ -68,7 +68,8 @@
               "heating_check_rise": "Heating should warm a room by at least",
               "level_ac_fan_mode_1": "AC fan at level 1 (gentle)",
               "level_ac_fan_mode_2": "AC fan at level 2 (normal)",
-              "level_ac_fan_mode_3": "AC fan at level 3 (strong)"
+              "level_ac_fan_mode_3": "AC fan at level 3 (strong)",
+              "level_ac_fan_mode_full_blast": "AC fan on full blast"
             },
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
@@ -91,7 +92,8 @@
               "heating_check_rise": "How much warmer a heated room must get within that time.",
               "level_ac_fan_mode_1": "The fan a room's ACs get while the room is on level 1. Above the schedule's fan; once the level ends, the AC gets the schedule's fan again (or the one it had). A fan changed by hand stays until the level changes. Leave alone: the schedule decides. You can type a fan mode your AC calls differently.",
               "level_ac_fan_mode_2": "The same for level 2. Leave alone: the schedule decides.",
-              "level_ac_fan_mode_3": "The same for level 3. Leave alone: the schedule decides."
+              "level_ac_fan_mode_3": "The same for level 3. Leave alone: the schedule decides.",
+              "level_ac_fan_mode_full_blast": "The fan a room's ACs get while the room is on full blast; once it ends, the AC gets its level's fan (or the schedule's, or the one it had). Leave alone: the level decides."
             }
           },
           "night": {
@@ -262,7 +264,8 @@
               "heating_check_rise": "Heating should warm a room by at least",
               "level_ac_fan_mode_1": "AC fan at level 1 (gentle)",
               "level_ac_fan_mode_2": "AC fan at level 2 (normal)",
-              "level_ac_fan_mode_3": "AC fan at level 3 (strong)"
+              "level_ac_fan_mode_3": "AC fan at level 3 (strong)",
+              "level_ac_fan_mode_full_blast": "AC fan on full blast"
             },
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
@@ -285,7 +288,8 @@
               "heating_check_rise": "How much warmer a heated room must get within that time.",
               "level_ac_fan_mode_1": "The fan a room's ACs get while the room is on level 1. Above the schedule's fan; once the level ends, the AC gets the schedule's fan again (or the one it had). A fan changed by hand stays until the level changes. Leave alone: the schedule decides. You can type a fan mode your AC calls differently.",
               "level_ac_fan_mode_2": "The same for level 2. Leave alone: the schedule decides.",
-              "level_ac_fan_mode_3": "The same for level 3. Leave alone: the schedule decides."
+              "level_ac_fan_mode_3": "The same for level 3. Leave alone: the schedule decides.",
+              "level_ac_fan_mode_full_blast": "The fan a room's ACs get while the room is on full blast; once it ends, the AC gets its level's fan (or the schedule's, or the one it had). Leave alone: the level decides."
             }
           },
           "night": {
