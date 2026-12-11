@@ -13,11 +13,17 @@ CozyNomics knows a schedule from a person:
 A change by hand holds until the next schedule change. One made shortly
 before a schedule change (within the override window, 2 hours by default,
 per room in its settings) also holds through that next block and ends at
-the change after it. Away (away.py) holds every schedule back: the latest
-scheduled target of each room applies when Away ends.
+the change after it. Pausing schedules (schedule_pause.py) holds every
+schedule back: the latest scheduled target of each room applies when the
+pause ends.
 
 Several values written at one schedule change (heating and cooling) count as
 one change: arrivals within `SAME_CHANGE` of each other share one decision.
+
+The same rule (`ManualHold.survives`) holds for everything else a schedule
+sets: the room's auto level (a level set by hand also ends at a temperature
+change, as before), and its other scheduled settings, such as the AC fan
+(scheduled_settings.py), each against the schedule's writes of that setting.
 """
 
 from __future__ import annotations
@@ -34,11 +40,23 @@ EDGE_HIGH = "high"
 
 @dataclass(slots=True)
 class ManualHold:
-    """A room target set by hand, holding back the schedule."""
+    """Something set by hand (a room target, a level, a device setting),
+    holding back the schedule."""
 
     since: datetime
     # Already held through one schedule change (made within the window).
     carried: bool = False
+    # When that schedule change arrived.
+    carried_at: datetime | None = None
+
+    def survives(self, now: datetime, window: timedelta) -> bool:
+        """A schedule change arrived: whether this holds through it. Only
+        one made within `window` before the change does, and only once."""
+        if not self.carried and now - self.since <= window:
+            self.carried = True
+            self.carried_at = now
+            return True
+        return False
 
 
 @dataclass(slots=True)
@@ -55,9 +73,12 @@ class RoomSchedule:
     # Temporary states (an auto level, full blast) by name, ending at a
     # schedule change like a change by hand.
     temporary: dict[str, ManualHold] = field(default_factory=dict)
-    # An off mode the schedule picked during Away, applied when Away ends
+    # An off mode the schedule picked during a pause, applied when it ends
     # (room_mode.py); None once the schedule asked for temperatures again.
     off: str | None = None
+    # The schedule's latest slot is an off mode: `targets` then still holds
+    # the temperatures of the slot before it.
+    scheduled_off: bool = False
     # The mode the schedule switched the room off from: a later scheduled
     # temperature turns it back on in it. None when a person switched the
     # room off, or changed it since.
@@ -117,6 +138,25 @@ class ScheduleHolds:
         else:
             temporary.pop(name, None)
 
+    def temporary_scheduled(
+        self, room_id: str, name: str, now: datetime, window: timedelta
+    ) -> bool:
+        """The schedule set the value temporary state `name` stands in for
+        (the auto level). Returns whether the schedule's value applies now
+        (False: set by hand within the window, it holds through this
+        change). A state that ends is listed in `ended`."""
+        state = self.room(room_id)
+        temp = state.temporary.get(name)
+        if temp is None:
+            return True
+        if temp.carried_at is not None and now - temp.carried_at <= SAME_CHANGE:
+            return False  # part of the temperature change that just carried it
+        if temp.survives(now, window):
+            return False
+        del state.temporary[name]
+        self.ended.append((room_id, name))
+        return True
+
     def room(self, room_id: str) -> RoomSchedule:
         return self._rooms.setdefault(room_id, RoomSchedule())
 
@@ -140,14 +180,11 @@ class ScheduleHolds:
             return state.last_applied
         state.last_change = now
         for name, temp in list(state.temporary.items()):
-            if not temp.carried and now - temp.since <= window:
-                temp.carried = True
-            else:
+            if not temp.survives(now, window):
                 del state.temporary[name]
                 self.ended.append((room_id, name))
         hold = state.hold
-        if hold is not None and not hold.carried and now - hold.since <= window:
-            hold.carried = True
+        if hold is not None and hold.survives(now, window):
             state.last_applied = False
         else:
             state.hold = None
@@ -155,7 +192,7 @@ class ScheduleHolds:
         return state.last_applied
 
     def release_all(self) -> dict[str, dict[str, float]]:
-        """Every change by hand ends (Away ended): what each room's schedule
+        """Every change by hand ends (a pause ended): what each room's schedule
         asks for now."""
         for state in self._rooms.values():
             state.hold = None

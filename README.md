@@ -53,6 +53,11 @@ The architecture behind this, and the steps still to come, are in
 | Electric space heaters (smart, or on a smart plug), used when cheapest or needed | ✅ 0.4.0 |
 | Auto level 1/2/3 and a Full blast switch per room, reset by the schedule | ✅ 0.4.0 |
 | Auto level on the room thermostat itself (its fan modes), for dashboard tiles | ✅ 0.17.0 |
+| Schedule slots set the auto level; settings set by hand hold through the override window | ✅ 0.21.0 |
+| Auto level 3 is called "strong" ("3 fast" still understood) | ✅ 0.23.0 |
+| A level can set the AC fan (level 1: Quiet by default), above the schedule's | ✅ 0.24.0 |
+| Full blast sets the AC fan too (High by default) | ✅ 0.26.0 |
+| A valve CozyNomics closed that then reports its own off setpoint is not taken for a hand change | ✅ 0.24.1 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
@@ -64,9 +69,11 @@ The architecture behind this, and the steps still to come, are in
 | Sidebar overview page: every room's setup and decision on one screen | ✅ 0.3.1 |
 | Sidebar page leads with cost: price gap, the coming day, the last 14 days | ✅ 0.4.0 |
 | Preferences on the sidebar page, previewed on the coming day's cost | ✅ 0.4.0 |
-| Away switch: everything off, boiler thermostat lowered, restored afterwards | ✅ 0.3.1 |
+| Pause schedules: by hand, or while flags such as Away are on | ✅ 0.20.0 |
 | Manual radiators: one set-and-leave setting, revised at most weekly | ✅ 0.4.0 |
 | Manual radiators know what they're set to (0 % = off: the room's other sources only) | ✅ 0.7.0 |
+| No radiator base under the AC while a manual radiator room is already warm enough | ✅ 0.25.0 |
+| The radiator base under the AC ends at the target | ✅ 0.25.0 |
 | Costs after solar, past and coming day: the panels pay for the AC first, hour by hour | ✅ 0.9.0 |
 | Rooms as their own HA devices, on `DataUpdateCoordinator` | ⏳ step 2 |
 | Thermostat presets (comfort, eco, sleep, away, boost) | ⏳ step 3 |
@@ -144,7 +151,7 @@ the thermostat CozyNomics created for it, so the two act as one:
   the wall thermostat off leaves the room as it is; what that means for the
   device itself still holds (a Plugwise Emma switched off stops the boiler).
 - When the wall thermostat is the boiler's own thermostat, CozyNomics leaves
-  it alone while it holds it lowered (Away, heat source AC only).
+  it alone while it holds it lowered (heat source AC only).
 - If Home Assistant stops, the wall thermostat keeps the last setpoint. One
   that drives heat itself, like the Emma, keeps the room warm. At startup, a
   setpoint someone put on it meanwhile becomes the room's.
@@ -304,7 +311,7 @@ Each room's **Full blast** switch (`switch.cozynomics_<room>_full_blast`)
 shows in the Home app as a switch. Its **Auto level**
 (`select.cozynomics_<room>_auto_level`, rooms with an AC or an electric heater
 only) shows as one accessory with three switches, "1 gentle", "2 normal" and
-"3 fast", of which one is on. The room thermostat's fan modes carry the same
+"3 strong", of which one is on. The room thermostat's fan modes carry the same
 levels for dashboards, but under names the bridge doesn't turn into a fan,
 so the Home app's thermostat stays fan-free. Include
 them in the bridge too if you want them there; as with every accessory, set
@@ -428,8 +435,14 @@ measured once there is enough data (see *What heat really costs*). A room's
 Reasoning says which base it got and why. Valves that can't take a position
 are set 1 °C under the target instead. For AC only, set the room's mode.
 
-**Night** (general settings: night from 23:00 to 08:00 by default) gives the
-radiators cooler water: with the flow temperature strategy, the boiler is
+The base is warmth on the way up. It ends once the room reaches its target,
+or once the radiator's stored heat will carry it there (the room's radiator
+coast time), even while the AC stays on above the target. It comes back
+only when the room falls a comfort band short again.
+
+**Night** (general settings, Night: an on/off entity that is on at night,
+such as a Schedule helper with the night's hours; none means no night) gives
+the radiators cooler water: with the flow temperature strategy, the boiler is
 asked for the **night flow temperature** (boiler settings, 40 °C by default)
 instead of the day one, so a radiator next to a bed doesn't get too hot to
 touch. Full blast still gets the day temperature.
@@ -441,16 +454,17 @@ falls 2 °C (settable) below its target still gets its AC, and so does a room
 with nothing else to heat it once it drops below the heat source floor. An
 AC turned on by hand, full blast and cooling are never quieted.
 
-**Empty rooms** (room devices: **Occupancy sensors**): list a room's
-presence, motion or occupancy sensors (several are combined: anyone seen by
-any of them counts). Once all of them have been clear for 20 minutes
-(settable), during the occupancy hours (general settings, Empty rooms,
-09:00 to 21:00 by default), the room is only heated to 17 °C and only cooled
-above 28 °C (house defaults, rooms can set their own). The moment someone is
-seen, the room's own targets apply again. This changes nothing on the room's
-thermostat or schedule, so it never counts as a hand change; a hand change
-on a device still wins. Unavailable sensors are left out, and a room whose
-sensors all are unavailable counts as occupied.
+**Empty rooms** (room devices: **Occupancy**): pick one on/off entity that
+is on while someone is in the room. Make it in Home Assistant, where all the
+"when is a room empty" choices live: a group of the room's presence and
+motion sensors, or a template binary sensor with a delay before it turns
+off (say 20 minutes) and the hours it should count (presence sensing is
+weakest while someone sleeps). While it is off, the room is only heated to
+17 °C and only cooled above 28 °C (house defaults, rooms can set their own).
+The moment it is on again, the room's own targets apply. This changes
+nothing on the room's thermostat or schedule, so it never counts as a hand
+change; a hand change on a device still wins. An entity that is unavailable
+or unknown counts as occupied.
 
 **Largest opening** (`valve_max_opening`, boiler settings, rooms can set
 their own) caps how far a room's valves open in normal use, for a radiator
@@ -581,10 +595,34 @@ it calls for heat for its own room, the boiler fires anyway. The guard lifts
 once the room is 0.3 °C under the limit. The boiler status sensor's `guard`
 attribute says why the boiler is held off.
 
+A radiator base under a heating AC (see the cost preferences) is extra
+warmth, so it is held to a stricter rule: it only fires the boiler while
+every room with a manual radiator (not set to 0 %) still wants warmth. Such a
+room counts as warm enough once it is within its comfort band of its own
+target while it is on, of what its schedule asks for while it is off, or of
+**Manual radiator rooms are warm enough at** (boiler settings, 19 °C by
+default; rooms can set their own) when it is off without a schedule, or in a
+schedule slot that is itself off. The
+room's reasoning then says "no radiator base" and why. Rooms that only have
+radiators still use the boiler as usual.
+
+**Making room for the boiler.** A room that only radiators heat (a bathroom,
+say) gets little boiler time when a manual-radiator room is already near its
+limit. So, within **Make room this long before a slot** (90 minutes by
+default) before a schedule slot asks such a room for more warmth than it has,
+and while the boiler is heating such a room, a room with a manual radiator
+may drop below its target by **Make room for the boiler by** (boiler
+settings, 1 °C by default; rooms can set their own; 0 turns it off). Its AC
+heats less, and the boiler can run that much longer before the guard stops
+it. Upcoming slots are read from the Scheduler integration's schedules that
+write a room's scheduled temperature or preset. The room's reasoning says
+"allowed down to … to make room for the bathroom".
+
 ### Auto level and the Full blast switch
 
 Like a car's climate control, each room has two controls beside its setpoint.
-Both are temporary.
+Both are temporary. A schedule can set the level too (**Scheduled auto
+level**, see Schedules); until one does, a room is on 2.
 
 **Auto level** (`select.cozynomics_<room>_auto_level`): how hard the room's
 noisy sources, the AC and electric heaters, work toward the setpoint. A room
@@ -598,9 +636,16 @@ boiler always run as normal: a radiator is gentle by nature.
 |---|---|---|
 | 1, gentle | set 1 °C past the temperature the unit measures itself (never past the target), creeping up, so they stay quiet | as normal |
 | 2, normal | the target | as normal |
-| 3, fast | 2 °C past the target while the room is more than 0.5 °C behind | join in once the room is more than 1 °C behind |
+| 3, strong | 2 °C past the target while the room is more than 0.5 °C behind | join in once the room is more than 1 °C behind |
 
-CozyNomics never touches an AC's fan: the inverter follows the setpoint.
+A level can also set the AC fan (**AC fan at level 1/2/3**, general settings,
+Room defaults). By default level 1 puts it on Quiet and levels 2 and 3 leave
+it alone. That goes above the schedule's fan (Scheduled AC fan): once the
+room leaves level 1, its ACs get the schedule's fan again, or the fan they
+had before. A fan you change by hand stays until the level changes. Pick
+*Leave alone* for a level to let the schedule decide. Full blast has its own
+(**AC fan on full blast**, High by default): a room on full blast, however it
+started, runs its ACs' fan at that, and gets its level's fan back afterwards.
 
 **Full blast** (`switch.cozynomics_<room>_full_blast`): everything the room
 has, as with a setpoint past the limits (below), until the room is within
@@ -611,8 +656,8 @@ setpoint doesn't stop it; switching it off does.
 
 Both end at the next schedule change, like a change by hand: one set shortly
 before a schedule change (2 hours by default) lasts through the block after
-it. The room is then back on level 2 without full blast. Away and a restart
-also end them.
+it. The room is then back on level 2 without full blast. Switching the room
+off and a restart also end them.
 
 ### Electric space heaters
 
@@ -635,8 +680,8 @@ CozyNomics switches them on, heating to the room's target, and off again:
 - **Electric heaters only**, as the room's heat source.
 
 A heater switched on by hand is followed like any other device, and helps a
-device set by hand when switched on after it. Away, an open window or the
-room switching off turns heaters CozyNomics (or anyone) switched on back off.
+device set by hand when switched on after it. Heat source Boiler only, an
+open window or the room switching off turns heaters CozyNomics (or anyone) switched on back off.
 
 ### Manual radiators: set once, leave it
 
@@ -671,13 +716,13 @@ A week needs at least a day with the room switched on to count; otherwise it
 runs on. The advice never goes below 25 % by itself, so the radiator keeps
 the room frost-safe; only you can set it lower (off). Advice you don't follow
 is withdrawn once a week shows the setting the radiator is at works. Each change shows once as a notification (replacing the last one
-for that room) and as a `cozynomics_radiator_advice` event. The sensor's
+for that room), as a `cozynomics_radiator_advice` event with the advice, and
+as a `cozynomics_alert` event (see Alerts below). The sensor's
 attributes say why, since when, and when the next review is.
 
 **Emergency.** If a room stays more than 2 °C below its target for 3 hours
 while asking for heat, CozyNomics raises the advice a step straight away and
-also pushes it to the **Emergency notifications** services in the house
-settings (such as `notify.mobile_app_your_phone`). This shows at most once
+sends it as an urgent alert (see Alerts below). This shows at most once
 every 3 days per room.
 
 ### Room modes and frost protection
@@ -696,8 +741,7 @@ room in frost protection as off.
   **Frost protection heats up by** (2 °C, Defaults) above it with the
   cheapest source, then goes back to frost protection with its old setpoint.
   A valve sitting at that standby no longer fires the boiler by itself while
-  CozyNomics guards the room (it has a temperature, and Away is off); during
-  Away, the valves' own standby does.
+  CozyNomics guards the room (it has a temperature).
   While the boiler runs for another room anyway, a room in frost protection
   within **Frost protection joins the boiler within** (1 °C) of its frost
   protection temperature turns on too, on its radiators only, until it is
@@ -710,8 +754,8 @@ room in frost protection as off.
   frost heating not keeping up, it goes full blast: every heat source, the
   boiler at its normal water temperature, until it is back at 7 °C. Every
   other room in frost protection below 7 °C joins that emergency until it
-  is back at 7 °C too. The room that started it sends a critical alert to the
-  **Emergency notifications** services (house settings).
+  is back at 7 °C too. The room that started it sends an urgent alert (see
+  Alerts below).
   While frost protection is all that needs the boiler, the boiler gets cool
   water: the **frost protection flow temperature** (35 °C), rising to the
   **hard frost** one (45 °C) as the outside goes from 0 to −10 °C. That is
@@ -755,15 +799,25 @@ So far:
 - **Scheduled AC night mode** (`..._scheduled_ac_night_mode`, rooms whose
   AC has a night mode select on its own device, such as the CN105 boards'
   "Night mode": Off, Level 1, Level 2). An AC forgets its night mode when
-  switched off, so CozyNomics gives it again every time the AC starts.
+  switched off, so CozyNomics gives it again every time the AC starts
+  (unless a change by hand holds the schedule back).
+- **Scheduled auto level** (`..._scheduled_auto_level`, rooms with an AC or
+  a heater): the room's level (1 gentle, 2 normal, 3 strong; see Auto level).
+  A level set by hand goes back to this one, not to 2.
 
 A scheduled setting reaches the room's devices once, when the schedule writes
-it (and, for night mode, again at every start). A device that is offline, or (for the AC fan) switched off, gets it as
+it. A device that is offline, or (for the AC fan) switched off, gets it as
 soon as it runs; the entity's `waiting_for` attribute lists those. After
-that the device is yours: change the fan by hand and it stays that way until
-the schedule sets it again. A slot that only sets such a setting is not a
-schedule change for the temperatures: it doesn't end a temperature set by
-hand. New settings are added in `scheduled_settings.py`.
+that the device is yours: change the fan by hand (remote, app, dashboard)
+and it stays that way until the schedule sets it again, and through that
+write too if you changed it within the override window before it (the same
+rule as for temperatures, below): the write after that applies. The entity's
+`held_by_hand` attribute shows when that is the case. A change counts as by
+hand when the device's value moves while it runs, other than by CozyNomics.
+Each setting has its own hold: a slot that only sets the fan doesn't end a
+temperature set by hand, and a temperature slot doesn't end a fan set by
+hand. A level set by hand ends at either, as before. New settings are added
+in `scheduled_settings.py`.
 
 **Changes by hand** (on the room's thermostat, or on one of its devices) hold
 until the next schedule change. A change made shortly before a schedule change
@@ -778,8 +832,8 @@ and heats to the room's target. The second one helps, in the mode you set it
 to: CozyNomics runs it from the moment you turn it on until the room reaches
 its target, and after that only when the room falls more than its comfort
 band short. Switch a helper off to drop it; switch the leading device off and
-the first helper leads. Away holds every schedule back; when it ends, each room takes what its
-schedule asks for at that moment.
+the first helper leads. Pausing schedules holds every schedule back; when the
+pause ends, each room takes what its schedule asks for at that moment.
 
 ### Full blast
 
@@ -798,7 +852,7 @@ A setpoint past the house's limits asks for all a room can get, now:
 The setpoint goes straight back to the limit, so from there the room carries
 on to it as normal. A room already past the "until" temperature doesn't go
 full blast; its setpoint just goes back. A new setpoint by hand, an open
-window, switching the room off or Away ends it. Full blast beats the house
+window or switching the room off ends it. Full blast beats the house
 heat source; the boiler guard still holds. It is a flag on the room's
 decision that CozyNomics uses elsewhere too: a room on full blast wins a
 shared outdoor unit. The room's Status sensor shows it as the `full_blast`
@@ -809,12 +863,12 @@ attribute (`heat` or `cool`). Set the limits to 35 and 10 to turn it off.
 `select.cozynomics_heat_source` picks which source may heat the house:
 **Auto** (each room chooses, as usual), **AC only** or **Boiler only**. Use
 it to compare real costs on test days, or while a boiler or an AC is broken.
-It beats each room's own mode and preset; Away still beats it, and changes
-by hand keep working.
+It beats each room's own mode and preset, and changes by hand keep working.
 
 * **AC only**: rooms heat with their AC, the boiler gets no demand, valves
   go to their idle state, and the boiler's own thermostat is lowered to
-  **Thermostat while away**, as with Away, and given back afterwards. Rooms
+  **Thermostat while AC only** (boiler settings, empty leaves it alone), so
+  its own room calling doesn't fire the boiler, and given back afterwards. Rooms
   without an AC get no heat.
 * **Boiler only**: rooms heat with their radiators, without the AC base, and
   every AC is held off. The boiler guard for manual radiators is set aside.
@@ -824,24 +878,32 @@ default), or whose chosen source is unavailable, goes back to choosing for
 itself until that changes; its status says why. The select's history is the
 record of which days ran on what.
 
-### Away
+### Pausing schedules
 
-`switch.cozynomics_away` stops all heating and cooling in one go, for
-leaving the house. Every room stops: its ACs go off and its radiator valves go
-to their idle state (frost standby, unless the room switches them off). The
-boiler's own thermostat goes down to **Thermostat while away** (boiler
-settings, empty leaves it alone), so a wall thermostat like a Plugwise Emma
-doesn't keep heating its own room. Switching Away off gives that thermostat
-back its setpoint and the rooms carry on. While away, every room thermostat
-shows Off (in HA and the Home app); each gets its own mode back when Away
-ends. Away survives a restart. Share it
-with HomeKit to have it in the Home app.
+`switch.cozynomics_pause_schedules` holds every schedule back. Schedules
+still write the rooms' scheduled temperatures, presets and off modes, but
+CozyNomics only remembers them: each room keeps the mode and target it has,
+so a room someone switched off stays off. When the pause ends, every room
+takes what its schedule asks for at that moment, as at a schedule change (a
+room the schedule wants warm comes back on), and changes by hand made in
+between end. Scheduled settings such as the AC fan aren't held back.
 
-Away beats every schedule and automation. Room targets set while away wait
-until it ends. An AC that something switches on goes back off at the next
-cycle, and CozyNomics doesn't follow it the way it follows a change by hand.
-If a schedule raises the boiler's thermostat, it goes back down, and that new
-setpoint is the one given back when Away ends.
+Switch it by hand, or name on/off entities under **Pause schedules while**
+(Defaults): an Away input_boolean, a holiday switch, a guest mode. While any
+of them is on the switch is on and can't be switched off; when the last one
+goes off, schedules resume, unless they were paused by hand as well (then
+they wait for the switch). A flag that turns unavailable, during a restart
+say, keeps the pause as it was. A pause by hand survives a restart. The
+switch's `paused_by` attribute lists the flags holding it.
+
+#### Away from home
+
+CozyNomics has no Away mode of its own: being away is a scene of the house.
+A scene that switches the room thermostats off stops every room in its own
+off mode (frost protection unless the room says otherwise), and a room that
+is off puts its linked wall thermostat at standby. Name the Away flag under
+**Pause schedules while** so no schedule switches a room back on meanwhile.
+Automations that shouldn't run while away check the same flag.
 
 With **Set the boiler's flow temperature**, switching the boiler's own
 thermostat off also keeps CozyNomics from using the boiler: rooms that need
@@ -1039,7 +1101,7 @@ tuning.py         the preferences tuned on the CozyNomics page
 full_blast.py     setpoints past the limits: heat or cool at full for a while
 guard.py          keeping the boiler off while a room with a manual radiator is warm
 manual_radiator.py the set-and-leave setting for each manual radiator
-away.py           the Away switch
+schedule_pause.py pausing schedules, by hand or by flags such as Away
 overview.py       the sidebar page: its websocket feed and registration
 panel/            the sidebar page itself (a plain web component)
 history.py        reads history: trusted data from the trusted-from date, backfill before it
@@ -1103,6 +1165,35 @@ actions:
   - action: notify.notify
     data:
       message: "{{ trigger.event.data.room_name }}: {{ trigger.event.data.reason }}"
+```
+
+### Alerts
+
+When something needs a person, CozyNomics shows a notification in Home
+Assistant and fires a `cozynomics_alert` event. It doesn't send pushes
+itself: who hears an alert, on which phone and how loud, is up to an
+automation, next to the rest of the house's notifications. The event data:
+`kind` (`frost_emergency`, `radiator_advice`), `urgent` (a person is needed
+now), `room_id`, `room_name`, `title` and `message`.
+
+Example: urgent alerts as a critical push (plays even on silent):
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: cozynomics_alert
+    event_data:
+      urgent: true
+actions:
+  - action: notify.mobile_app_your_phone
+    data:
+      title: "{{ trigger.event.data.title }}"
+      message: "{{ trigger.event.data.message }}"
+      data:
+        push:
+          sound: {name: default, critical: 1, volume: 1.0}
+        ttl: 0
+        priority: high
 ```
 
 ---

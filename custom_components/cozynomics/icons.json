@@ -6,8 +6,11 @@
         "state": {
           "1 gentle": "mdi:speedometer-slow",
           "2 normal": "mdi:speedometer-medium",
-          "3 fast": "mdi:speedometer"
+          "3 strong": "mdi:speedometer"
         }
+      },
+      "scheduled_auto_level": {
+        "default": "mdi:speedometer-medium"
       }
     },
     "climate": {
@@ -18,7 +21,7 @@
             "state": {
               "1 gentle": "mdi:speedometer-slow",
               "2 normal": "mdi:speedometer-medium",
-              "3 fast": "mdi:speedometer"
+              "3 strong": "mdi:speedometer"
             }
           }
         }

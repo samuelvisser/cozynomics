@@ -65,8 +65,9 @@ from .const import (
 )
 from .decision import BoilerStatus, RoomDecision, float_state
 from .drivers import Drivers, boiler_available, capped_opening, max_opening, target_data
-from .guard import BoilerGuard
-from .auto_level import DEFAULT_LEVEL
+from .guard import BoilerGuard, assist_hold
+from .boiler_room import BoilerNeed, boiler_need, room_headroom
+from .auto_level import DEFAULT_LEVEL, FULL_BLAST_STEP, has_levels, level_settings
 from .auto_level import level as auto_level
 from .cost import (
     ac_cost_ratio,
@@ -80,7 +81,7 @@ from .cost import (
 from .heat_yield import HeatYield, async_measure, heat_inputs, prior_yield
 from .meters import RoomMeters
 from .history import TrustPolicy
-from .night import quiet_ac_waits, valve_settings
+from .night import is_night, quiet_ac_waits, valve_settings
 from .projection import Forecast, async_forecast
 from .forecast_record import SOURCE_WEATHER, VAR_CLOUD, ExpectedWeather, ForecastSeries, async_open_meteo, forecast_series
 from .solar import SolarOutlook, async_solar
@@ -93,9 +94,8 @@ from .overrides import KIND_AC, KIND_HEATER, KIND_VALVE, OWN_COMMANDS, ManualOve
 from .valves import find_position_control
 from .liveness import DATA_CHECK_INS, CheckIns, describe_silence
 from .roomtemp import quiet_sources, room_current, room_max_age, room_sources
-from .emergency import send_emergency
+from .alerts import KIND_FROST_EMERGENCY, send_alert
 from .room_mode import (
-    ATTR_MODE_AFTER_AWAY,
     FROST_GUARDED_MODES,
     OFF_ROOM_MODES,
     ROOM_MODE_AUTO,
@@ -110,7 +110,8 @@ from .room_mode import (
     room_off_mode,
 )
 from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
-from .scheduled_settings import ScheduledSettings
+from .schedule_pause import SchedulePause
+from .scheduled_settings import SETTINGS, ScheduledSettings
 from .windows import RoomWindow, WindowSettings, hot_water_in_use
 
 _LOGGER = logging.getLogger(__name__)
@@ -340,16 +341,20 @@ class CozyNomicsCoordinator:
         self._run_lock = asyncio.Lock()
         self.room_decisions: dict[str, RoomDecision] = {}
         self.boiler_status = BoilerStatus()
+        self.boiler_need: BoilerNeed | None = None
         # Rooms following a device someone changed by hand (overrides.py).
         self.overrides: dict[str, ManualOverride] = {}
         self._device_rooms: dict[str, str] = {}
         self._unsub_devices = None
         self._windows: dict[str, RoomWindow] = {}
         self._guard = BoilerGuard()
-        # Away (see away.py): every room off, the boiler's thermostat lowered.
-        self.away = False
-        # The boiler thermostat's setpoint to give back when Away ends.
-        self.away_restore: float | None = None
+        # Schedules held back while a pause flag is on (schedule_pause.py).
+        self.schedule_pause = SchedulePause(
+            hass, self._async_schedules_resumed, self._notify_listeners
+        )
+        # The boiler thermostat's setpoint to give back once it needn't be
+        # lowered any more (heat source AC only); kept by select.py.
+        self.thermostat_restore: float | None = None
         # The house heat source (select.py): auto, AC only or boiler only.
         self.heat_source = HEAT_SOURCE_AUTO
         # Schedules versus changes by hand (schedule.py).
@@ -357,11 +362,19 @@ class CozyNomicsCoordinator:
         self.presets = Presets()
         # Why the boiler is held off this cycle (see guard.py), or None.
         self.boiler_guard: str | None = None
+        # Why no room may fire the boiler for a radiator base (guard.py), or None.
+        self.assist_hold: str | None = None
+        # Rooms whose radiator base under the AC is done: the room reached
+        # its target (or the radiator's stored heat will carry it there),
+        # until it falls a comfort band short again.
+        self._base_done: set[str] = set()
         self._can_use_boiler = False
         # Rooms on full blast (full_blast.py).
         self.full_blasts: dict[str, FullBlast] = {}
-        # Rooms not on auto level 2 (auto_level.py).
+        # Auto levels set by hand (auto_level.py), temporary like a target
+        # set by hand; and the levels the schedule set. Neither: level 2.
         self.auto_levels: dict[str, int] = {}
+        self.scheduled_levels: dict[str, int] = {}
         # Other room settings the schedule set, such as the AC fan
         # (scheduled_settings.py), and the devices still to get them.
         self.scheduled_settings = ScheduledSettings()
@@ -423,7 +436,8 @@ class CozyNomicsCoordinator:
         config = self._config.data
         return max_opening(
             valve_settings(
-                with_room_overrides(config.get("boiler", {}), room), config.get("general", {})
+                with_room_overrides(config.get("boiler", {}), room),
+                night=is_night(self._hass, config.get("general", {})),
             )
         )
 
@@ -441,8 +455,6 @@ class CozyNomicsCoordinator:
         room = self.valve_room(valve)
         if room is None:
             raise ServiceValidationError(f"{valve} isn't a radiator of a CozyNomics room")
-        if self.away:
-            raise ServiceValidationError("Everyone is away, so the radiators stay off")
         if room.get("mode") == MODE_OFF and self.heat_source == HEAT_SOURCE_AUTO:
             raise ServiceValidationError(f"{room.get('name', room['id'])} is off")
         return room
@@ -532,6 +544,9 @@ class CozyNomicsCoordinator:
 
     @callback
     def async_start(self) -> None:
+        self.schedule_pause.watch(
+            self._config.data.get("general", {}).get("schedule_pause_entities", [])
+        )
         self._unsub_timer = async_track_time_interval(
             self._hass,
             self._async_tick,
@@ -643,6 +658,7 @@ class CozyNomicsCoordinator:
         if self._unsub_devices is not None:
             self._unsub_devices()
             self._unsub_devices = None
+        self.schedule_pause.stop()
 
     # -- Manual device changes ------------------------------------------------
 
@@ -685,11 +701,6 @@ class CozyNomicsCoordinator:
             (r for r in self._config.data.get("rooms", []) if r["id"] == room_id), None
         )
         if room is None or room.get("mode") == MODE_OFF:
-            return
-        if self.away:
-            # Away beats schedules and automations: the device isn't
-            # followed, and the next cycle puts it back to off or standby.
-            _LOGGER.debug("%s changed while away: ignored", entity_id)
             return
         if self._keeps_room_off(room, old, new):
             _LOGGER.debug("%s changed while its room is off, too little to turn it on", entity_id)
@@ -806,50 +817,38 @@ class CozyNomicsCoordinator:
                 )
         await self.async_run_once()
 
-    async def async_set_away(self, away: bool, restore: float | None = None) -> float | None:
-        """Switch away on or off. On: every room stops, and the boiler's own
-        thermostat goes down to the boiler's `away_setpoint`; returns the
-        setpoint it had, to give back later. Off: `restore` (by default the
-        one remembered) goes back on the thermostat and the rooms carry on."""
-        boiler = self._config.data.get("boiler", {})
-        if away:
-            # The cycle below lowers the thermostat (`_async_hold_away`).
-            self.away = True
-            # Temporary states end: back home, rooms start on level 2.
-            self.full_blasts.clear()
-            self.auto_levels.clear()
-            self.valve_power.clear()
-            for room in self._config.data.get("rooms", []):
-                self.schedule.clear_temporary(room["id"])
-        else:
-            self.away = False
-            # Room thermostats show their own modes again before the cycle reads them.
-            self._notify_listeners()
-            if restore is not None:
-                self.away_restore = restore
-            await self._async_release_thermostat(boiler)
-            # Back home: every room takes what its schedule asks for now.
-            self.overrides.clear()
-            for room_id, targets in self.schedule.release_all().items():
-                if (room := self._room(room_id)) is not None:
-                    await self._async_apply_targets(room, targets)
-            for room in self._config.data.get("rooms", []):
-                if (off := self.schedule.room(room["id"]).off) is not None:
-                    await self._async_schedule_off(room, off)
+    @property
+    def schedules_paused(self) -> bool:
+        """Whether a pause flag holds every schedule back (schedule_pause.py)."""
+        return self.schedule_pause.active
+
+    async def _async_schedules_resumed(self) -> None:
+        """The last pause flag went off: every change by hand ends, and each
+        room takes what its schedule asks for now, as at a schedule change.
+        A room the schedule wants warm comes back on; one it wants off goes
+        to that off mode."""
+        self.overrides.clear()
+        for room_id, targets in self.schedule.release_all().items():
+            if (room := self._room(room_id)) is not None and self.schedule.room(room_id).off is None:
+                self._frost_wakes.pop(room_id, None)
+                await self._async_apply_targets(room, targets)
+                await self._async_schedule_on(room)
+        for room in self._config.data.get("rooms", []):
+            if (off := self.schedule.room(room["id"]).off) is not None:
+                await self._async_schedule_off(room, off)
         await self.async_run_once()
-        return self.away_restore
 
     @property
     def thermostat_lowered(self) -> bool:
-        """Whether the boiler's own thermostat is held at `away_setpoint`:
-        while away, and while only the ACs may heat (its own room calling
-        would fire the boiler)."""
-        return self.away or self.heat_source == HEAT_SOURCE_AC_ONLY
+        """Whether the boiler's own thermostat is held at `lowered_setpoint`:
+        while only the ACs may heat (its own room calling would fire the
+        boiler)."""
+        return self.heat_source == HEAT_SOURCE_AC_ONLY
 
     def thermostat_link_paused(self, entity_id: str) -> bool:
         """Whether a room's linked thermostat (linked_thermostat.py) must be
         left alone now: it is the boiler's own thermostat, and CozyNomics
-        holds it lowered (Away, AC only) or raises it to fire the boiler."""
+        holds it lowered (AC only) or raises it to fire the boiler."""
         boiler = self._config.data.get("boiler", {})
         if entity_id != boiler.get("climate_entity"):
             return False
@@ -868,7 +867,7 @@ class CozyNomicsCoordinator:
 
     async def async_set_heat_source(self, source: str) -> None:
         """Which source may heat the house (select.py). AC only lowers the
-        boiler's thermostat like Away, and gives it back afterwards."""
+        boiler's own thermostat, and gives it back afterwards."""
         self.heat_source = source
         if not self.thermostat_lowered:
             await self._async_release_thermostat(self._config.data.get("boiler", {}))
@@ -877,23 +876,23 @@ class CozyNomicsCoordinator:
     async def _async_release_thermostat(self, boiler: dict) -> None:
         """Give the boiler's thermostat back its own setpoint, once nothing
         needs it lowered any more."""
-        if self.thermostat_lowered or self.away_restore is None:
+        if self.thermostat_lowered or self.thermostat_restore is None:
             return
-        value, self.away_restore = self.away_restore, None
+        value, self.thermostat_restore = self.thermostat_restore, None
         await self._async_set_boiler_thermostat(boiler, value)
 
-    async def _async_hold_away(self, boiler: dict) -> None:
-        """While lowered, keep the boiler's thermostat at the away setpoint.
+    async def _async_hold_lowered(self, boiler: dict) -> None:
+        """While lowered, keep the boiler's thermostat at `lowered_setpoint`.
         Whatever raises it meanwhile (a schedule, an automation, the setpoint
         it had when lowering started) is undone, and becomes the setpoint
         given back afterwards."""
-        entity_id, setpoint = boiler.get("climate_entity"), boiler.get("away_setpoint")
+        entity_id, setpoint = boiler.get("climate_entity"), boiler.get("lowered_setpoint")
         if not entity_id or setpoint is None:
             return
         current = climate_target(self._hass.states.get(entity_id))
         if current is None or current <= float(setpoint) + 0.05:
             return
-        self.away_restore = current
+        self.thermostat_restore = current
         await self._async_set_boiler_thermostat(boiler, float(setpoint))
 
     async def _async_set_boiler_thermostat(self, boiler: dict, value: float) -> None:
@@ -940,13 +939,12 @@ class CozyNomicsCoordinator:
 
     def room_mode(self, room_id: str) -> str | None:
         """What the room is set to: off, heat, cool, auto or frost
-        protection; None without a climate thermostat that says. During
-        Away, the mode the room goes back to."""
+        protection; None without a climate thermostat that says."""
         room = self._room(room_id)
         state = self._thermostat_state(room) if room is not None else None
         if room is None or state is None:
             return None
-        hvac = state.attributes.get(ATTR_MODE_AFTER_AWAY) or state.state
+        hvac = state.state
         return mode_from_hvac(hvac, self.off_modes.get(room_id) or room_off_mode(room))
 
     def room_mode_options(self, room_id: str) -> list[str]:
@@ -988,7 +986,7 @@ class CozyNomicsCoordinator:
             return False
         if mode in OFF_ROOM_MODES:
             self.off_modes[room_id] = mode
-        if (state.attributes.get(ATTR_MODE_AFTER_AWAY) or state.state) == hvac:
+        if state.state == hvac:
             self._notify_listeners()  # off <-> frost protection: the thermostat stays off
             return True
         self._off_pending.add(room_id)
@@ -1010,10 +1008,7 @@ class CozyNomicsCoordinator:
         While the boiler fires for other rooms, a room in frost protection
         within `frost_join_margin` of that temperature turns on too, on its
         radiators only, so it doesn't fire the boiler on its own a little
-        later; it goes back once it is warm enough or the others are done.
-        Away leaves frost to the radiator valves' own standby."""
-        if self.away:
-            return
+        later; it goes back once it is warm enough or the others are done."""
         limit = self.standby_setpoint
         general = config.get("general", {})
         recovery = float(general.get("frost_recovery") or DEFAULT_GENERAL["frost_recovery"])
@@ -1127,9 +1122,12 @@ class CozyNomicsCoordinator:
         if cause:
             room = self._room(room_id) or {}
             name = room.get("name", room_id)
-            send_emergency(
+            send_alert(
                 self._hass,
-                self._config.data.get("general", {}).get("notify_services") or [],
+                KIND_FROST_EMERGENCY,
+                urgent=True,
+                room_id=room_id,
+                room_name=name,
                 title=f"Frost emergency: {name}",
                 message=(
                     f"{name} dropped to {current:.1f} °C in frost protection: its frost "
@@ -1179,9 +1177,17 @@ class CozyNomicsCoordinator:
 
     # -- Auto level and the Full blast switch ------------------------------------
 
+    def room_level(self, room_id: str) -> int:
+        """The room's auto level now: one set by hand, else the schedule's,
+        else 2."""
+        return self.auto_levels.get(
+            room_id, self.scheduled_levels.get(room_id, DEFAULT_LEVEL)
+        )
+
     async def async_set_auto_level(self, room_id: str, value: int) -> None:
-        """The room's auto level (auto_level.py); 1 and 3 are temporary."""
-        if value == DEFAULT_LEVEL:
+        """A person set the room's auto level (auto_level.py). Another level
+        than the schedule's is temporary: it ends at a schedule change."""
+        if value == self.scheduled_levels.get(room_id, DEFAULT_LEVEL):
             self.auto_levels.pop(room_id, None)
             self.schedule.clear_temporary(room_id, TEMP_AUTO_LEVEL)
         else:
@@ -1189,11 +1195,28 @@ class CozyNomicsCoordinator:
             self.schedule.set_temporary(room_id, TEMP_AUTO_LEVEL, dt_util.utcnow())
         await self.async_run_once()
 
+    async def async_scheduled_auto_level(self, room_id: str, value: int) -> None:
+        """A schedule set the room's auto level. A level set by hand within
+        the override window before it holds through it (schedule.py)."""
+        room = self._room(room_id)
+        if room is None:
+            return
+        self.scheduled_levels[room_id] = value
+        self.schedule.temporary_scheduled(
+            room_id, TEMP_AUTO_LEVEL, dt_util.utcnow(), self._override_window(room)
+        )
+        self._end_temporaries()
+        await self.async_run_once()
+
+    def restore_scheduled_level(self, room_id: str, value: int) -> None:
+        """The level the schedule set before a restart."""
+        self.scheduled_levels.setdefault(room_id, value)
+
     async def async_set_full_blast(self, room_id: str, on: bool) -> None:
         """The room's Full blast switch: all it can get, until it is within
         1 °C of its setpoint or past the house's "until" temperature."""
         room = self._room(room_id)
-        if not on or room is None or self.away:
+        if not on or room is None:
             self.full_blasts.pop(room_id, None)
             self.schedule.clear_temporary(room_id, TEMP_FULL_BLAST)
         elif (direction := self._full_blast_direction(room)) is not None:
@@ -1215,6 +1238,25 @@ class CozyNomicsCoordinator:
         if only != DIRECTION_HEAT and high is not None and current > high + MANUAL_MARGIN:
             return DIRECTION_COOL
         return None
+
+    def _level_settings(self, config: dict) -> None:
+        """Room settings an auto level asks for (the AC fan at level 1,
+        say; general options), above the schedule's (scheduled_settings.py).
+        A room on full blast takes full blast's (the AC fan at High)."""
+        general = config.get("general", {})
+        for room in config.get("rooms", []):
+            if not has_levels(room):
+                continue
+            step = (
+                FULL_BLAST_STEP
+                if room["id"] in self.full_blasts
+                else self.room_level(room["id"])
+            )
+            wanted = level_settings(general, step)
+            for key in SETTINGS:
+                self.scheduled_settings.override(
+                    self._hass, config, room, key, wanted.get(key)
+                )
 
     def _end_temporaries(self) -> None:
         """Temporary states a schedule change just ended (schedule.py)."""
@@ -1244,7 +1286,9 @@ class CozyNomicsCoordinator:
         room = self._room(room_id)
         if room is None:
             return
-        self.scheduled_settings.schedule(self._config.data, room, key, value)
+        self.scheduled_settings.schedule(
+            self._config.data, room, key, value, dt_util.utcnow(), self._override_window(room)
+        )
         await self.async_run_once()
 
     async def async_preset_changed(self, room_id: str, preset: str) -> None:
@@ -1256,7 +1300,7 @@ class CozyNomicsCoordinator:
         targets = self.presets.targets(room_id, preset)
         state.targets.update(targets)
         room = self._room(room_id)
-        if room is not None and not self.away and state.hold is None:
+        if room is not None and not self.schedules_paused and state.hold is None:
             await self._async_apply_targets(room, targets)
             await self.async_run_once()
 
@@ -1265,13 +1309,14 @@ class CozyNomicsCoordinator:
     ) -> None:
         """A schedule set the room's scheduled temperature(s) (number.py, or
         a preset via select.py). They become the room's target unless a
-        change by hand holds them back, or everyone is away (then they wait
-        until Away ends)."""
+        change by hand holds them back, or schedules are paused (then they
+        wait until the pause ends; schedule_pause.py)."""
         room = self._room(room_id)
         if room is None or not targets:
             return
         self.schedule.room(room_id).preset = preset
-        if self.away:
+        self.schedule.room(room_id).scheduled_off = False
+        if self.schedules_paused:
             self.schedule.room(room_id).targets.update(targets)
             self.schedule.room(room_id).off = None
             return
@@ -1291,14 +1336,15 @@ class CozyNomicsCoordinator:
 
     async def _async_scheduled_off(self, room_id: str, mode: str, preset: str) -> None:
         """A schedule asked for an off mode: like a schedule change, unless
-        a change by hand holds it back, or everyone is away (then it waits
-        until Away ends)."""
+        a change by hand holds it back, or schedules are paused (then it
+        waits until the pause ends)."""
         room = self._room(room_id)
         if room is None:
             return
         state = self.schedule.room(room_id)
         state.preset = preset
-        if self.away:
+        state.scheduled_off = True
+        if self.schedules_paused:
             state.off = mode
             return
         applies = self.schedule.scheduled(
@@ -1311,6 +1357,19 @@ class CozyNomicsCoordinator:
         else:
             _LOGGER.debug("%s: schedule held back by a change by hand", room_id)
         await self.async_run_once()
+
+    def _scheduled_heat_target(self, room: dict) -> float | None:
+        """The heating target the room's schedule asks for now: None without
+        a schedule, or while its latest slot is an off mode."""
+        state = self.schedule.room(room["id"])
+        return None if state.scheduled_off else state.targets.get(EDGE_LOW)
+
+    def _preset_heat_target(self, room_id: str, preset: str) -> float | None:
+        """The heating target a preset gives a room; None for one that
+        switches it off."""
+        if preset in SCHEDULE_OFF_PRESETS:
+            return None
+        return self.presets.targets(room_id, preset).get(EDGE_LOW)
 
     def _room(self, room_id: str) -> dict | None:
         return next((r for r in self._config.data.get("rooms", []) if r["id"] == room_id), None)
@@ -1369,10 +1428,11 @@ class CozyNomicsCoordinator:
     async def _async_run_cycle(self) -> None:
         config = self._config.data
         self._watch_devices(config)
+        self.schedule_pause.watch(config.get("general", {}).get("schedule_pause_entities", []))
         self.check_ins.observe(_temperature_entities(config))
         previous = self.room_decisions
         if self.thermostat_lowered:
-            await self._async_hold_away(config.get("boiler", {}))
+            await self._async_hold_lowered(config.get("boiler", {}))
         await self._async_frost_guard(config)
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
@@ -1386,20 +1446,19 @@ class CozyNomicsCoordinator:
             config,
             decisions,
             contexts,
-            hold_off=self.away or self.heat_source == HEAT_SOURCE_BOILER_ONLY,
+            hold_off=self.heat_source == HEAT_SOURCE_BOILER_ONLY,
         )
         self.boiler_status.guard = self.boiler_guard
         try:
+            now = dt_util.utcnow()
+            self.scheduled_settings.observe(self._hass, config, now)
+            self._level_settings(config)
             await self.scheduled_settings.async_apply(
-                self._hass, config, OWN_COMMANDS.context()
+                self._hass, config, OWN_COMMANDS.context(), now
             )
         except Exception:  # a fan setting must never stop heating
             _LOGGER.exception("Applying scheduled room settings failed")
-        self.radiator_advice.update(
-            decisions,
-            self.boiler_status.firing,
-            notify_services=config.get("general", {}).get("notify_services") or [],
-        )
+        self.radiator_advice.update(decisions, self.boiler_status.firing)
         try:
             self.meters.update(
                 config,
@@ -1486,6 +1545,8 @@ class CozyNomicsCoordinator:
             )
             if decision.empty_room and decision.mode != MODE_OFF and not decision.window_open:
                 decision.reason = f"{decision.reason} — {decision.empty_room}"
+            if decision.making_room and decision.mode != MODE_OFF and not decision.window_open:
+                decision.reason = f"{decision.reason} — {decision.making_room}"
             if decision.problem:
                 decision.blocked = True
                 decision.reason = f"{decision.reason} — {decision.problem}"
@@ -1585,7 +1646,37 @@ class CozyNomicsCoordinator:
             self.ac_cost_ratio, self.tuning.value, self._min_opening({})
         )
         self.room_cost_ratios = {}
+        # The radiator base is extra warmth: it may not fire the boiler
+        # while a room it would also heat through a manual radiator is
+        # already warm enough (guard.assist_hold).
+        self.assist_hold = assist_hold(
+            hass,
+            config.get("rooms", []),
+            boiler,
+            {
+                r["id"]: self.radiator_advice.current_setting(r["id"])
+                for r in config.get("rooms", [])
+            },
+            target=lambda r: None if r.get("mode") == MODE_OFF else _room_target(hass, r),
+            scheduled=self._scheduled_heat_target,
+            band=lambda r: r.get("comfort_band") or default_band,
+        )
         guarded = f"{self.boiler_guard}, " if self.boiler_guard else ""
+        # Rooms with a manual radiator drop a little ahead of (and while)
+        # the boiler runs for a room only it heats (boiler_room.py).
+        self.boiler_need = (
+            boiler_need(
+                hass,
+                config.get("rooms", []),
+                boiler,
+                now=dt_util.utcnow(),
+                current=lambda r: _room_current(hass, r),
+                preset_target=self._preset_heat_target,
+                firing_for=self.boiler_status.room_ids if self.boiler_status.firing else (),
+            )
+            if boiler_up and house != HEAT_SOURCE_AC_ONLY
+            else None
+        )
 
         ac_units_by_id = {u["id"]: u for u in config.get("ac_units", [])}
         groups_by_id = {g["id"]: g for g in config.get("compressor_groups", [])}
@@ -1611,22 +1702,21 @@ class CozyNomicsCoordinator:
             # or heating to a target above it), so a radiator valve's own
             # frost standby needn't fire the boiler.
             decision.frost_guarded = (
-                not self.away
-                and mode != MODE_OFF
+                mode != MODE_OFF
                 and decision.room_mode in FROST_GUARDED_MODES
                 and _room_current(hass, room) is not None
                 and (decision.room_mode != ROOM_MODE_FROST or self._can_wake(room))
             )
             decisions.append(decision)
             decision.schedule_hold = self.schedule.describe(room_id)
-            decision.auto_level = self.auto_levels.get(room_id, DEFAULT_LEVEL)
+            decision.auto_level = self.room_level(room_id)
             eagerness = auto_level(decision.auto_level)
 
-            if (mode == MODE_OFF and house == HEAT_SOURCE_AUTO) or self.away:
+            if mode == MODE_OFF and house == HEAT_SOURCE_AUTO:
                 self._calling[room_id] = None
                 self.overrides.pop(room_id, None)
                 decision.mode = MODE_OFF
-                decision.note = "everyone is away" if self.away else "room is off"
+                decision.note = "room is off"
                 continue
 
             self._check_full_blast(room, general)
@@ -1704,6 +1794,16 @@ class CozyNomicsCoordinator:
                 decision.empty_room = occupancy.describe(
                     empty, heating=self._calling.get(room_id) != DIRECTION_COOL
                 )
+
+            if (
+                self.boiler_need is not None
+                and decision.manual_radiator_open
+                and (headroom := room_headroom(room, boiler)) > 0
+            ):
+                # Leave the boiler room to heat this room for another one.
+                low = low - headroom
+                decision.target = low
+                decision.making_room = self.boiler_need.describe(low)
 
             window = self._windows.setdefault(room_id, RoomWindow())
             now = dt_util.utcnow()
@@ -1891,6 +1991,7 @@ class CozyNomicsCoordinator:
                     )
                     quiet = ac_ok and quiet_ac_waits(
                         general,
+                        night=is_night(hass, general),
                         short=low - current,
                         current=current,
                         other_source=has_radiator or has_heater,
@@ -1909,6 +2010,16 @@ class CozyNomicsCoordinator:
                         room_ratio *= self._frost_gas_gain(config)
                     self.room_cost_ratios[room_id] = (room_ratio, room_basis)
                     gas_first = prefers_gas(room_ratio)
+                    # The base is warmth on the way up: it ends once the room
+                    # reaches its target, or the radiator's stored heat will
+                    # carry it there, even while the AC holds on above it.
+                    if current >= low or will_coast_to(
+                        low, current, trend.rate(), coast_minutes
+                    ):
+                        self._base_done.add(room_id)
+                    elif current <= low - band:
+                        self._base_done.discard(room_id)
+                    base_done = room_id in self._base_done
                     base = 0.0 if decision.frost_wake else capped_opening(
                         room_radiator_base(
                             room_ratio,
@@ -1916,7 +2027,8 @@ class CozyNomicsCoordinator:
                             self._min_opening(room),
                         ),
                         valve_settings(
-                            with_room_overrides(config.get("boiler", {}), room), general
+                            with_room_overrides(config.get("boiler", {}), room),
+                            night=is_night(hass, general),
                         ),
                     )  # no radiator base for comfort in frost protection
                     candidates = [
@@ -1941,7 +2053,14 @@ class CozyNomicsCoordinator:
                         # set it, costs no more than the AC's: radiators only.
                         decision.source = SOURCE_BOILER
                         decision.note = "heat comes from the radiator" + self._cost_reason(room_id)
-                    elif ac_ok and decision.radiator_entities and room_can_use_boiler and base > 0:
+                    elif (
+                        ac_ok
+                        and decision.radiator_entities
+                        and room_can_use_boiler
+                        and base > 0
+                        and self.assist_hold is None
+                        and not base_done
+                    ):
                         # Radiator heat lingers and feels better; the AC is
                         # cheaper and fast. The valve gives a base, the AC
                         # heats to the target.
@@ -1950,6 +2069,24 @@ class CozyNomicsCoordinator:
                         decision.note = (
                             f"the AC heats to the target, the radiator adds a {base:.0f}% base"
                             + self._cost_reason(room_id)
+                        )
+                    elif (
+                        ac_ok
+                        and decision.radiator_entities
+                        and room_can_use_boiler
+                        and base > 0
+                        and base_done
+                    ):
+                        decision.source = SOURCE_AC
+                        decision.note = (
+                            "heat comes from the AC, the radiator base is done: "
+                            "the room has reached its target or the radiator's heat will carry it there"
+                        )
+                    elif ac_ok and decision.radiator_entities and room_can_use_boiler and base > 0:
+                        # The radiator base would heat a warm manual-radiator room too.
+                        decision.source = SOURCE_AC
+                        decision.note = (
+                            f"heat comes from the AC, no radiator base: {self.assist_hold}"
                         )
                     elif ac_ok:
                         decision.source = SOURCE_AC

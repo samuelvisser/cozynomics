@@ -6,7 +6,6 @@ from datetime import timedelta
 
 import pytest
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.cozynomics.const import DOMAIN, OPT_BOILER, OPT_GENERAL
@@ -125,19 +124,13 @@ async def test_open_window_pauses_the_power(
     assert coordinator.valve_power[VALVE] == 70
 
 
-async def test_preset_auto_and_away(hass: HomeAssistant, services: Services) -> None:
+async def test_preset_auto(hass: HomeAssistant, services: Services) -> None:
     coordinator = await _position_room(hass)
     _room_temp(hass, 21.5)
     await coordinator.async_set_valve_power(VALVE, 70)
     await coordinator.async_set_valve_power(VALVE, None)
     assert VALVE not in coordinator.valve_power
     assert coordinator.valve_openings[VALVE] == 0
-
-    await coordinator.async_set_valve_power(VALVE, 70)
-    await coordinator.async_set_away(True)
-    assert coordinator.valve_power == {}
-    with pytest.raises(ServiceValidationError):
-        await coordinator.async_set_valve_power(VALVE, 70)
 
 
 async def test_radiator_target_by_hand(hass: HomeAssistant, services: Services) -> None:

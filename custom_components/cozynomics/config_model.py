@@ -26,14 +26,9 @@ from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.util import dt as dt_util
 from homeassistant.util import slugify
 
+from .auto_level import LEVEL_OPTIONS
 from .channels import CHANNELS
-from .night import parse_time
-from .room_mode import room_off_mode
 from .const import (
-    RADIATOR_HISTORIES,
-    RADIATOR_HISTORY_UNKNOWN,
-    VALVE_IDLE_MODES,
-    VALVE_IDLE_STANDBY,
     BOILER_DEMAND_STRATEGIES,
     BOILER_PROTOCOLS,
     DEFAULT_BOILER,
@@ -43,8 +38,10 @@ from .const import (
     OPT_BOILER,
     OPT_GENERAL,
     PRICE_SOURCES,
-    ROOM_VALVE_OVERRIDES,
+    RADIATOR_HISTORIES,
+    RADIATOR_HISTORY_UNKNOWN,
     ROOM_MODES,
+    ROOM_VALVE_OVERRIDES,
     SOURCE_ENERGY,
     SOURCE_MANUAL,
     SUBENTRY_COMPRESSOR_GROUP,
@@ -52,8 +49,11 @@ from .const import (
     THERMOSTAT_SOURCE_VIRTUAL,
     THERMOSTAT_SOURCES,
     VALVE_CONTROLS,
+    VALVE_IDLE_MODES,
+    VALVE_IDLE_STANDBY,
     virtual_thermostat_entity_id,
 )
+from .room_mode import room_off_mode
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -80,6 +80,16 @@ def as_entity_list(value: Any) -> list[str]:
         if (entity := as_entity(item)) and entity not in out:
             out.append(entity)
     return out
+
+
+def _occupancy_entity(raw: dict[str, Any]) -> str | None:
+    """The room's occupancy entity. Before 0.21 a room listed its sensors
+    and CozyNomics combined them; a list of exactly one still reads as that
+    entity, a longer one needs a group made in Home Assistant."""
+    if entity := as_entity(raw.get("occupancy_entity")):
+        return entity
+    legacy = as_entity_list(raw.get("occupancy_entities"))
+    return legacy[0] if len(legacy) == 1 else None
 
 
 def as_float(value: Any, fallback: float | None = None) -> float | None:
@@ -187,24 +197,20 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         if raw.get("schedule_presets") is not None
         else list(DEFAULT_GENERAL["schedule_presets"])
     )
-    general["notify_services"] = list(
-        dict.fromkeys(
-            s.strip() for s in raw.get("notify_services") or [] if str(s).strip()
-        )
-    )
+    general["schedule_pause_entities"] = as_entity_list(raw.get("schedule_pause_entities"))
+    for key in LEVEL_OPTIONS:
+        value = str(raw.get(key) or "").strip()
+        general[key] = value or DEFAULT_GENERAL[key]
     general["night_quiet_ac"] = bool(raw.get("night_quiet_ac", DEFAULT_GENERAL["night_quiet_ac"]))
     general["night_quiet_ac_margin"] = as_float(
         raw.get("night_quiet_ac_margin"), DEFAULT_GENERAL["night_quiet_ac_margin"]
     )
+    general["night_entity"] = as_entity(raw.get("night_entity"))
     for key in (
-        "default_occupancy_empty_minutes",
         "default_occupancy_setback_heat",
         "default_occupancy_setback_cool",
     ):
         general[key] = as_float(raw.get(key), DEFAULT_GENERAL[key])
-    for key in ("night_start", "night_end", "occupancy_start", "occupancy_end"):
-        parsed = parse_time(raw.get(key)) if raw.get(key) is not None else parse_time(DEFAULT_GENERAL[key])
-        general[key] = parsed.isoformat() if parsed else None
     general["data_trusted_from"] = as_date(raw.get("data_trusted_from"))
     general["learning_days"] = as_int(raw.get("learning_days"), DEFAULT_GENERAL["learning_days"])
     # Starting estimates per heat channel (channels.py); None: the textbook.
@@ -254,12 +260,18 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "min_on_minutes",
         "min_off_minutes",
         "flow_refresh_seconds",
+        "boiler_headroom",
+        "boiler_headroom_minutes",
     ):
         boiler[key] = as_float(raw.get(key), DEFAULT_BOILER[key])
     boiler["other_radiator_volume"] = as_float(raw.get("other_radiator_volume"), 0.0)
     boiler["boiler_off_above"] = as_float(raw.get("boiler_off_above"))
+    boiler["manual_warm_enough"] = as_float(
+        raw.get("manual_warm_enough"), DEFAULT_BOILER["manual_warm_enough"]
+    )
     boiler["valve_max_opening_night"] = as_float(raw.get("valve_max_opening_night"))
-    boiler["away_setpoint"] = as_float(raw.get("away_setpoint"))
+    # Called `away_setpoint` before 0.20, when Away lowered it too.
+    boiler["lowered_setpoint"] = as_float(raw.get("lowered_setpoint", raw.get("away_setpoint")))
     control = raw.get("valve_control")
     boiler["valve_control"] = control if control in VALVE_CONTROLS else DEFAULT_BOILER["valve_control"]
     for key in (
@@ -356,9 +368,9 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "window_open_delay": as_float(raw.get("window_open_delay")),
         "window_close_delay": as_float(raw.get("window_close_delay")),
         "window_drop_detection": bool(raw.get("window_drop_detection", False)),
-        # Occupancy sensors (occupancy.py); the rest None follows the house.
-        "occupancy_entities": as_entity_list(raw.get("occupancy_entities")),
-        "occupancy_empty_minutes": as_float(raw.get("occupancy_empty_minutes")),
+        # On while someone is in the room (occupancy.py); the setbacks None
+        # follow the house.
+        "occupancy_entity": _occupancy_entity(raw),
         "occupancy_setback_heat": as_float(raw.get("occupancy_setback_heat")),
         "occupancy_setback_cool": as_float(raw.get("occupancy_setback_cool")),
         # Sensors that say hot water is warming the room (a shower detected
@@ -373,6 +385,10 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         ),
         # Manual radiators only; None follows the boiler's `boiler_off_above`.
         "boiler_off_above": as_float(raw.get("boiler_off_above")),
+        # Manual radiators only; None follows the boiler's `manual_warm_enough`.
+        "manual_warm_enough": as_float(raw.get("manual_warm_enough")),
+        # Manual radiators only; None follows the boiler's `boiler_headroom`.
+        "boiler_headroom": as_float(raw.get("boiler_headroom")),
         # None follows the house-wide `override_window_hours`.
         "override_window_hours": as_float(raw.get("override_window_hours")),
         # None follows the boiler's setting of the same name.

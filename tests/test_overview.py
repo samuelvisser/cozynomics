@@ -30,7 +30,10 @@ async def test_overview_shows_setup_and_decisions(hass: HomeAssistant) -> None:
     coordinator = await _coordinator(
         hass,
         _room(radiator_entities=[VALVE], ac_entities=[AC]),
-        _room(room_id="living", name="Living room", mode="off", manual_radiator=True),
+        _room(
+            room_id="living", name="Living room", mode="off", manual_radiator=True,
+            manual_warm_enough=25.0,
+        ),
         boiler=_emma_boiler(boiler_off_above=21),
     )
     _thermostat(hass, 21)

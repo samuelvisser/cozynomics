@@ -132,30 +132,30 @@ async def test_switching_strategy_gives_the_thermostat_its_setpoint_back(
 
 
 async def test_cooler_water_at_night_except_on_full_blast(
-    hass: HomeAssistant, services: Services, freezer
+    hass: HomeAssistant, services: Services
 ) -> None:
-    from homeassistant.util import dt as dt_util
-
     from custom_components.cozynomics.night import flow_setpoint, is_night
 
-    general = {"night_start": "23:00:00", "night_end": "08:00:00"}
-    local = dt_util.get_default_time_zone()
-    late = dt_util.now().replace(hour=23, minute=30, tzinfo=local)
-    early = late.replace(hour=7, minute=59)
-    day = late.replace(hour=8, minute=0)
-    assert is_night(general, late) and is_night(general, early) and not is_night(general, day)
-    assert not is_night({"night_start": "23:00", "night_end": "23:00"}, late)  # no night
-    assert is_night({"night_start": "01:00", "night_end": "05:00"}, late.replace(hour=2))
+    night = "schedule.night"
+    general = {"night_entity": night}
+    hass.states.async_set(night, "on")
+    assert is_night(hass, general)
+    hass.states.async_set(night, "off")
+    assert not is_night(hass, general)
+    hass.states.async_set(night, "unavailable")
+    assert not is_night(hass, general)  # no reading: day
+    assert not is_night(hass, {})  # no night entity: no night
 
     boiler = _boiler(night_flow_setpoint=40)
-    assert flow_setpoint(boiler, general, full_blast=False, now=late) == 40
-    assert flow_setpoint(boiler, general, full_blast=True, now=late) == 55
-    assert flow_setpoint(boiler, general, full_blast=False, now=day) == 55
+    assert flow_setpoint(boiler, night=True, full_blast=False) == 40
+    assert flow_setpoint(boiler, night=True, full_blast=True) == 55
+    assert flow_setpoint(boiler, night=False, full_blast=False) == 55
 
-    freezer.move_to(late)
+    hass.states.async_set(night, "on")
     coordinator = await _coordinator(
         hass, _room(radiator_entities=[VALVE]), boiler=boiler
     )
+    coordinator._config.data["general"]["night_entity"] = night
     _thermostat(hass, 21)
     _room_temp(hass, 19.0)
     _valve(hass)

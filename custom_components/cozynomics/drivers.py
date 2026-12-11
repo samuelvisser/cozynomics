@@ -37,6 +37,7 @@ from .const import (
     DIRECTION_COOL,
     DIRECTION_HEAT,
     DOMAIN,
+    MODE_OFF,
     SOURCE_AC,
     SOURCE_BOILER,
     SOURCE_HEATER,
@@ -49,7 +50,7 @@ from .auto_level import device_setpoint
 from .auto_level import level as auto_level
 from .full_blast import DEVICE_SETPOINT as FULL_BLAST_SETPOINT
 from .night import flow_setpoint as night_flow
-from .night import valve_settings
+from .night import is_night, valve_settings
 from .guard import thermostat_calling, thermostat_rooms
 from .heaters import heater_available, heater_on, is_switched, set_switched
 from .overrides import OWN_COMMANDS, climate_target
@@ -188,6 +189,12 @@ def fit_to_device(
 def _offline(hass: HomeAssistant, entity_id: str) -> bool:
     state = hass.states.get(entity_id)
     return state is None or state.state in ("unavailable", "unknown")
+
+
+def _room_off(decision: RoomDecision | None) -> bool:
+    """The room is switched off: none of its ACs may run, whoever turned
+    them on, and whether CozyNomics still knew it had."""
+    return decision is not None and decision.mode == MODE_OFF and not decision.pinned_device
 
 
 def _is_on(hass: HomeAssistant, entity_id: str) -> bool:
@@ -370,7 +377,9 @@ class FlowSetpointDemand:
             outside = float_state(hass, status.general.get("outside_temp_entity"))
             value = fit_flow(frost_flow_setpoint(boiler, outside))
         else:
-            value = night_flow(boiler, status.general, full_blast=status.full_blast)
+            value = night_flow(
+                boiler, night=is_night(hass, status.general), full_blast=status.full_blast
+            )
         status.setpoint = value
         current = float_state(hass, entity_id)
         stale = (
@@ -508,7 +517,7 @@ class Drivers:
         *,
         hold_off: bool = False,
     ) -> BoilerStatus:
-        """Drive every device. `hold_off` (Away) switches off any AC that is
+        """Drive every device. `hold_off` (boiler only) switches off any AC that is
         on, also ones CozyNomics didn't turn on (a schedule or automation)."""
         await self._drive_ac(config, decisions, contexts, hold_off)
         await self._drive_heaters(decisions, contexts, hold_off)
@@ -570,7 +579,8 @@ class Drivers:
                 )
                 self._driven_ac.add(entity_id)
             elif entity_id in self._driven_ac or (
-                (hold_off or unit["id"] in quiet) and _is_on(hass, entity_id)
+                (hold_off or unit["id"] in quiet or _room_off(owner.get(unit["id"])))
+                and _is_on(hass, entity_id)
             ):
                 if _offline(hass, entity_id):
                     # It can't take the command (just after a restart, or
@@ -578,11 +588,16 @@ class Drivers:
                     # once it's back, or it would run on with nobody
                     # releasing it.
                     continue
+                if not _is_on(hass, entity_id):
+                    self._driven_ac.discard(entity_id)  # off: released
+                    continue
                 room = owner.get(unit["id"])
                 await set_climate(
                     hass, entity_id, None, None, contexts.get(room.room_id) if room else None
                 )
-                self._driven_ac.discard(entity_id)
+                # Still ours until it reports off: a unit that misses the
+                # command (its board rebooting just then) would otherwise
+                # run on with nobody to switch it off.
 
         # Units no longer in the config at all are released too.
         configured = {u.get("climate_entity") for u in config.get("ac_units", [])}
@@ -669,6 +684,7 @@ class Drivers:
         boiler = config.get("boiler", {})
         standby = boiler.get("valve_standby_temp")
         rooms = {room["id"]: room for room in config.get("rooms", [])}
+        night = is_night(hass, config.get("general", {}))
         openings: dict[str, float | None] = {}
         # The boiler's own thermostat calling for heat fires the boiler
         # whatever CozyNomics wants: its room's radiators open, so the hot
@@ -689,7 +705,7 @@ class Drivers:
             measured_by = [s.entity for s in room_sources(room) if s.weight > 0]
             control = room.get("valve_control") or boiler.get("valve_control")
             room_boiler = valve_settings(
-                with_room_overrides(boiler, room), config.get("general", {})
+                with_room_overrides(boiler, room), night=night
             )
             if not wants_heat:
                 opening = 0.0

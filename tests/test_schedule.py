@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Any
+
+import pytest
 
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import ServiceValidationError
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.cozynomics.const import (
@@ -26,6 +30,8 @@ SCHEDULED = "number.cozynomics_bedroom_scheduled_temperature"
 SCHEDULED_COOL = "number.cozynomics_bedroom_scheduled_cooling_temperature"
 PRESET = "select.cozynomics_bedroom_scheduled_preset"
 AC = "climate.bedroom_ac"
+PAUSE = "switch.cozynomics_pause_schedules"
+AWAY = "input_boolean.away"
 
 
 def _at(hours: float) -> datetime:
@@ -70,12 +76,12 @@ def test_no_window_means_the_next_change_always_wins() -> None:
 # -- In Home Assistant -----------------------------------------------------------------
 
 
-async def _setup(hass: HomeAssistant) -> MockConfigEntry:
+async def _setup(hass: HomeAssistant, **general: Any) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=CONFIG_ENTRY_VERSION,
         unique_id=DOMAIN,
-        options={OPT_GENERAL: {}, OPT_BOILER: dict(DEFAULT_BOILER)},
+        options={OPT_GENERAL: general, OPT_BOILER: dict(DEFAULT_BOILER)},
         subentries_data=[
             ConfigSubentryData(
                 data={
@@ -154,17 +160,92 @@ async def test_a_preset_sets_its_temperatures(hass: HomeAssistant) -> None:
     assert _range(hass)[0] == 16.5
 
 
-async def test_away_holds_the_schedule_until_it_ends(hass: HomeAssistant) -> None:
-    entry = await _setup(hass)
-    coordinator = entry.runtime_data.coordinator
+async def _switch(hass: HomeAssistant, on: bool) -> None:
+    await hass.services.async_call(
+        "switch", "turn_on" if on else "turn_off", {"entity_id": PAUSE}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+
+async def _heat(hass: HomeAssistant) -> None:
+    await hass.services.async_call(
+        "climate", "set_hvac_mode", {"entity_id": THERMOSTAT, "hvac_mode": "heat"}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+
+async def test_pausing_holds_the_schedule_until_it_ends(hass: HomeAssistant) -> None:
+    await _setup(hass)
     await _number(hass, SCHEDULED, 20)
-    await coordinator.async_set_away(True)
+    await _switch(hass, True)
+    assert hass.states.get(PAUSE).state == "on"
     await _number(hass, SCHEDULED, 21)
     assert _range(hass)[0] == 20
-    await coordinator.async_set_away(False)
-    await hass.async_block_till_done()
+    await _switch(hass, False)
     assert _range(hass)[0] == 21
 
+
+async def test_a_room_switched_off_while_paused_stays_off(hass: HomeAssistant) -> None:
+    """Switching the rooms off (an Away scene) holds while schedules are
+    paused; when the pause ends, a room the schedule wants warm comes back
+    on at its current scheduled temperature."""
+    await _setup(hass)
+    await _heat(hass)
+    await _number(hass, SCHEDULED, 20)
+    await _switch(hass, True)
+    await hass.services.async_call(
+        "climate", "set_hvac_mode", {"entity_id": THERMOSTAT, "hvac_mode": "off"}, blocking=True
+    )
+    await _number(hass, SCHEDULED, 21)
+    assert hass.states.get(THERMOSTAT).state == "off"
+
+    await _switch(hass, False)
+    state = hass.states.get(THERMOSTAT)
+    assert state.state == "heat"
+    assert state.attributes["target_temp_low"] == 21
+
+
+async def test_a_flag_pauses_schedules_and_keeps_them_paused(hass: HomeAssistant) -> None:
+    hass.states.async_set(AWAY, "off")
+    await _setup(hass, schedule_pause_entities=[AWAY])
+    await _number(hass, SCHEDULED, 20)
+    assert hass.states.get(PAUSE).state == "off"
+
+    hass.states.async_set(AWAY, "on")
+    await hass.async_block_till_done()
+    assert hass.states.get(PAUSE).state == "on"
+    assert hass.states.get(PAUSE).attributes["paused_by"] == [AWAY]
+    await _number(hass, SCHEDULED, 21)
+    assert _range(hass)[0] == 20
+
+    # Can't resume by hand while the flag is on.
+    with pytest.raises(ServiceValidationError):
+        await _switch(hass, False)
+    hass.states.async_set(AWAY, "unavailable")  # a restart: still paused
+    await hass.async_block_till_done()
+    assert hass.states.get(PAUSE).state == "on"
+
+    hass.states.async_set(AWAY, "off")
+    await hass.async_block_till_done()
+    assert hass.states.get(PAUSE).state == "off"
+    assert _range(hass)[0] == 21
+
+
+async def test_a_pause_by_hand_outlasts_the_flag(hass: HomeAssistant) -> None:
+    hass.states.async_set(AWAY, "off")
+    await _setup(hass, schedule_pause_entities=[AWAY])
+    await _number(hass, SCHEDULED, 20)
+    await _switch(hass, True)
+    hass.states.async_set(AWAY, "on")
+    await hass.async_block_till_done()
+    hass.states.async_set(AWAY, "off")
+    await hass.async_block_till_done()
+
+    assert hass.states.get(PAUSE).state == "on"
+    await _number(hass, SCHEDULED, 21)
+    assert _range(hass)[0] == 20
+    await _switch(hass, False)
+    assert _range(hass)[0] == 21
 
 
 async def test_a_device_set_by_hand_holds_like_the_thermostat(hass: HomeAssistant) -> None:
@@ -192,24 +273,7 @@ async def test_a_device_set_by_hand_holds_like_the_thermostat(hass: HomeAssistan
     assert _range(hass)[0] == 18
 
 
-async def test_rooms_show_off_while_away_and_come_back(hass: HomeAssistant) -> None:
-    entry = await _setup(hass)
-    coordinator = entry.runtime_data.coordinator
-    await hass.services.async_call(
-        "climate", "set_hvac_mode", {"entity_id": THERMOSTAT, "hvac_mode": "heat"}, blocking=True
-    )
-    await coordinator.async_set_away(True)
-    await hass.async_block_till_done()
-    state = hass.states.get(THERMOSTAT)
-    assert state.state == "off"
-    assert state.attributes["mode_after_away"] == "heat"
-
-    await coordinator.async_set_away(False)
-    await hass.async_block_till_done()
-    assert hass.states.get(THERMOSTAT).state == "heat"
-
-
-async def test_status_says_off_or_away_not_unavailable(hass: HomeAssistant) -> None:
+async def test_status_says_off_not_unavailable(hass: HomeAssistant) -> None:
     entry = await _setup(hass)
     coordinator = entry.runtime_data.coordinator
     await coordinator.async_run_once()
@@ -217,7 +281,3 @@ async def test_status_says_off_or_away_not_unavailable(hass: HomeAssistant) -> N
     assert hass.states.get("sensor.bedroom_status").state == "off"  # thermostat off
     # Off on the thermostat is frost protection by default (room_mode.py).
     assert hass.states.get("sensor.bedroom_reasoning").state.startswith("frost protection")
-
-    await coordinator.async_set_away(True)
-    await hass.async_block_till_done()
-    assert hass.states.get("sensor.bedroom_status").state == "away"

@@ -13,8 +13,10 @@ Room mode: `select.cozynomics_<room>_room_mode` (off, heat, cool, auto,
 frost protection; room_mode.py), for rooms with a climate thermostat.
 
 Auto level: `select.cozynomics_<room>_auto_level` (1 gentle, 2 normal,
-3 fast; see auto_level.py), for rooms with an AC or an electric heater. 1
-and 3 are temporary and go back to 2 at the schedule, like a change by hand.
+3 strong; see auto_level.py), for rooms with an AC or an electric heater. A
+schedule sets it through `select.cozynomics_<room>_scheduled_auto_level`
+(2 until it does); a level set by hand is temporary and goes back to the
+schedule's at the next schedule change, like a change by hand.
 The room thermostat offers the same levels as its fan modes.
 
 Scheduled settings: `select.cozynomics_<room>_scheduled_<key>`, one for each
@@ -23,6 +25,8 @@ the AC fan and night mode, for rooms with a device it applies to.
 """
 
 from __future__ import annotations
+
+from typing import Any
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant, callback
@@ -37,6 +41,8 @@ from .const import DOMAIN, HEAT_SOURCE_AUTO, HEAT_SOURCES, NAME
 from .coordinator import CozyNomicsCoordinator
 from .room_mode import OFF_ROOM_MODES, ROOM_MODE_OPTIONS, SCHEDULE_OFF_PRESETS
 from .scheduled_settings import SETTINGS, ScheduledSetting, options, room_settings
+
+ATTR_RESTORE_SETPOINT = "restore_setpoint"
 
 _SETTING = "setting:"
 
@@ -108,7 +114,8 @@ def _room_device(room_id: str, room: dict) -> DeviceInfo:
 
 class CozyNomicsAutoLevel(SelectEntity):
     """How hard the room works toward its setpoint: 1, 2 or 3. Not
-    restored: a restart, like the schedule, brings it back to 2."""
+    restored: a restart, like the schedule, brings it back to the
+    schedule's level."""
 
     _attr_has_entity_name = True
     _attr_should_poll = False
@@ -135,8 +142,8 @@ class CozyNomicsAutoLevel(SelectEntity):
 
     @callback
     def _handle_cycle(self) -> None:
-        # The schedule (or Away) may have put it back to 2.
-        option = auto_level(self._coordinator.auto_levels.get(self._room_id)).option
+        # The schedule may have put it back to its level.
+        option = auto_level(self._coordinator.room_level(self._room_id)).option
         if option != self._attr_current_option and self.hass is not None:
             self._attr_current_option = option
             self.async_write_ha_state()
@@ -145,6 +152,44 @@ class CozyNomicsAutoLevel(SelectEntity):
         self._attr_current_option = option
         self.async_write_ha_state()
         await self._coordinator.async_set_auto_level(self._room_id, from_option(option).level)
+
+
+class CozyNomicsScheduledAutoLevel(SelectEntity, RestoreEntity):
+    """The auto level a schedule slot sets (1, 2 or 3). A level set by hand
+    holds against it like a temperature set by hand (schedule.py), and ends
+    back at this one. Restored, so it survives a restart."""
+
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "scheduled_auto_level"
+    _attr_options = OPTIONS
+
+    def __init__(self, coordinator: CozyNomicsCoordinator, room: dict) -> None:
+        self._coordinator = coordinator
+        self._room_id = room["id"]
+        self.entity_id = f"select.{DOMAIN}_{self._room_id}_scheduled_auto_level"
+        self._attr_unique_id = f"{DOMAIN}_{self._room_id}_scheduled_auto_level"
+        self._attr_current_option = None
+        self.update(room, write_state=False)
+
+    def update(self, room: dict, *_: object, write_state: bool = True) -> None:
+        self._attr_device_info = _room_device(self._room_id, room)
+        if write_state and self.hass is not None:
+            self.async_write_ha_state()
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        if last is not None and last.state in OPTIONS:
+            self._attr_current_option = last.state
+            self._coordinator.restore_scheduled_level(self._room_id, from_option(last.state).level)
+
+    async def async_select_option(self, option: str) -> None:
+        self._attr_current_option = option
+        self.async_write_ha_state()
+        await self._coordinator.async_scheduled_auto_level(
+            self._room_id, from_option(option).level
+        )
 
 
 class CozyNomicsRoomMode(SelectEntity, RestoreEntity):
@@ -197,8 +242,9 @@ class CozyNomicsRoomMode(SelectEntity, RestoreEntity):
 class CozyNomicsHeatSource(SelectEntity, RestoreEntity):
     """Which source may heat the house: auto (each room chooses), AC only
     or boiler only. For comparing costs on test days, or while a boiler or
-    AC is broken. Away still beats it; a room colder than the house's
-    `heat_source_floor` goes back to auto until it warms up."""
+    AC is broken. A room colder than the house's `heat_source_floor` goes
+    back to auto until it warms up. AC only lowers the boiler's own
+    thermostat; the setpoint to give back afterwards survives a restart."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "heat_source"
@@ -213,13 +259,30 @@ class CozyNomicsHeatSource(SelectEntity, RestoreEntity):
     def __init__(self, coordinator: CozyNomicsCoordinator) -> None:
         self._coordinator = coordinator
         self._attr_current_option = HEAT_SOURCE_AUTO
+        self._written_restore: float | None = None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {ATTR_RESTORE_SETPOINT: self._coordinator.thermostat_restore}
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
+        self._coordinator.add_listener(self._handle_cycle)
+        self.async_on_remove(lambda: self._coordinator.remove_listener(self._handle_cycle))
         last = await self.async_get_last_state()
-        if last is not None and last.state in HEAT_SOURCES:
+        if last is None:
+            return
+        self._coordinator.thermostat_restore = last.attributes.get(ATTR_RESTORE_SETPOINT)
+        if last.state in HEAT_SOURCES:
             self._attr_current_option = last.state
             self._coordinator.heat_source = last.state
+
+    @callback
+    def _handle_cycle(self) -> None:
+        # Something raised the lowered thermostat: remember its setpoint.
+        if self.hass and self._coordinator.thermostat_restore != self._written_restore:
+            self._written_restore = self._coordinator.thermostat_restore
+            self.async_write_ha_state()
 
     async def async_select_option(self, option: str) -> None:
         self._attr_current_option = option
@@ -249,6 +312,7 @@ class CozyNomicsScheduledSetting(SelectEntity, RestoreEntity):
         self._attr_options = []
         self._devices: list[str] = []
         self._pending: set[str] = set()
+        self._held = False
         self.update(room, write_state=False)
 
     def update(self, room: dict, *_: object, write_state: bool = True) -> None:
@@ -278,18 +342,24 @@ class CozyNomicsScheduledSetting(SelectEntity, RestoreEntity):
         if current is not None and current not in offered:
             offered.append(current)
         pending = self._coordinator.scheduled_settings.pending(self._room_id, self._setting.key)
-        shown = (self._attr_options, self._attr_current_option, self._pending)
-        if force or (offered, current, pending) != shown:
+        held = self._coordinator.scheduled_settings.held(self._room_id, self._setting.key)
+        shown = (self._attr_options, self._attr_current_option, self._pending, self._held)
+        if force or (offered, current, pending, held) != shown:
             self._attr_options = offered
             self._attr_current_option = current
             self._pending = pending
+            self._held = held
             self.async_write_ha_state()
 
     @property
-    def extra_state_attributes(self) -> dict[str, list[str]]:
+    def extra_state_attributes(self) -> dict[str, Any]:
         """Devices that still have to get the scheduled value (offline, or
-        off for a setting that is only sent while running)."""
-        return {"waiting_for": sorted(self._pending)}
+        off for a setting that is only sent while running), and whether a
+        change by hand holds the schedule back (scheduled_settings.py)."""
+        return {
+            "waiting_for": sorted(self._pending),
+            "held_by_hand": self._held,
+        }
 
     async def async_select_option(self, option: str) -> None:
         await self._coordinator.async_scheduled_setting(self._room_id, self._setting.key, option)
@@ -312,7 +382,12 @@ class _PresetSelectManager:
     def sync(self, config: dict) -> None:
         rooms = {room["id"]: room for room in config.get("rooms", [])}
         presets = config.get("general", {}).get("schedule_presets", [])
-        wanted = {(room_id, "auto_level") for room_id, room in rooms.items() if has_levels(room)}
+        wanted = {
+            (room_id, kind)
+            for room_id, room in rooms.items()
+            if has_levels(room)
+            for kind in ("auto_level", "scheduled_auto_level")
+        }
         # Every room can be scheduled off, even with no presets named.
         wanted |= {(room_id, "preset") for room_id in rooms}
         wanted |= {
@@ -344,6 +419,8 @@ class _PresetSelectManager:
                 )
             elif kind == "room_mode":
                 entity = CozyNomicsRoomMode(self._coordinator, rooms[room_id])
+            elif kind == "scheduled_auto_level":
+                entity = CozyNomicsScheduledAutoLevel(self._coordinator, rooms[room_id])
             else:
                 entity = CozyNomicsAutoLevel(self._coordinator, rooms[room_id])
             self._entities[key] = entity

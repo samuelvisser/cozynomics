@@ -59,13 +59,17 @@
               "frost_join_margin": "Frost protection joins the boiler within",
               "frost_emergency_below": "Frost protection emergency below",
               "schedule_presets": "Presets",
-              "notify_services": "Emergency notifications",
+              "schedule_pause_entities": "Pause schedules while",
               "full_blast_heat_above": "Full blast heating above",
               "full_blast_heat_until": "Full blast heating until",
               "full_blast_cool_below": "Full blast cooling below",
               "full_blast_cool_until": "Full blast cooling until",
               "heat_source_floor": "Lowest temperature with one heat source",
-              "heating_check_rise": "Heating should warm a room by at least"
+              "heating_check_rise": "Heating should warm a room by at least",
+              "level_ac_fan_mode_1": "AC fan at level 1 (gentle)",
+              "level_ac_fan_mode_2": "AC fan at level 2 (normal)",
+              "level_ac_fan_mode_3": "AC fan at level 3 (strong)",
+              "level_ac_fan_mode_full_blast": "AC fan on full blast"
             },
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
@@ -84,21 +88,23 @@
               "full_blast_heat_until": "A room on full blast heating runs everything at full until it is this warm.",
               "full_blast_cool_below": "Setting a room's cooling setpoint, or its AC, below this asks for as much cooling as possible: the AC at its coldest until the room is down to Full blast cooling until. The setpoint then goes back to this value. 10 turns it off.",
               "full_blast_cool_until": "A room on full blast cooling runs its AC at its coldest until it is this cool.",
-              "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only, as critical alerts: a room with a manual radiator that stays far below its target for hours, or a room in frost protection that drops below Frost protection emergency below. Everything else stays in Home Assistant's notifications.",
-              "heating_check_rise": "How much warmer a heated room must get within that time."
+              "schedule_pause_entities": "On/off entities, such as an Away input_boolean or a holiday switch, that pause every schedule while any of them is on (the Pause schedules switch). Scheduled temperatures wait meanwhile, and each room takes its current one when the last goes off. The Pause schedules switch can't be switched off while one of these is on.",
+              "heating_check_rise": "How much warmer a heated room must get within that time.",
+              "level_ac_fan_mode_1": "The fan a room's ACs get while the room is on level 1. Above the schedule's fan; once the level ends, the AC gets the schedule's fan again (or the one it had). A fan changed by hand stays until the level changes. Leave alone: the schedule decides. You can type a fan mode your AC calls differently.",
+              "level_ac_fan_mode_2": "The same for level 2. Leave alone: the schedule decides.",
+              "level_ac_fan_mode_3": "The same for level 3. Leave alone: the schedule decides.",
+              "level_ac_fan_mode_full_blast": "The fan a room's ACs get while the room is on full blast; once it ends, the AC gets its level's fan (or the schedule's, or the one it had). Leave alone: the level decides."
             }
           },
           "night": {
             "name": "Night",
             "data": {
-              "night_start": "Night starts at",
-              "night_end": "Night ends at",
+              "night_entity": "Night",
               "night_quiet_ac": "Quiet nights: no AC heating",
               "night_quiet_ac_margin": "Unless a room is this far below its target"
             },
             "data_description": {
-              "night_start": "The house's night. The radiators get cooler water then (boiler settings). Set both times equal for no night.",
-              "night_end": "Can be the next morning: 23:00 to 08:00.",
+              "night_entity": "On while it is night, such as a Schedule helper with the night's hours (Settings > Helpers > Schedule). The radiators get cooler water then (boiler settings), and the quiet night and the night's largest valve opening apply. Empty: no night.",
               "night_quiet_ac": "At night the AC doesn't heat, so the outdoor unit stays quiet: rooms with radiators or heaters use those, rooms with only an AC wait. An AC you turn on yourself still runs, and so do full blast and cooling.",
               "night_quiet_ac_margin": "A room this far below its target gets its AC anyway, and so does a room with nothing else to heat it that drops below the heat source floor."
             }
@@ -106,16 +112,10 @@
           "occupancy": {
             "name": "Empty rooms",
             "data": {
-              "occupancy_start": "Lower empty rooms from",
-              "occupancy_end": "Until",
-              "default_occupancy_empty_minutes": "Empty after",
               "default_occupancy_setback_heat": "Heat empty rooms to",
               "default_occupancy_setback_cool": "Cool empty rooms to"
             },
             "data_description": {
-              "occupancy_start": "Only for rooms with occupancy sensors. Outside these hours a room keeps its own targets, for example at night when someone asleep may not be noticed. Set both times equal for all day.",
-              "occupancy_end": "Can be the next morning.",
-              "default_occupancy_empty_minutes": "Minutes every occupancy sensor of a room must be clear. Add to it the delay the sensor itself has before it reports clear. Rooms can set their own.",
               "default_occupancy_setback_heat": "An empty room heats to this at most. As soon as someone is seen, it heats to its own target again. Rooms can set their own.",
               "default_occupancy_setback_cool": "An empty room isn't cooled below this. Rooms can set their own."
             }
@@ -255,13 +255,17 @@
               "frost_join_margin": "Frost protection joins the boiler within",
               "frost_emergency_below": "Frost protection emergency below",
               "schedule_presets": "Presets",
-              "notify_services": "Emergency notifications",
+              "schedule_pause_entities": "Pause schedules while",
               "full_blast_heat_above": "Full blast heating above",
               "full_blast_heat_until": "Full blast heating until",
               "full_blast_cool_below": "Full blast cooling below",
               "full_blast_cool_until": "Full blast cooling until",
               "heat_source_floor": "Lowest temperature with one heat source",
-              "heating_check_rise": "Heating should warm a room by at least"
+              "heating_check_rise": "Heating should warm a room by at least",
+              "level_ac_fan_mode_1": "AC fan at level 1 (gentle)",
+              "level_ac_fan_mode_2": "AC fan at level 2 (normal)",
+              "level_ac_fan_mode_3": "AC fan at level 3 (strong)",
+              "level_ac_fan_mode_full_blast": "AC fan on full blast"
             },
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
@@ -280,21 +284,23 @@
               "full_blast_heat_until": "A room on full blast heating runs everything at full until it is this warm.",
               "full_blast_cool_below": "Setting a room's cooling setpoint, or its AC, below this asks for as much cooling as possible: the AC at its coldest until the room is down to Full blast cooling until. The setpoint then goes back to this value. 10 turns it off.",
               "full_blast_cool_until": "A room on full blast cooling runs its AC at its coldest until it is this cool.",
-              "notify_services": "Notify services, such as notify.mobile_app_your_phone, that get emergencies only, as critical alerts: a room with a manual radiator that stays far below its target for hours, or a room in frost protection that drops below Frost protection emergency below. Everything else stays in Home Assistant's notifications.",
-              "heating_check_rise": "How much warmer a heated room must get within that time."
+              "schedule_pause_entities": "On/off entities, such as an Away input_boolean or a holiday switch, that pause every schedule while any of them is on (the Pause schedules switch). Scheduled temperatures wait meanwhile, and each room takes its current one when the last goes off. The Pause schedules switch can't be switched off while one of these is on.",
+              "heating_check_rise": "How much warmer a heated room must get within that time.",
+              "level_ac_fan_mode_1": "The fan a room's ACs get while the room is on level 1. Above the schedule's fan; once the level ends, the AC gets the schedule's fan again (or the one it had). A fan changed by hand stays until the level changes. Leave alone: the schedule decides. You can type a fan mode your AC calls differently.",
+              "level_ac_fan_mode_2": "The same for level 2. Leave alone: the schedule decides.",
+              "level_ac_fan_mode_3": "The same for level 3. Leave alone: the schedule decides.",
+              "level_ac_fan_mode_full_blast": "The fan a room's ACs get while the room is on full blast; once it ends, the AC gets its level's fan (or the schedule's, or the one it had). Leave alone: the level decides."
             }
           },
           "night": {
             "name": "Night",
             "data": {
-              "night_start": "Night starts at",
-              "night_end": "Night ends at",
+              "night_entity": "Night",
               "night_quiet_ac": "Quiet nights: no AC heating",
               "night_quiet_ac_margin": "Unless a room is this far below its target"
             },
             "data_description": {
-              "night_start": "The house's night. The radiators get cooler water then (boiler settings). Set both times equal for no night.",
-              "night_end": "Can be the next morning: 23:00 to 08:00.",
+              "night_entity": "On while it is night, such as a Schedule helper with the night's hours (Settings > Helpers > Schedule). The radiators get cooler water then (boiler settings), and the quiet night and the night's largest valve opening apply. Empty: no night.",
               "night_quiet_ac": "At night the AC doesn't heat, so the outdoor unit stays quiet: rooms with radiators or heaters use those, rooms with only an AC wait. An AC you turn on yourself still runs, and so do full blast and cooling.",
               "night_quiet_ac_margin": "A room this far below its target gets its AC anyway, and so does a room with nothing else to heat it that drops below the heat source floor."
             }
@@ -302,16 +308,10 @@
           "occupancy": {
             "name": "Empty rooms",
             "data": {
-              "occupancy_start": "Lower empty rooms from",
-              "occupancy_end": "Until",
-              "default_occupancy_empty_minutes": "Empty after",
               "default_occupancy_setback_heat": "Heat empty rooms to",
               "default_occupancy_setback_cool": "Cool empty rooms to"
             },
             "data_description": {
-              "occupancy_start": "Only for rooms with occupancy sensors. Outside these hours a room keeps its own targets, for example at night when someone asleep may not be noticed. Set both times equal for all day.",
-              "occupancy_end": "Can be the next morning.",
-              "default_occupancy_empty_minutes": "Minutes every occupancy sensor of a room must be clear. Add to it the delay the sensor itself has before it reports clear. Rooms can set their own.",
               "default_occupancy_setback_heat": "An empty room heats to this at most. As soon as someone is seen, it heats to its own target again. Rooms can set their own.",
               "default_occupancy_setback_cool": "An empty room isn't cooled below this. Rooms can set their own."
             }
@@ -424,7 +424,10 @@
               "min_off_minutes": "Burner off for at least",
               "flow_refresh_seconds": "Rewrite the flow temperature every",
               "boiler_off_above": "Keep the boiler off above",
-              "away_setpoint": "Thermostat while away",
+              "manual_warm_enough": "Manual radiator rooms are warm enough at",
+              "boiler_headroom": "Make room for the boiler by",
+              "boiler_headroom_minutes": "Make room this long before a slot",
+              "lowered_setpoint": "Thermostat while AC only",
               "other_radiator_volume": "Space heated by other radiators"
             },
             "data_description": {
@@ -449,7 +452,10 @@
               "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "boiler_off_above": "For rooms with a manual radiator, which the boiler heats whether they need it or not. While such a room is warmer than this, CozyNomics doesn't ask the boiler for heat and rooms that still need heat use their AC. The boiler's own thermostat calling for its own room still fires it. Empty means no limit; rooms can set their own.",
-              "away_setpoint": "While the Away switch is on, the boiler's own thermostat is set to this, and back to its own setpoint when Away ends. Empty leaves it alone.",
+              "manual_warm_enough": "A radiator base under a heating AC is extra warmth, so it only fires the boiler while every room with a manual radiator (not set to off) still wants warmth. Such a room is warm enough near its own target when on, or near what its schedule last asked for when off. This is the temperature for a room that is off and has no schedule. Rooms can set their own.",
+              "boiler_headroom": "A room with a manual radiator gets warm whenever the boiler runs for another room, until it reaches \"Keep the boiler off above\". Ahead of a schedule slot that asks a room heated only by radiators for more warmth, and while the boiler heats such a room, a manual-radiator room may drop this far below its target, so the boiler can run longer before it gets too warm. 0 turns this off. Rooms can set their own.",
+              "boiler_headroom_minutes": "How long before such a slot manual-radiator rooms start making room for the boiler.",
+              "lowered_setpoint": "While heat source AC only is on, the boiler's own thermostat is set to this, so its own room calling doesn't fire the boiler, and back to its own setpoint afterwards. Empty leaves it alone.",
               "other_radiator_volume": "Rooms CozyNomics doesn't know (a hallway, a kitchen) that radiators heat too, in m³. Their part of the gas isn't counted against your rooms."
             }
           }
@@ -506,7 +512,7 @@
             "mode": "Heat source",
             "window_drop_detection": "Detect open windows from a temperature drop",
             "hot_water_entities": "Hot water in use",
-            "occupancy_entities": "Occupancy sensors"
+            "occupancy_entity": "Occupancy"
           },
           "data_description": {
             "thermostat_source": "Let CozyNomics create a thermostat for this room, or use one you already have.",
@@ -520,7 +526,7 @@
             "mode": "Auto lets CozyNomics pick the cheapest source.",
             "window_drop_detection": "Pauses the room when its temperature suddenly drops, as when a window is opened. For rooms without window sensors.",
             "hot_water_entities": "Sensors that are on while a shower or bath warms the room, such as a shower detected from humidity. Its temperature then falling again is the steam clearing, not an open window.",
-            "occupancy_entities": "Presence or motion sensors in this room. While all of them are clear for a while, the room is held at a lower temperature (general settings, Empty rooms)."
+            "occupancy_entity": "On while someone is in this room, off while it is empty. Make it in Home Assistant: a group of the room's presence and motion sensors, or a template binary sensor with a delay before it turns off and the hours it should count. While it is off, the room is held at a lower temperature (general settings, Empty rooms)."
           }
         },
         "reconfigure": {
@@ -563,10 +569,11 @@
                 "valve_max_opening_night": "Largest opening at night",
                 "valve_coast_minutes": "Radiators stay warm for",
                 "boiler_off_above": "Keep the boiler off above",
+                "manual_warm_enough": "Warm enough at (off, no schedule)",
+                "boiler_headroom": "Make room for the boiler by",
                 "off_mode": "Thermostat off means",
                 "valve_idle": "Radiator valves while no heat is needed",
                 "override_window_hours": "Hand changes before a schedule change",
-                "occupancy_empty_minutes": "Empty after",
                 "occupancy_setback_heat": "Heat while empty to",
                 "occupancy_setback_cool": "Cool while empty to",
                 "heater_power": "Power of the electric heaters"
@@ -584,10 +591,11 @@
                 "valve_max_opening_night": "Position control: the same during the night (general settings, Night), for a radiator next to a cot. Empty follows the boiler's night setting, else this room's largest opening.",
                 "valve_coast_minutes": "Minutes of stored radiator heat this room may finish on before reaching its target. Empty follows the boiler setting; 0 turns coasting off for this room.",
                 "boiler_off_above": "Only for a room with a manual radiator. While this room is warmer than this, the boiler isn't used for other rooms. Empty follows the boiler setting.",
+                "manual_warm_enough": "Only for a room with a manual radiator. While this room is off and has no schedule, other rooms don't fire the boiler for a radiator base once it is this warm. Empty follows the boiler setting.",
+                "boiler_headroom": "Only for a room with a manual radiator. How far it may drop below its target before (and while) the boiler heats a room only radiators heat. 0 turns it off for this room. Empty follows the boiler setting.",
                 "off_mode": "What switching the room's thermostat off does. Frost protection keeps the radiator valves at the frost protection temperature and turns the room on if it gets that cold; Off switches everything off, with no frost protection.",
                 "valve_idle": "While the room is on but needs no radiator heat. Frost standby keeps the valves at the boiler's valve standby temperature, so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection.",
                 "override_window_hours": "A target set by hand this close before a schedule change also holds through the block after it. Empty follows the house setting.",
-                "occupancy_empty_minutes": "Only with occupancy sensors: minutes they must all be clear. Empty follows the house setting.",
                 "occupancy_setback_heat": "Only with occupancy sensors: the most this room is heated while empty. Empty follows the house setting.",
                 "occupancy_setback_cool": "Only with occupancy sensors: the least this room is cooled to while empty. Empty follows the house setting.",
                 "heater_power": "All of this room's electric heaters together, from their labels. For the cost estimates; empty if unknown."
@@ -730,12 +738,23 @@
         "meteofrance_seamless": "Météo-France",
         "ukmo_seamless": "UK Met Office"
       }
+    },
+    "ac_fan_choice": {
+      "options": {
+        "none": "Leave alone",
+        "quiet": "Quiet",
+        "low": "Low",
+        "medium": "Medium",
+        "middle": "Middle",
+        "high": "High",
+        "auto": "Auto"
+      }
     }
   },
   "entity": {
     "switch": {
-      "away": {
-        "name": "Away"
+      "pause_schedules": {
+        "name": "Pause schedules"
       },
       "full_blast": {
         "name": "Full blast"
@@ -757,7 +776,15 @@
         "state": {
           "1 gentle": "1 (gentle)",
           "2 normal": "2 (normal)",
-          "3 fast": "3 (fast)"
+          "3 strong": "3 (strong)"
+        }
+      },
+      "scheduled_auto_level": {
+        "name": "Scheduled auto level",
+        "state": {
+          "1 gentle": "1 (gentle)",
+          "2 normal": "2 (normal)",
+          "3 strong": "3 (strong)"
         }
       },
       "heat_source": {
@@ -778,7 +805,7 @@
             "state": {
               "1 gentle": "1 (gentle)",
               "2 normal": "2 (normal)",
-              "3 fast": "3 (fast)"
+              "3 strong": "3 (strong)"
             }
           }
         }

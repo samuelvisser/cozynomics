@@ -161,7 +161,7 @@ DEFAULT_BOILER: dict = {
     # And never more than this in normal operation (full blast excepted):
     # a cap for a radiator that gets too hot to sit next to.
     "valve_max_opening": 100,
-    # The same at night (general night window, night.py); None follows the
+    # The same at night (general night_entity, night.py); None follows the
     # day value.
     "valve_max_opening_night": None,
     # Radiators stay hot after the heat stops: a room warming fast enough
@@ -174,7 +174,7 @@ DEFAULT_BOILER: dict = {
     # (well within the device's timeout; Plugwise's default is 900 s).
     "flow_entity": None,
     "flow_setpoint": 55.0,
-    # At night (general `night_start`-`night_end`) the radiators get this
+    # At night (general `night_entity`) the radiators get this
     # cooler water instead (equal to flow_setpoint: no difference). See night.py.
     "night_flow_setpoint": 40.0,
     # While only frost protection needs the boiler (room_mode.py): cool
@@ -189,9 +189,21 @@ DEFAULT_BOILER: dict = {
     # above this (°C), CozyNomics doesn't ask the boiler for heat. Rooms can
     # set their own. None = no limit.
     "boiler_off_above": None,
-    # While Away is on (away.py), the boiler's own thermostat is set to this
-    # (°C), and back to what it had when Away ends. None = left alone.
-    "away_setpoint": None,
+    # The radiator base under a heating AC fires the boiler only while every
+    # room with a manual radiator still wants warmth (guard.assist_hold). A
+    # room that is off and has no schedule counts as warm enough at this
+    # (°C). Rooms can set their own.
+    "manual_warm_enough": 19.0,
+    # Making room for the boiler (boiler_room.py): within this many minutes
+    # before a schedule slot asks a radiator-only room for more warmth (and
+    # while the boiler heats such a room), a room with a manual radiator may
+    # drop this far (°C) below its target. Rooms can set their own; 0 = off.
+    "boiler_headroom": 1.0,
+    "boiler_headroom_minutes": 90.0,
+    # While heat source AC only holds it lowered, the boiler's own thermostat
+    # is set to this (°C), and back to what it had afterwards. None = left
+    # alone.
+    "lowered_setpoint": None,
     # The one entity every protocol needs: what CozyNomics will eventually
     # turn heat on/off through and send a setpoint to (an OpenTherm Gateway
     # or Plugwise Emma/Anna climate entity in external-control mode, a plain
@@ -309,19 +321,20 @@ DEFAULT_GENERAL: dict = {
     "heat_source_floor": 16.0,
     # Named targets a schedule can pick per room (see presets in number.py).
     "schedule_presets": ["Comfort", "Eco", "Sleep"],
-    # Notify services (notify.mobile_app_phone, ...) for emergencies only,
-    # such as a room far below its target (see manual_radiator.py).
-    "notify_services": [],
-    # The house's night (night.py), local time; may cross midnight.
-    "night_start": "23:00:00",
-    "night_end": "08:00:00",
-    # Empty rooms (occupancy.py): during these hours (local time, may cross
-    # midnight; equal times = all day), a room whose occupancy sensors have
-    # been clear this long is held at the setback temperatures. Rooms can
-    # set their own minutes and temperatures.
-    "occupancy_start": "09:00:00",
-    "occupancy_end": "21:00:00",
-    "default_occupancy_empty_minutes": 20,
+    # The AC fan each auto level asks for (auto_level.LEVEL_SETTINGS);
+    # "none" leaves it to the schedule.
+    "level_ac_fan_mode_1": "quiet",
+    "level_ac_fan_mode_2": "none",
+    "level_ac_fan_mode_3": "none",
+    # And the AC fan while a room is on full blast (full_blast.py).
+    "level_ac_fan_mode_full_blast": "high",
+    # On/off entities that pause every schedule while on (schedule_pause.py).
+    "schedule_pause_entities": [],
+    # The house's night (night.py): on while it is night, such as a
+    # Schedule helper. None: no night.
+    "night_entity": None,
+    # Empty rooms (occupancy.py): a room whose occupancy entity is off is
+    # held at the setback temperatures. Rooms can set their own.
     "default_occupancy_setback_heat": 17.0,
     "default_occupancy_setback_cool": 28.0,
     # Quiet nights (night.py): no AC heating at night, so the outdoor unit
@@ -365,10 +378,8 @@ STATUS_OFF = "off"
 STATUS_WINDOW_OPEN = "window_open"
 STATUS_UNAVAILABLE = "unavailable"
 STATUS_IDLE = "idle"
-STATUS_AWAY = "away"
 ROOM_STATUS_OPTIONS = [
     STATUS_OFF,
-    STATUS_AWAY,
     STATUS_WINDOW_OPEN,
     STATUS_UNAVAILABLE,
     STATUS_IDLE,

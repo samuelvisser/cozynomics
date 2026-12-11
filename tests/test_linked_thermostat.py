@@ -171,14 +171,14 @@ async def test_a_setpoint_put_on_the_wall_while_ha_was_down_is_kept(hass: HomeAs
     assert hass.states.get(THERMOSTAT).attributes["target_temp_low"] == 22.0
 
 
-async def test_the_boilers_own_thermostat_is_left_to_away(hass: HomeAssistant) -> None:
-    """Linked to the boiler's thermostat: during Away CozyNomics holds that
-    one at the away setpoint, and the link stays out of it."""
-    entry, sent = await _setup(hass, climate_entity=EMMA, away_setpoint=14)
+async def test_the_boilers_own_thermostat_is_left_to_ac_only(hass: HomeAssistant) -> None:
+    """Linked to the boiler's thermostat: while heat source AC only holds
+    that one at the lowered setpoint, the link stays out of it."""
+    entry, sent = await _setup(hass, climate_entity=EMMA, lowered_setpoint=14)
     await _set(hass, hvac_mode="heat", target_temp_low=20, target_temp_high=25)
     sent.clear()
 
-    await entry.runtime_data.coordinator.async_set_away(True)
+    await entry.runtime_data.coordinator.async_set_heat_source("ac_only")
     await hass.async_block_till_done()
 
     standby = DEFAULT_BOILER["valve_standby_temp"]

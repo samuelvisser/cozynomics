@@ -28,19 +28,19 @@ A review needs enough time with the room switched on to say anything (see
 below `ADVICE_MIN` by itself, so the radiator keeps the room frost-safe;
 only a person can set a radiator lower (off).
 
-Each change is told once: a `cozynomics_radiator_advice` event and a
-notification in Home Assistant, replaced by the next one for that room.
+Each change is told once: a `cozynomics_radiator_advice` event with the
+advice, and an alert (alerts.py: a notification in Home Assistant, replaced
+by the next one for that room, and a `cozynomics_alert` event).
 
 The one exception to "rarely": a room that has been more than
 `EMERGENCY_GAP` below its target for `EMERGENCY_AFTER`, while asking for
-heat, gets an emergency message to open its radiator further, pushed to the
-notify services set in the house settings as well. It raises the advice by a
+heat, gets an urgent alert to open its radiator further, which an
+automation can push to a phone. It raises the advice by a
 step and shows at most once per `EMERGENCY_REPEAT` per room.
 """
 
 from __future__ import annotations
 
-import logging
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timedelta
 from typing import Any
@@ -50,10 +50,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
+from .alerts import KIND_RADIATOR_ADVICE, send_alert
 from .const import DIRECTION_HEAT, DOMAIN, MODE_OFF, SOURCE_BOILER
 from .decision import RoomDecision
-
-_LOGGER = logging.getLogger(__name__)
 
 EVENT_RADIATOR_ADVICE = f"{DOMAIN}_radiator_advice"
 
@@ -210,8 +209,6 @@ class RadiatorAdvisor:
         decisions: list[RoomDecision],
         boiler_firing: bool,
         now: datetime | None = None,
-        *,
-        notify_services: list[str] | None = None,
     ) -> None:
         """Count one cycle for every manual-radiator room, and review the
         rooms whose period has ended."""
@@ -236,7 +233,7 @@ class RadiatorAdvisor:
                     f"{decision.name} has been more than {EMERGENCY_GAP:g}°C below its "
                     f"target for {EMERGENCY_AFTER.total_seconds() / 3600:g} hours",
                 )
-                self._tell(decision, advice, previous, push=notify_services or [])
+                self._tell(decision, advice, previous, urgent=True)
                 continue
             next_review = advice.next_review
             if next_review is None or now < next_review:
@@ -333,10 +330,9 @@ class RadiatorAdvisor:
         advice: RadiatorAdvice,
         previous: int | None,
         *,
-        push: list[str] | None = None,
+        urgent: bool = False,
     ) -> None:
-        """Tell a new setting once. `push` (an emergency) also sends it to
-        these notify services, such as notify.mobile_app_phone."""
+        """Tell a new setting once; `urgent` for an emergency."""
         self._hass.bus.async_fire(
             EVENT_RADIATOR_ADVICE,
             {
@@ -345,14 +341,14 @@ class RadiatorAdvisor:
                 "setting": advice.setting,
                 "previous": previous,
                 "reason": advice.reason,
-                "emergency": push is not None,
+                "emergency": urgent,
             },
         )
         done = (
             f" Then set \"{decision.name} radiator set to\" to {advice.setting}%, "
             "so CozyNomics knows."
         )
-        if push is not None:
+        if urgent:
             message = (
                 f"Turn the radiator in {decision.name} on, to {advice.setting}%: "
                 f"{advice.reason}." + done
@@ -372,22 +368,16 @@ class RadiatorAdvisor:
                 f"Set the radiator in {decision.name} to {advice.setting}% "
                 f"(now {previous}%): {advice.reason}." + done
             )
-        title = f"{decision.name} radiator"
-        persistent_notification.async_create(
-            self._hass, message, title=title, notification_id=_notification_id(decision.room_id)
+        send_alert(
+            self._hass,
+            KIND_RADIATOR_ADVICE,
+            urgent=urgent,
+            room_id=decision.room_id,
+            room_name=decision.name,
+            title=f"{decision.name} radiator",
+            message=message,
+            notification_id=_notification_id(decision.room_id),
         )
-        for service in push or []:
-            domain, _, name = service.partition(".")
-            if domain != "notify" or not name:
-                _LOGGER.warning("Not a notify service: %s", service)
-                continue
-            self._hass.async_create_task(
-                self._hass.services.async_call(
-                    "notify", name, {"title": title, "message": message}
-                ),
-                f"cozynomics_radiator_push_{decision.room_id}",
-            )
-
 
 def _notification_id(room_id: str) -> str:
     return f"{DOMAIN}_radiator_{room_id}"
