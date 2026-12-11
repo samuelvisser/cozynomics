@@ -160,6 +160,9 @@ class ScheduleHolds:
     def room(self, room_id: str) -> RoomSchedule:
         return self._rooms.setdefault(room_id, RoomSchedule())
 
+    def room_ids(self) -> list[str]:
+        return list(self._rooms)
+
     def manual_change(self, room_id: str, now: datetime) -> None:
         """A person set the room's target (on its thermostat or a device)."""
         self.room(room_id).hold = ManualHold(since=now)

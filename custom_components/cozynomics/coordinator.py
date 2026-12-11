@@ -110,6 +110,7 @@ from .room_mode import (
 )
 from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
 from .schedule_pause import SchedulePause
+from .hand_memory import HandMemory
 from .scheduled_settings import SETTINGS, ScheduledSettings
 from .windows import RoomWindow, WindowSettings, hot_water_in_use
 
@@ -372,6 +373,8 @@ class CozyNomicsCoordinator:
         # Auto levels set by hand (auto_level.py), temporary like a target
         # set by hand; and the levels the schedule set. Neither: level 2.
         self.auto_levels: dict[str, int] = {}
+        # Changes by hand kept across a restart (hand_memory.py).
+        self.hand_memory = HandMemory(hass)
         self.scheduled_levels: dict[str, int] = {}
         # Other room settings the schedule set, such as the AC fan
         # (scheduled_settings.py), and the devices still to get them.
@@ -525,6 +528,7 @@ class CozyNomicsCoordinator:
         self._hass.data[DATA_CHECK_INS] = self.check_ins
         await self.meters.async_load()
         await self.expected_weather.async_load()
+        await self.hand_memory.async_load(self)
 
     def add_listener(self, callback_fn) -> None:
         self._listeners.append(callback_fn)
@@ -1462,6 +1466,7 @@ class CozyNomicsCoordinator:
             )
         except Exception:  # metering must never stop heating
             _LOGGER.exception("Updating the room meters failed")
+        self.hand_memory.save(self)
         self._notify_listeners()
 
     def _check_heating(self, config: dict, decisions: list[RoomDecision]) -> None:
