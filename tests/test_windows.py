@@ -168,3 +168,39 @@ async def test_silent_sensors_are_left_out(hass: HomeAssistant, freezer) -> None
     assert room_temperature(hass, sources) == 17.5
     # A lone quiet sensor: no temperature, hands off (see roomtemp.py).
     assert room_temperature(hass, sources[:1], timedelta(hours=3)) is None
+
+
+async def test_no_drop_detection_on_an_acs_own_reading(hass: HomeAssistant) -> None:
+    """An AC's own reading falls by degrees once it stops blowing: a room that
+    reads only its AC (the AC entity, or a sensor of the AC's device) has
+    no temperature to judge a window by."""
+    from homeassistant.helpers import device_registry as dr, entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    from custom_components.cozynomics.windows import reads_only_ac
+
+    entry = MockConfigEntry(domain="esphome")
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("esphome", "clim2")}
+    )
+    registry = er.async_get(hass)
+    ac = registry.async_get_or_create(
+        "climate", "esphome", "clim2_climate", device_id=device.id, config_entry=entry
+    ).entity_id
+    ac_temp = registry.async_get_or_create(
+        "sensor", "esphome", "clim2_temperature", device_id=device.id, config_entry=entry
+    ).entity_id
+
+    def room(*sources: tuple[str, float]) -> dict:
+        return {
+            "ac_entities": [ac],
+            "temperature_sources": [{"entity": e, "weight": w} for e, w in sources],
+        }
+
+    assert reads_only_ac(hass, room((ac_temp, 100)))
+    assert reads_only_ac(hass, room((ac, 100)))
+    assert reads_only_ac(hass, room((ac_temp, 100), ("sensor.room", 0)))  # weight 0 isn't used
+    assert not reads_only_ac(hass, room((ac_temp, 100), ("sensor.room", 50)))
+    assert not reads_only_ac(hass, room(("sensor.room", 100)))
+    assert not reads_only_ac(hass, {"temperature_sources": [{"entity": ac_temp}]})

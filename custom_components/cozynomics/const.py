@@ -349,6 +349,10 @@ DEFAULT_GENERAL: dict = {
     "full_blast_heat_until": 21.0,
     "full_blast_cool_below": 17.0,
     "full_blast_cool_until": 18.0,
+    # A device set past a limit (an AC's remote, a valve's knob) leaves the
+    # room at the "until" temperature afterwards instead of the limit: a
+    # remote that still holds 25 °C shouldn't keep a room at 23 all day.
+    "full_blast_device_until": True,
     # History: from when recorded data counts fully (an ISO date; empty means
     # the first midnight after CozyNomics was added), and how long older data
     # keeps helping. See history.TrustPolicy.

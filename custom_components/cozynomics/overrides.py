@@ -30,12 +30,22 @@ Telling a person's change from CozyNomics' own takes two checks, because a
 device's confirmation can arrive under a fresh context (a sleepy Zigbee
 valve answers late): the change must come from a context CozyNomics didn't
 create, and it must differ from what CozyNomics last asked of that device.
+
+One exception to the first check: Home Assistant hands a device's next
+report the context of the last command sent to it, for a few seconds
+(`homeassistant.helpers.entity.CONTEXT_RECENT_TIME`). An AC switched off on
+its remote just after CozyNomics set its temperature reports "off" under
+CozyNomics' own context. So a mode that contradicts what CozyNomics asked,
+and that it hasn't asked for lately either (`ECHO_WINDOW`, for a late echo
+of a quick heat-then-off), counts as a person's even under CozyNomics' own
+context.
 """
 
 from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass, field
+import time
 from datetime import datetime
 from typing import Any
 
@@ -47,6 +57,10 @@ KIND_HEATER = "heater"
 
 # Climate states that don't say anything about what a person wants.
 _NO_DATA = (None, "unknown", "unavailable")
+
+# A mode CozyNomics asked of a device this recently (seconds) can still
+# arrive as a late echo, so it isn't taken as a person's change.
+ECHO_WINDOW = 60.0
 
 
 @dataclass(slots=True)
@@ -91,8 +105,13 @@ class OwnCommands:
     """Remembers what CozyNomics itself asked of each device."""
 
     def __init__(self) -> None:
+        self.reset()
+
+    def reset(self) -> None:
         self._contexts: deque[str] = deque(maxlen=1024)
         self._expected: dict[str, dict[str, Any]] = {}
+        # Per device: (monotonic time, mode) of the modes asked lately.
+        self._asked_modes: dict[str, deque[tuple[float, str]]] = {}
 
     def context(self, context: Context | None = None) -> Context:
         """A context for a CozyNomics command, remembered as its own."""
@@ -111,6 +130,27 @@ class OwnCommands:
     def expect(self, entity_id: str, **values: Any) -> None:
         """What a device should report once it has done as asked."""
         self._expected.setdefault(entity_id, {}).update(values)
+        if (mode := values.get("mode")) is not None:
+            self._asked_modes.setdefault(entity_id, deque(maxlen=16)).append(
+                (time.monotonic(), mode)
+            )
+
+    def _asked_lately(self, entity_id: str, mode: str) -> bool:
+        cutoff = time.monotonic() - ECHO_WINDOW
+        return any(
+            when >= cutoff and asked == mode
+            for when, asked in self._asked_modes.get(entity_id, ())
+        )
+
+    def _contradicts(self, new: State) -> bool:
+        """Whether a device's new mode goes against what CozyNomics asked of
+        it, and isn't a late echo of something it asked just before."""
+        wanted = self._expected.get(new.entity_id, {}).get("mode")
+        return (
+            wanted is not None
+            and wanted != new.state
+            and not self._asked_lately(new.entity_id, new.state)
+        )
 
     def is_manual_change(self, old: State | None, new: State | None) -> bool:
         """Whether a climate entity's state change is a person's doing."""
@@ -124,7 +164,7 @@ class OwnCommands:
         )
         if not (mode_changed or target_changed):
             return False
-        if self.is_own(new.context):
+        if self.is_own(new.context) and not (mode_changed and self._contradicts(new)):
             return False
         expected = self._expected.get(new.entity_id, {})
         if not mode_changed and new.state == "off" and expected.get("mode") == "off":

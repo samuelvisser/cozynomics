@@ -202,6 +202,9 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         value = str(raw.get(key) or "").strip()
         general[key] = value or DEFAULT_GENERAL[key]
     general["night_quiet_ac"] = bool(raw.get("night_quiet_ac", DEFAULT_GENERAL["night_quiet_ac"]))
+    general["full_blast_device_until"] = bool(
+        raw.get("full_blast_device_until", DEFAULT_GENERAL["full_blast_device_until"])
+    )
     general["night_quiet_ac_margin"] = as_float(
         raw.get("night_quiet_ac_margin"), DEFAULT_GENERAL["night_quiet_ac_margin"]
     )

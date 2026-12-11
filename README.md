@@ -59,6 +59,9 @@ The architecture behind this, and the steps still to come, are in
 | Full blast sets the AC fan too (High by default) | ✅ 0.26.0 |
 | Changes by hand (a device switched off, a level) survive a restart | ✅ 0.27.1 |
 | A valve CozyNomics closed that then reports its own off setpoint is not taken for a hand change | ✅ 0.24.1 |
+| An AC switched off on its remote just after a CozyNomics command counts as switched off by hand | ✅ 0.29.0 |
+| Full blast from a device (an AC remote) leaves the room at the "until" temperature | ✅ 0.29.0 |
+| No window detection from a drop on an AC's own reading | ✅ 0.29.0 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
 | Open windows from sensors (with delays) or a sudden temperature drop | ✅ 0.3.1 |
@@ -244,6 +247,10 @@ standby temperature, so it stays frost-safe. Two ways to notice:
   from humidity, for example). While one is on, and for 30 minutes after the
   last one turns off, a falling temperature doesn't pause the room. The
   room's temperature itself is left as measured: it really is warmer.
+- **No room sensor.** A room whose only temperature is its AC's own reading
+  (the AC itself, or a sensor of the AC's device) never pauses on a drop: an
+  AC reads its intake air, which falls by degrees within minutes once the AC
+  stops blowing. Give such a room a sensor of its own to use drop detection.
 
 After a window has been open for 2 hours the room is heated again anyway. All
 of these are house-wide settings under **Open windows** in the options; the
@@ -851,7 +858,11 @@ A setpoint past the house's limits asks for all a room can get, now:
   setpoint (a night setback) never counts.
 
 The setpoint goes straight back to the limit, so from there the room carries
-on to it as normal. A room already past the "until" temperature doesn't go
+on to it as normal. Set past the limit on a device instead (an AC's remote,
+a valve's knob), the room goes back to the "until" temperature: a remote
+often still holds an old high setting, and pressing On shouldn't keep the room
+at 23 °C all day (**Full blast from a device ends at the until temperature**,
+on by default). A room already past the "until" temperature doesn't go
 full blast; its setpoint just goes back. A new setpoint by hand, an open
 window or switching the room off ends it. Full blast beats the house
 heat source; the boiler guard still holds. It is a flag on the room's

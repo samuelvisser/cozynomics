@@ -38,6 +38,13 @@ humidity, a flow switch); while any of them is on, and for `HOT_WATER_SETTLE`
 after the last one turns off, a falling temperature doesn't pause the room.
 The temperature itself is left as it is: the room really is warmer.
 
+A drop isn't a window either when the room's only thermometer is its AC's
+own. An AC reads the air at its intake, near the ceiling: while it blows warm
+air the reading climbs, and it falls by degrees within minutes once the AC
+stops or slows down (seen in a baby room on 11 Dec 2026: 24 → 21 °C, paused
+nine times in a day). Drop detection needs a reading of the room itself, so
+`reads_only_ac` turns it off for rooms without one.
+
 Either way a pause ends after `window_override_minutes` (0 = never): a room
 aired all afternoon is heated again rather than left to go cold. While
 paused, radiator valves fall back to their standby temperature, so the room
@@ -52,6 +59,9 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+
+from .roomtemp import room_sources
 
 # States of a window, door or cover entity that mean "open".
 OPEN_STATES = ("on", "open", "opening")
@@ -97,6 +107,29 @@ class WindowSettings:
             drop_min=float(pick("window_drop_min", cls.drop_min)),
             drop_max_minutes=int(pick("window_drop_max_minutes", cls.drop_max_minutes)),
         )
+
+
+def reads_only_ac(hass: HomeAssistant, room: dict[str, Any]) -> bool:
+    """Whether every temperature the room counts comes from one of its ACs:
+    the AC entity itself, or a sensor of the AC's device. Without sources
+    the room reads its thermostat, which may be an AC as well."""
+    acs = set(room.get("ac_entities") or [])
+    if not acs:
+        return False
+    registry = er.async_get(hass)
+
+    def device_of(entity_id: str) -> str | None:
+        entry = registry.async_get(entity_id)
+        return entry.device_id if entry is not None else None
+
+    ac_devices = {device for e in acs if (device := device_of(e)) is not None}
+    used = [s.entity for s in room_sources(room) if s.weight > 0]
+    if not used:
+        thermostat = room.get("thermostat_entity") or ""
+        used = [thermostat] if thermostat and room.get("thermostat_source") != "virtual" else []
+    if not used:
+        return False
+    return all(e in acs or device_of(e) in ac_devices for e in used)
 
 
 def hot_water_in_use(

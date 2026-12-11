@@ -14,11 +14,19 @@ from custom_components.cozynomics.const import (
     OPT_GENERAL,
 )
 from custom_components.cozynomics.migration import CONFIG_ENTRY_VERSION
+from custom_components.cozynomics.overrides import OWN_COMMANDS
 
 
 @pytest.fixture(autouse=True)
 def auto_enable_custom_integrations(enable_custom_integrations: Any) -> None:
     """Load custom_components/ in every test."""
+
+
+@pytest.fixture(autouse=True)
+def fresh_own_commands() -> None:
+    """What CozyNomics asked of devices is one per Home Assistant: start each
+    test without the last test's commands."""
+    OWN_COMMANDS.reset()
 
 
 @pytest.fixture
