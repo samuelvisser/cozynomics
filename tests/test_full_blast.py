@@ -147,3 +147,41 @@ async def test_full_blast_wins_a_shared_outdoor_unit() -> None:
     cool = RULE_BY_DIRECTION["cool"]
     assert cool.past_limit(16.5, 17) and not cool.past_limit(17, 17)
     assert cool.reached(18.0, 18) and not cool.reached(18.5, 18)
+
+
+async def test_an_ac_remote_past_the_limit_leaves_the_room_at_until(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """An AC remote still holding 25 °C, pressed On, means full blast; the
+    room then settles at 21 (full blast heating until), not at 23."""
+    coordinator = await _hybrid_room(hass)
+    await _run(hass, coordinator)
+    services.clear()
+
+    _ac(hass, "heat", 25)  # the remote
+    await hass.async_block_till_done()
+    _thermostat(hass, 25)  # the room followed the AC
+    await _run(hass, coordinator)
+
+    assert coordinator.room_decisions["room"].full_blast == "heat"
+    assert services.to("climate.set_temperature", THERMOSTAT)[-1] == {
+        "entity_id": THERMOSTAT, "temperature": 21.0
+    }
+
+
+async def test_full_blast_device_until_off_keeps_the_limit(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(hass)
+    coordinator._config.data["general"]["full_blast_device_until"] = False
+    await _run(hass, coordinator)
+    services.clear()
+
+    _ac(hass, "heat", 25)
+    await hass.async_block_till_done()
+    _thermostat(hass, 25)
+    await _run(hass, coordinator)
+
+    assert services.to("climate.set_temperature", THERMOSTAT)[-1] == {
+        "entity_id": THERMOSTAT, "temperature": 23.0
+    }

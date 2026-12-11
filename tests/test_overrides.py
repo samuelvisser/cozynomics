@@ -402,3 +402,62 @@ async def test_a_valve_turned_back_on_by_hand_after_cozynomics_closed_it_still_c
     await hass.async_block_till_done()
 
     assert coordinator.room_decisions["room"].pinned_device == VALVE
+
+
+async def test_an_ac_switched_off_right_after_a_cozynomics_command_counts(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """Home Assistant gives a device's next report the context of the last
+    command sent to it for a few seconds. An AC switched off on its remote
+    just after CozyNomics set its temperature reports "off" under
+    CozyNomics' own context (baby room, 11 Dec 2026, 10:27): still a person."""
+    coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
+    _thermostat_with_modes(hass, 23)
+    _room_temp(hass, 20.0)
+    _ac(hass)
+    await _run(hass, coordinator)
+    _ac(hass, "heat", 23)  # CozyNomics switched it on
+    await hass.async_block_till_done()
+    assert coordinator.overrides == {}
+
+    # The remote's off, reported under the context of CozyNomics' last command.
+    hass.states.async_set(
+        AC,
+        "off",
+        {"temperature": 23, "target_temp_step": 1, "min_temp": 16, "max_temp": 31},
+        context=OWN_COMMANDS.context(),
+    )
+    await hass.async_block_till_done()
+
+    assert coordinator.overrides["room"].device == AC
+    assert coordinator.overrides["room"].mode == "off"
+
+
+async def test_a_late_echo_of_a_mode_cozynomics_asked_is_no_hand_change(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
+    _thermostat_with_modes(hass, 23)
+    _room_temp(hass, 20.0)
+    _ac(hass, "heat", 23)
+    await set_hvac_mode(hass, AC, "off")
+    await set_hvac_mode(hass, AC, "heat")
+    await set_hvac_mode(hass, AC, "off")
+    await hass.async_block_till_done()
+    # The AC still reports the heat CozyNomics asked a moment ago.
+    hass.states.async_set(
+        AC,
+        "off",
+        {"temperature": 23, "target_temp_step": 1, "min_temp": 16, "max_temp": 31},
+        context=OWN_COMMANDS.context(),
+    )
+    await hass.async_block_till_done()
+    hass.states.async_set(
+        AC,
+        "heat",
+        {"temperature": 23, "target_temp_step": 1, "min_temp": 16, "max_temp": 31},
+        context=OWN_COMMANDS.context(),
+    )
+    await hass.async_block_till_done()
+
+    assert coordinator.overrides == {}

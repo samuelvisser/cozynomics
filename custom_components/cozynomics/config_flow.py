@@ -159,6 +159,8 @@ GENERAL_FIELDS: tuple[Field, ...] = (
             "full_blast_cool_until",
         )
     ),
+    Field("full_blast_device_until", TOGGLE, section="defaults", required=True,
+          default=DEFAULT_GENERAL["full_blast_device_until"]),
     Field("schedule_pause_entities", entity(FLAG_DOMAINS, multiple=True), section="defaults"),
     *(
         Field(key, AC_FAN_CHOICE, section="defaults", required=True, default=DEFAULT_GENERAL[key])

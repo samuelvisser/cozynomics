@@ -113,7 +113,7 @@ from .schedule import EDGE_HIGH, EDGE_LOW, Presets, ScheduleHolds
 from .schedule_pause import SchedulePause
 from .hand_memory import HandMemory
 from .scheduled_settings import SETTINGS, ScheduledSettings
-from .windows import RoomWindow, WindowSettings, hot_water_in_use
+from .windows import RoomWindow, WindowSettings, hot_water_in_use, reads_only_ac
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -138,6 +138,9 @@ LEARNING_STARTUP_DELAY = 300.0
 # Temporary states that end at the schedule (schedule.py).
 TEMP_AUTO_LEVEL = "auto_level"
 TEMP_FULL_BLAST = "full_blast"
+# How long after a device starts full blast the room's thermostat, still
+# following that device, counts as the device's doing.
+DEVICE_BLAST_FOLLOW = timedelta(seconds=60)
 # A radiator's power set by hand (fan.py), one per valve: "valve_power:<valve>".
 TEMP_VALVE_POWER = "valve_power:"
 # How a room's reasoning names each source.
@@ -372,6 +375,8 @@ class CozyNomicsCoordinator:
         self._can_use_boiler = False
         # Rooms on full blast (full_blast.py).
         self.full_blasts: dict[str, FullBlast] = {}
+        # When a device set past a full-blast limit last started one, per room.
+        self._blast_by_device: dict[str, datetime] = {}
         # Auto levels set by hand (auto_level.py), temporary like a target
         # set by hand; and the levels the schedule set. Neither: level 2.
         self.auto_levels: dict[str, int] = {}
@@ -1813,11 +1818,14 @@ class CozyNomicsCoordinator:
             window = self._windows.setdefault(room_id, RoomWindow())
             now = dt_util.utcnow()
             window.add_sample(now, current)
+            settings = WindowSettings.for_room(room, config.get("general", {}))
+            if settings.drop_detection and reads_only_ac(hass, room):
+                settings.drop_detection = False
             cause = window.update(
                 hass,
                 room.get("window_entities", []),
                 now,
-                WindowSettings.for_room(room, config.get("general", {})),
+                settings,
                 cooling=self._calling.get(room_id) == DIRECTION_COOL,
                 hot_water=hot_water_in_use(hass, room.get("hot_water_entities", []), now),
             )
@@ -2163,7 +2171,8 @@ class CozyNomicsCoordinator:
         """A setpoint past a full-blast limit, on the room's thermostat or a
         device set by hand, asks for all the room can get (full_blast.py):
         the room goes full blast until its `until` temperature, its
-        thermostat goes back to the limit, and the device is CozyNomics'
+        thermostat goes back to the limit (to `until` when a device asked,
+        see `full_blast_device_until`), and the device is CozyNomics'
         again."""
         hass = self._hass
         room_id = room["id"]
@@ -2186,14 +2195,33 @@ class CozyNomicsCoordinator:
                 asked.append(override.target)
             if not any(rule.past_limit(value, limit) for value in asked):
                 continue
+            # Set past the limit on a device (an AC's remote, a valve's
+            # knob) rather than on the room's thermostat: the device's old
+            # setting more often than a wish for the limit itself, so the
+            # room settles at `until` (setting full_blast_device_until).
+            now = dt_util.utcnow()
+            by_device = override is not None and rule.past_limit(override.target, limit)
+            if by_device:
+                self._blast_by_device[room_id] = now
+            elif (since := self._blast_by_device.get(room_id)) is not None:
+                # The room's thermostat following that device lands after
+                # the check that already ran: still the device's doing.
+                by_device = now - since < DEVICE_BLAST_FOLLOW
             self.overrides.pop(room_id, None)
             until = rule.until(general)
+            settle = (
+                until
+                if by_device and until is not None and general.get(
+                    "full_blast_device_until", DEFAULT_GENERAL["full_blast_device_until"]
+                )
+                else limit
+            )
             current = _room_current(hass, room)
             if until is not None and current is not None and not rule.reached(current, until):
-                self.full_blasts[room_id] = FullBlast(rule.direction, dt_util.utcnow())
+                self.full_blasts[room_id] = FullBlast(rule.direction, now)
                 _LOGGER.info("%s: full blast %s until %s°C", room_id, rule.direction, until)
             self._hass.async_create_task(
-                self._async_apply_targets(room, {rule.edge: float(limit)}),
+                self._async_apply_targets(room, {rule.edge: float(settle)}),
                 f"cozynomics_full_blast_{room_id}",
             )
             return
