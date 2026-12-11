@@ -286,3 +286,71 @@ async def test_full_blast_puts_the_fan_on_high_and_gives_it_back(hass: HomeAssis
     del coordinator.full_blasts["bedroom"]  # over: the fan it had
     await _cycle(hass, coordinator)
     assert [c.data["fan_mode"] for c in fan_calls] == ["high", "auto"]
+
+
+# -- Night mode: a select on the AC's own device ---------------------------------
+
+NIGHT = "select.cozynomics_bedroom_scheduled_ac_night_mode"
+AC_NIGHT = "select.bedroom_ac_clim3_night_mode"
+
+
+def _register_ac_with_night_mode(hass: HomeAssistant) -> None:
+    """The AC and its "CLIM3_Night mode" select on one device, as ESPHome
+    registers them."""
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    board = MockConfigEntry(domain="esphome")
+    board.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=board.entry_id, identifiers={("esphome", "clim3")}
+    )
+    registry = er.async_get(hass)
+    registry.async_get_or_create(
+        "climate", "esphome", "clim3", device_id=device.id, suggested_object_id="bedroom_ac"
+    )
+    registry.async_get_or_create(
+        "select", "esphome", "clim3_night", device_id=device.id,
+        suggested_object_id="bedroom_ac_clim3_night_mode", original_name="CLIM3_Night mode",
+    )
+
+
+def _night(hass: HomeAssistant, level: str) -> None:
+    hass.states.async_set(AC_NIGHT, level, {"options": ["Off", "Level 1", "Level 2"]})
+
+
+async def test_night_mode_is_set_and_given_again_each_start(hass: HomeAssistant) -> None:
+    _register_ac_with_night_mode(hass)
+    await _setup(hass)
+    select_calls = async_mock_service(hass, "select", "select_option")
+    _mock(hass)
+    _ac(hass)
+    _night(hass, "Off")
+    coordinator = hass.config_entries.async_entries("cozynomics")[0].runtime_data.coordinator
+    await coordinator.async_run_once()
+    await hass.async_block_till_done()
+    assert hass.states.get(NIGHT).attributes["options"] == ["Off", "Level 1", "Level 2"]
+
+    # select.select_option is mocked now: set the CozyNomics select directly.
+    await coordinator.async_scheduled_setting("bedroom", "ac_night_mode", "Level 2")
+    await hass.async_block_till_done()
+    assert [c.data for c in select_calls] == [{"entity_id": AC_NIGHT, "option": "Level 2"}]
+    _night(hass, "Level 2")
+
+    # Switched off: the unit forgets it. Back on: it gets it again.
+    _ac(hass, state="off")
+    _night(hass, "Off")
+    await coordinator.async_run_once()
+    assert len(select_calls) == 1
+    _ac(hass, state="heat")
+    await coordinator.async_run_once()
+    await hass.async_block_till_done()
+    assert select_calls[-1].data == {"entity_id": AC_NIGHT, "option": "Level 2"}
+    assert len(select_calls) == 2
+
+
+async def test_no_night_mode_select_means_no_scheduled_night_mode(hass: HomeAssistant) -> None:
+    await _setup(hass)
+    assert hass.states.get(NIGHT) is None
+    assert hass.states.get(FAN) is not None

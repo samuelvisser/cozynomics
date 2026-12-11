@@ -797,6 +797,11 @@ So far:
 - **Scheduled AC fan** (`..._scheduled_ac_fan_mode`, rooms with an AC): the
   fan speeds the room's ACs offer (Auto, Quiet, ...). A night slot can pick
   Quiet and a day slot Auto.
+- **Scheduled AC night mode** (`..._scheduled_ac_night_mode`, rooms whose
+  AC has a night mode select on its own device, such as the CN105 boards'
+  "Night mode": Off, Level 1, Level 2). An AC forgets its night mode when
+  switched off, so CozyNomics gives it again every time the AC starts
+  (unless a change by hand holds the schedule back).
 - **Scheduled auto level** (`..._scheduled_auto_level`, rooms with an AC or
   a heater): the room's level (1 gentle, 2 normal, 3 strong; see Auto level).
   A level set by hand goes back to this one, not to 2.

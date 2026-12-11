@@ -21,7 +21,7 @@ The room thermostat offers the same levels as its fan modes.
 
 Scheduled settings: `select.cozynomics_<room>_scheduled_<key>`, one for each
 other room setting a schedule slot can set (scheduled_settings.py), such as
-the AC fan, for rooms with a device it applies to.
+the AC fan and night mode, for rooms with a device it applies to.
 """
 
 from __future__ import annotations
@@ -398,7 +398,7 @@ class _PresetSelectManager:
         wanted |= {
             (room_id, _SETTING + setting.key)
             for room_id, room in rooms.items()
-            for setting in room_settings(config, room)
+            for setting in room_settings(self._hass, config, room)
         }
         for key in set(self._entities) - wanted:
             entity = self._entities.pop(key)
