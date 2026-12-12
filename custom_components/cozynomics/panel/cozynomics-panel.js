@@ -15,6 +15,16 @@
 
 const INTEGRATION_PATH = "/config/integrations/integration/cozynomics";
 
+// Gas heat as a share of AC heat: "Gas heat costs 185% of AC heat", 85 %
+// more as the preferences count it (cost.cost_comparison).
+function gasShare(ratio) {
+  return ratio === null || ratio === undefined || ratio <= 0 ? null : Math.round(100 / ratio);
+}
+function costComparison(ratio) {
+  const share = gasShare(ratio);
+  return share === null ? "" : `Gas heat costs ${share}% of AC heat`;
+}
+
 const MODE_LABELS = { auto: "Auto", ac: "AC only", boiler: "Radiator only", off: "Off" };
 
 const esc = (value) =>
@@ -308,7 +318,7 @@ class CozyNomicsPanel extends HTMLElement {
   // -- Costs ----------------------------------------------------------------
 
   _priceCard(c) {
-    const pct = c.ratio === null || c.ratio === undefined ? null : Math.round(c.ratio * 100);
+    const pct = gasShare(c.ratio);
     const m = c.measured;
     const house = c.warmth_prices?.house || {};
     const learned = Math.round(
@@ -322,14 +332,12 @@ class CozyNomicsPanel extends HTMLElement {
           : learned > 0
             ? `${learned}% measured from your meters, the rest from the starting estimates`
             : "Starting estimates, until your meters have measured enough";
-    const verdict =
-      pct === null ? "" : pct < 100 ? `AC heat is ${100 - pct}% cheaper` : pct > 100 ? `Gas heat is cheaper` : "Both cost the same";
     const base = c.radiator_base;
     return `
       <div class="card" data-key="price">
-        <div class="card-head"><div class="room-name">AC heat vs gas heat</div><span class="dim">coming day</span></div>
+        <div class="card-head"><div class="room-name">Gas heat vs AC heat</div><span class="dim">coming day</span></div>
         <div class="hero">${pct === null ? "–" : `${pct}%`}</div>
-        <div class="reason">${esc(pct === null ? "No prices to compare yet." : `What a unit of warmth from the AC costs, as a share of gas. ${verdict}.`)}</div>
+        <div class="reason">${esc(pct === null ? "No prices to compare yet." : "What a unit of warmth from gas costs, as a share of the same warmth from the AC (100% = the same price).")}</div>
         <div class="dim">${esc(basis)}</div>
         ${this._row("Radiator base", `<span>${esc(base ? `${Math.round(base)}% under a heating AC` : "Shut while the AC heats")}</span>`)}
         ${this._warmthPriceRows(house, c.currency)}
@@ -785,7 +793,7 @@ class CozyNomicsPanel extends HTMLElement {
       </div>
       ${this._lineChart(r.current.hours, series, cur, width)}
       <div class="legend">${series.map((s) => `<span><i class="key ${s.cls}${s.dash ? " dashed" : ""}"></i>${esc(s.name)}</span>`).join("")}</div>
-      <div class="dim">A model: the heat the house needs follows the forecast, shared by room volume; a radiator at X% under the AC gives X% of that room's heat. AC heat costs ${esc(Math.round(now.ratio * 100))}% of gas heat over the coming day.${now.solar_kwh ? ` The panels are expected to pay for ${esc(kwh(now.solar_kwh))} of the AC's electricity (${esc(money(now.ac_if_bought - now.ac, cur))}).` : ""}</div>`;
+      <div class="dim">A model: the heat the house needs follows the forecast, shared by room volume; a radiator at X% under the AC gives X% of that room's heat. ${esc(costComparison(now.ratio))} over the coming day.${now.solar_kwh ? ` The panels are expected to pay for ${esc(kwh(now.solar_kwh))} of the AC's electricity (${esc(money(now.ac_if_bought - now.ac, cur))}).` : ""}</div>`;
   }
 
   // Drawn at the width it is shown at, so its text stays readable on a phone.
