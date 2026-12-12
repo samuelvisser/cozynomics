@@ -15,6 +15,16 @@
 
 const INTEGRATION_PATH = "/config/integrations/integration/cozynomics";
 
+// The AC's heat cost as a share of gas heat, in the terms the preferences
+// use: how much more gas heat costs than AC heat (cost.cost_comparison).
+function costComparison(ratio) {
+  if (ratio === null || ratio === undefined || ratio <= 0) return "";
+  const premium = Math.round((1 / ratio - 1) * 100);
+  if (premium === 0) return "Gas heat and AC heat cost the same";
+  if (premium > 0) return `Gas heat costs ${premium}% more than AC heat`;
+  return `AC heat costs ${Math.round((ratio - 1) * 100)}% more than gas heat`;
+}
+
 const MODE_LABELS = { auto: "Auto", ac: "AC only", boiler: "Radiator only", off: "Off" };
 
 const esc = (value) =>
@@ -322,8 +332,7 @@ class CozyNomicsPanel extends HTMLElement {
           : learned > 0
             ? `${learned}% measured from your meters, the rest from the starting estimates`
             : "Starting estimates, until your meters have measured enough";
-    const verdict =
-      pct === null ? "" : pct < 100 ? `AC heat is ${100 - pct}% cheaper` : pct > 100 ? `Gas heat is cheaper` : "Both cost the same";
+    const verdict = pct === null ? "" : costComparison(c.ratio);
     const base = c.radiator_base;
     return `
       <div class="card" data-key="price">
@@ -785,7 +794,7 @@ class CozyNomicsPanel extends HTMLElement {
       </div>
       ${this._lineChart(r.current.hours, series, cur, width)}
       <div class="legend">${series.map((s) => `<span><i class="key ${s.cls}${s.dash ? " dashed" : ""}"></i>${esc(s.name)}</span>`).join("")}</div>
-      <div class="dim">A model: the heat the house needs follows the forecast, shared by room volume; a radiator at X% under the AC gives X% of that room's heat. AC heat costs ${esc(Math.round(now.ratio * 100))}% of gas heat over the coming day.${now.solar_kwh ? ` The panels are expected to pay for ${esc(kwh(now.solar_kwh))} of the AC's electricity (${esc(money(now.ac_if_bought - now.ac, cur))}).` : ""}</div>`;
+      <div class="dim">A model: the heat the house needs follows the forecast, shared by room volume; a radiator at X% under the AC gives X% of that room's heat. ${esc(costComparison(now.ratio))} over the coming day.${now.solar_kwh ? ` The panels are expected to pay for ${esc(kwh(now.solar_kwh))} of the AC's electricity (${esc(money(now.ac_if_bought - now.ac, cur))}).` : ""}</div>`;
   }
 
   // Drawn at the width it is shown at, so its text stays readable on a phone.

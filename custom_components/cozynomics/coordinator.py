@@ -71,6 +71,7 @@ from .auto_level import DEFAULT_LEVEL, FULL_BLAST_STEP, has_levels, level_settin
 from .auto_level import level as auto_level
 from .cost import (
     ac_cost_ratio,
+    cost_comparison,
     cooler_water_gain,
     cheapest,
     fuel_prices,
@@ -589,9 +590,9 @@ class CozyNomicsCoordinator:
     def _cost_reason(self, room_id: str | None = None) -> str:
         """Why the radiator base is what it is, for a room's reasoning."""
         ratio, basis = self.room_cost_ratios.get(room_id or "", (self.ac_cost_ratio, self.ac_cost_basis))
-        if ratio is None:
+        if (comparison := cost_comparison(ratio)) is None:
             return " (no prices to weigh)"
-        return f" (AC heat costs {ratio:.0%} of gas heat here, {basis})"
+        return f" ({comparison} here, {basis})"
 
     async def _async_refresh_forecast(self, _now: datetime | None = None) -> None:
         """Read the weather forecasts, and keep what they expect per hour."""

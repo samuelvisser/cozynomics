@@ -179,6 +179,29 @@ def ac_cost_ratio(
 BASE_WITHOUT_PRICES = 30.0
 
 
+def gas_premium(ratio: float | None) -> float | None:
+    """How much more gas heat costs than AC heat, as a share of AC heat
+    (0.85: gas heat costs 85 % more), from `ratio`, the AC's heat cost as a
+    share of gas heat. Negative when gas heat is the cheaper. The
+    preferences (tuning.py) are written in these terms."""
+    if ratio is None or ratio <= 0:
+        return None
+    return 1 / ratio - 1
+
+
+def cost_comparison(ratio: float | None) -> str | None:
+    """`ratio` in words, the way the preferences put it: "gas heat costs
+    85% more than AC heat"."""
+    premium = gas_premium(ratio)
+    if premium is None:
+        return None
+    if round(premium * 100) == 0:
+        return "gas heat and AC heat cost the same"
+    if premium > 0:
+        return f"gas heat costs {premium:.0%} more than AC heat"
+    return f"AC heat costs {(ratio or 0) - 1:.0%} more than gas heat"
+
+
 def radiator_base(
     ratio: float | None,
     radiator_value: float = 0.0,
@@ -193,9 +216,11 @@ def radiator_base(
     in while gas heat costs at most `mix_band` + `radiator_value` percent
     more than AC heat (both preferences, tuning.py): `mix_band` mixes the two
     a little whenever the prices are close, `radiator_value` is how much more
-    the person would pay to make the radiator a main source. The opening
-    falls in a straight line from 100 % (equal prices) to 0 % (the gap at
-    that reach): AC heat 25 % cheaper with a reach of 50 % opens it half.
+    the person would pay to make the radiator a main source. The gap is
+    measured the same way, as gas heat's extra cost over AC heat
+    (`gas_premium`). The opening falls in a straight line from 100 % (equal
+    prices) to 0 % (the gap at that reach): gas heat 25 % dearer with a
+    reach of 50 % opens it half.
 
     Below `min_opening`, a radiator barely adds warmth. An opening that comes
     out within `min_opening_margin` under it opens to `min_opening` anyway;
@@ -204,8 +229,8 @@ def radiator_base(
     """
     if ratio is None:
         return BASE_WITHOUT_PRICES
-    gap = 1 - ratio  # how much cheaper AC heat is, as a share of gas heat
-    if gap <= 0:
+    gap = gas_premium(ratio)  # how much more gas heat costs, over AC heat
+    if gap is None or gap <= 0:
         return 100.0
     reach = (max(0.0, mix_band) + max(0.0, radiator_value)) / 100
     if reach <= 0:

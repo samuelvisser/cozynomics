@@ -884,8 +884,10 @@ async def test_the_radiator_base_follows_the_price_gap(
     await coordinator.tuning.async_save(rooms={"room": {"radiator_value": 60}})
     await _run(hass, coordinator)
     decision = coordinator.room_decisions["room"]
-    assert decision.source == "ac" and decision.radiator_assist == 45  # 1 - 37/(60 + 10)
-    assert "AC heat costs 63% of gas heat here, estimated" in decision.note
+    # Gas heat costs 59 % more (1/0.63): 1 - 59/(60 + 10) = 16 %, rounded up
+    # to the smallest opening (20 %, 10 % margin).
+    assert decision.source == "ac" and decision.radiator_assist == 20
+    assert "gas heat costs 59% more than AC heat here, estimated" in decision.note
 
     general.update(electricity_static_price=0.50)  # 105 %: gas is cheaper
     await _run(hass, coordinator)
@@ -898,19 +900,24 @@ def test_radiator_base_from_the_cost_ratio() -> None:
 
     assert radiator_base(None) == 30  # no prices: a modest base
     assert radiator_base(0.6) == 0  # pure cost: AC heat is cheaper
-    assert radiator_base(0.6, radiator_value=40) == 0  # 40 % cheaper, worth 40 % more
-    assert radiator_base(0.6, radiator_value=80) == 50
-    assert radiator_base(0.95, radiator_value=25) == 80
+    # The gap is gas heat's extra cost over AC heat, as the preferences say.
+    assert radiator_base(0.6, radiator_value=40) == 0  # gas 67 % dearer, worth 40 %
+    assert radiator_base(0.6, radiator_value=80) == 15  # 1 - 67/80
+    assert radiator_base(0.95, radiator_value=25) == 80  # 1 - 5.3/25
     assert radiator_base(1.1) == 100
     # Close prices mix a little even at 0 %: 5 % apart within a 10 % range.
-    assert radiator_base(0.95, mix_band=10) == 50
-    assert radiator_base(0.75, radiator_value=40, mix_band=10) == 50  # 1 - 25/50
+    assert radiator_base(0.95, mix_band=10) == 45  # 1 - 5.3/10
+    assert radiator_base(0.8, radiator_value=40, mix_band=10) == 50  # 1 - 25/50
+    # The bedroom on 2026-12-12: AC heat at 54 % of gas heat, so gas heat
+    # costs 85 % more, beyond 40 % + 15 %: shut (it opened 20 % when the gap
+    # was wrongly taken as 46 %, AC's saving over gas).
+    assert radiator_base(0.54, radiator_value=40, mix_band=15, min_opening=20, min_opening_margin=10) == 0
     # Below the smallest useful opening (20 %): up to 10 % under it opens to
     # it, further under stays shut.
-    assert radiator_base(0.85, mix_band=20, min_opening=20, min_opening_margin=10) == 25
-    assert radiator_base(0.87, mix_band=15, min_opening=20, min_opening_margin=10) == 20  # 13 %
-    assert radiator_base(0.86, mix_band=15, min_opening=20, min_opening_margin=10) == 0  # 7 %
-    assert radiator_base(0.87, mix_band=15, min_opening=20) == 0  # no margin
+    assert radiator_base(0.85, mix_band=20, min_opening=20, min_opening_margin=10) == 20  # 12 %
+    assert radiator_base(0.89, mix_band=15, min_opening=20, min_opening_margin=10) == 20  # 18 %
+    assert radiator_base(0.875, mix_band=15, min_opening=20, min_opening_margin=10) == 0  # 5 %
+    assert radiator_base(0.89, mix_band=15, min_opening=20) == 0  # no margin
     assert prefers_gas(1.0) and not prefers_gas(0.99) and not prefers_gas(None)
 
 
