@@ -81,7 +81,7 @@ from .cost import (
 from .heat_yield import HeatYield, async_measure, heat_inputs, prior_yield
 from .meters import RoomMeters
 from .history import TrustPolicy
-from .night import is_night, quiet_ac_waits, valve_settings
+from .night import hot_water_share, is_night, quiet_ac_waits, valve_settings
 from .projection import Forecast, async_forecast
 from .forecast_record import SOURCE_WEATHER, VAR_CLOUD, ExpectedWeather, ForecastSeries, async_open_meteo, forecast_series
 from .solar import SolarOutlook, async_solar
@@ -2165,7 +2165,79 @@ class CozyNomicsCoordinator:
                 label = house.replace("_", " ").replace("ac", "AC")
                 decision.note = f"{label} is set aside because {fallback}; {decision.note}"
 
+        self._spare_hot_water(config, decisions, ac_units_by_id, groups_by_id)
         return decisions
+
+    def _spare_hot_water(
+        self,
+        config: dict,
+        decisions: list[RoomDecision],
+        ac_units_by_id: dict,
+        groups_by_id: dict,
+    ) -> None:
+        """While a room is on full blast, the other rooms heating with their
+        smart valves spare the boiler's heat
+        (`full_blast_spare_rooms`): a room that may and can heat with its AC
+        does that and keeps its radiators closed; a radiator-only room opens
+        its valves less, by as much as the water is hotter than it would be
+        otherwise (night.hot_water_share), so not at all while full blast
+        water is no hotter. Rooms set by hand are left as they are."""
+        boiler = config.get("boiler", {})
+        if not boiler.get("full_blast_spare_rooms", True) or not any(
+            d.full_blast == DIRECTION_HEAT for d in decisions
+        ):
+            return
+        hass = self._hass
+        general = config.get("general", {})
+        night = is_night(hass, general)
+        for decision in decisions:
+            if (
+                decision.full_blast is not None
+                or decision.direction != DIRECTION_HEAT
+                or not decision.radiator_entities
+                or decision.pinned_device
+                or decision.frost_wake
+                or not (
+                    decision.source == SOURCE_BOILER or decision.radiator_assist is not None
+                )
+            ):
+                continue
+            ac_ok = (
+                decision.mode == MODE_AUTO
+                and decision.source in (SOURCE_BOILER, SOURCE_AC)
+                and any(
+                    _available(hass, ac_units_by_id.get(u, {}).get("climate_entity"))
+                    for u in decision.ac_unit_ids
+                )
+                and self._group_supports(
+                    decision.ac_unit_ids, ac_units_by_id, groups_by_id, DIRECTION_HEAT
+                )
+                and not (
+                    decision.current is not None
+                    and quiet_ac_waits(
+                        general,
+                        night=night,
+                        short=decision.target - decision.current,
+                        current=decision.current,
+                        other_source=True,
+                    )
+                )
+            )
+            if ac_ok:
+                decision.source = SOURCE_AC
+                decision.radiator_assist = None
+                decision.note = (
+                    "heat comes from the AC: another room is on full blast, "
+                    "so this room leaves the boiler's heat to it"
+                )
+                continue
+            share = hot_water_share(boiler, night=night, target=decision.target)
+            if share is not None and decision.source == SOURCE_BOILER:
+                decision.hot_water_share = share
+                decision.note = (
+                    f"{decision.note}; another room is on full blast, so the valves "
+                    f"open {share:.0%} as far for the hotter water"
+                )
 
     def _check_full_blast(self, room: dict, general: dict) -> None:
         """A setpoint past a full-blast limit, on the room's thermostat or a

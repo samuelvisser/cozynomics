@@ -52,6 +52,10 @@ class RoomDecision:
     # Served by the AC, with the room's radiator valves held at this opening
     # (%) as a base: radiator heat that lingers after the AC stops.
     radiator_assist: float | None = None
+    # Another room is on full blast and the water is hotter than this room
+    # would get (night.hot_water_share): its valves open only this share of
+    # their usual opening.
+    hot_water_share: float | None = None
     # Radiator valves whose power (opening, %) was set by hand (fan.py):
     # held there until the schedule moves on, whatever the room needs.
     valve_power: dict[str, float] = field(default_factory=dict)
@@ -97,8 +101,8 @@ class BoilerStatus:
     setpoint: float | None = None
     # Why the boiler is held off (see guard.py), or None.
     guard: str | None = None
-    # A room on full blast heating: the boiler gives its day water
-    # temperature even at night (night.py).
+    # A room on full blast heating: the boiler gives its full blast water
+    # temperature, day or night (night.py).
     full_blast: bool = False
     # The general options, for the night (night.py).
     general: dict[str, Any] = field(default_factory=dict)

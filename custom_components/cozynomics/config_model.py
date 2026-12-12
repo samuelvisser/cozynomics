@@ -274,6 +274,9 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         raw.get("manual_warm_enough"), DEFAULT_BOILER["manual_warm_enough"]
     )
     boiler["valve_max_opening_night"] = as_float(raw.get("valve_max_opening_night"))
+    boiler["full_blast_spare_rooms"] = bool(
+        raw.get("full_blast_spare_rooms", DEFAULT_BOILER["full_blast_spare_rooms"])
+    )
     # Called `away_setpoint` before 0.20, when Away lowered it too.
     boiler["lowered_setpoint"] = as_float(raw.get("lowered_setpoint", raw.get("away_setpoint")))
     control = raw.get("valve_control")

@@ -13,6 +13,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from .const import BOILER_DEMAND_FLOW_SETPOINT
 from .flags import flag
 
 
@@ -63,3 +64,26 @@ def flow_setpoint(boiler: dict[str, Any], *, night: bool, full_blast: bool) -> f
     if cooler is not None and night:
         return float(cooler)
     return float(boiler["flow_setpoint"])
+
+
+def hot_water_share(
+    boiler: dict[str, Any], *, night: bool, target: float | None
+) -> float | None:
+    """While a room on full blast has the boiler send hotter water than
+    usual: the share of its usual valve opening that gives a room heating
+    to `target` about the heat it would get from the usual water. A
+    radiator gives off heat roughly in step with how much warmer its water
+    is than the room. None while the water isn't hotter than usual, when
+    CozyNomics doesn't set the water temperature, or with
+    `full_blast_spare_rooms` off."""
+    if (
+        target is None
+        or not boiler.get("full_blast_spare_rooms", True)
+        or boiler.get("demand_strategy") != BOILER_DEMAND_FLOW_SETPOINT
+    ):
+        return None
+    usual = flow_setpoint(boiler, night=night, full_blast=False)
+    hot = flow_setpoint(boiler, night=night, full_blast=True)
+    if hot <= usual or usual <= target:
+        return None
+    return (usual - target) / (hot - target)
