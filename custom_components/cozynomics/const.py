@@ -177,6 +177,15 @@ DEFAULT_BOILER: dict = {
     # At night (general `night_entity`) the radiators get this
     # cooler water instead (equal to flow_setpoint: no difference). See night.py.
     "night_flow_setpoint": 40.0,
+    # While any room is on full blast (full_blast.py), day or night, the
+    # radiators get this water instead. See night.py.
+    "full_blast_flow_setpoint": 55.0,
+    # While a room is on full blast, rooms not on it spare the boiler's heat:
+    # one that can heat with its AC leaves its radiators closed; a
+    # radiator-only room opens its valves less, by as much as the water is
+    # hotter than usual (night.hot_water_share), so not at all while it
+    # isn't. See coordinator._spare_hot_water.
+    "full_blast_spare_rooms": True,
     # While only frost protection needs the boiler (room_mode.py): cool
     # water, at its most efficient, rising to the cold value as the outside
     # drops from 0 to -10 °C (room_mode.frost_flow_setpoint).

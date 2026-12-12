@@ -455,6 +455,16 @@ def capped_opening(opening: float, boiler: dict[str, Any]) -> float:
     return min(opening, max_opening(boiler))
 
 
+def spared_opening(opening: float, share: float | None, boiler: dict[str, Any]) -> float:
+    """A valve opening cut to `share` of itself while another room's full
+    blast makes the water hotter (night.hot_water_share), rounded to 5 % and
+    never under `valve_min_opening`."""
+    if share is None or opening <= 0:
+        return opening
+    minimum = min(float(boiler.get("valve_min_opening", 20)), opening)
+    return float(max(minimum, 5 * round(opening * share / 5)))
+
+
 def _noisy_setpoint(
     hass: HomeAssistant, decision: RoomDecision, entity_id: str
 ) -> float | None:
@@ -714,7 +724,11 @@ class Drivers:
             elif assist is not None:
                 opening = capped_opening(assist, room_boiler)
             else:
-                opening = valve_opening(decision.target, room_temp, room_boiler)
+                opening = spared_opening(
+                    valve_opening(decision.target, room_temp, room_boiler),
+                    decision.hot_water_share,
+                    room_boiler,
+                )
             room_wants_heat, room_opening = wants_heat, opening
             # A valve set by hand, with helpers: under position control the
             # room's radiators still heat to its target by opening.

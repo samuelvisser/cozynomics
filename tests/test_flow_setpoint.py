@@ -146,10 +146,13 @@ async def test_cooler_water_at_night_except_on_full_blast(
     assert not is_night(hass, general)  # no reading: day
     assert not is_night(hass, {})  # no night entity: no night
 
-    boiler = _boiler(night_flow_setpoint=40)
+    boiler = _boiler(night_flow_setpoint=40, full_blast_flow_setpoint=65)
     assert flow_setpoint(boiler, night=True, full_blast=False) == 40
-    assert flow_setpoint(boiler, night=True, full_blast=True) == 55
+    assert flow_setpoint(boiler, night=True, full_blast=True) == 65
+    assert flow_setpoint(boiler, night=False, full_blast=True) == 65
     assert flow_setpoint(boiler, night=False, full_blast=False) == 55
+    # Older installs without the setting: the default, 55 like the day.
+    assert DEFAULT_BOILER["full_blast_flow_setpoint"] == 55
 
     hass.states.async_set(night, "on")
     coordinator = await _coordinator(
