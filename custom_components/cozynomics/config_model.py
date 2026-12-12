@@ -182,6 +182,8 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "frost_recovery",
         "frost_join_margin",
         "frost_emergency_below",
+        "frost_first_temp",
+        "frost_first_hours",
         "heat_source_floor",
         "full_blast_heat_above",
         "full_blast_heat_until",
@@ -398,6 +400,8 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         "boiler_headroom": as_float(raw.get("boiler_headroom")),
         # None follows the house-wide `override_window_hours`.
         "override_window_hours": as_float(raw.get("override_window_hours")),
+        # None follows the house-wide `frost_first_hours` (room_mode.py).
+        "frost_first_hours": as_float(raw.get("frost_first_hours")),
         # None follows the boiler's setting of the same name.
         **{key: as_float(raw.get(key)) for key in ROOM_VALVE_OVERRIDES},
         **room_size(raw),

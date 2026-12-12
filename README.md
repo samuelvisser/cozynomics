@@ -764,6 +764,15 @@ room in frost protection as off.
   other room in frost protection below 7 °C joins that emergency until it
   is back at 7 °C too. The room that started it sends an urgent alert (see
   Alerts below).
+  Frost protection has two stages. For the first **Frost protection starts
+  warmer for** (24 h, Defaults) after a room goes to it, with Away mostly,
+  it is kept at **Frost protection temperature at first** (12 °C), so coming
+  home soon finds the house only a bit cool. After that it goes down to the
+  frost protection temperature itself. The valves hold whichever applies, so
+  it holds if Home Assistant stops too, and so does the room's linked wall
+  thermostat. A room can set its own hours (Room settings), such as 0 for a
+  room a schedule puts in frost protection every night. The start time is
+  kept across a restart.
   While frost protection is all that needs the boiler, the boiler gets cool
   water: the **frost protection flow temperature** (35 °C), rising to the
   **hard frost** one (45 °C) as the outside goes from 0 to −10 °C. That is

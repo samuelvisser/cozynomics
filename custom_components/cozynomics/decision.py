@@ -26,6 +26,9 @@ class RoomDecision:
     frost_guarded: bool = False
     # Turned on by frost protection because it got too cold (room_mode.py).
     frost_wake: bool = False
+    # What frost protection keeps the room at now (room_mode.frost_limit),
+    # while it is in frost protection; its radiator valves hold this.
+    frost_limit: float | None = None
     target: float | None = None
     current: float | None = None
     window_open: bool = False
