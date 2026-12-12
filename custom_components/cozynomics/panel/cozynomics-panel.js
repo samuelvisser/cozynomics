@@ -15,14 +15,14 @@
 
 const INTEGRATION_PATH = "/config/integrations/integration/cozynomics";
 
-// The AC's heat cost as a share of gas heat, in the terms the preferences
-// use: how much more gas heat costs than AC heat (cost.cost_comparison).
+// Gas heat as a share of AC heat: "Gas heat costs 185% of AC heat", 85 %
+// more as the preferences count it (cost.cost_comparison).
+function gasShare(ratio) {
+  return ratio === null || ratio === undefined || ratio <= 0 ? null : Math.round(100 / ratio);
+}
 function costComparison(ratio) {
-  if (ratio === null || ratio === undefined || ratio <= 0) return "";
-  const premium = Math.round((1 / ratio - 1) * 100);
-  if (premium === 0) return "Gas heat and AC heat cost the same";
-  if (premium > 0) return `Gas heat costs ${premium}% more than AC heat`;
-  return `AC heat costs ${Math.round((ratio - 1) * 100)}% more than gas heat`;
+  const share = gasShare(ratio);
+  return share === null ? "" : `Gas heat costs ${share}% of AC heat`;
 }
 
 const MODE_LABELS = { auto: "Auto", ac: "AC only", boiler: "Radiator only", off: "Off" };
@@ -318,7 +318,7 @@ class CozyNomicsPanel extends HTMLElement {
   // -- Costs ----------------------------------------------------------------
 
   _priceCard(c) {
-    const pct = c.ratio === null || c.ratio === undefined ? null : Math.round(c.ratio * 100);
+    const pct = gasShare(c.ratio);
     const m = c.measured;
     const house = c.warmth_prices?.house || {};
     const learned = Math.round(
@@ -332,13 +332,12 @@ class CozyNomicsPanel extends HTMLElement {
           : learned > 0
             ? `${learned}% measured from your meters, the rest from the starting estimates`
             : "Starting estimates, until your meters have measured enough";
-    const verdict = pct === null ? "" : costComparison(c.ratio);
     const base = c.radiator_base;
     return `
       <div class="card" data-key="price">
-        <div class="card-head"><div class="room-name">AC heat vs gas heat</div><span class="dim">coming day</span></div>
+        <div class="card-head"><div class="room-name">Gas heat vs AC heat</div><span class="dim">coming day</span></div>
         <div class="hero">${pct === null ? "–" : `${pct}%`}</div>
-        <div class="reason">${esc(pct === null ? "No prices to compare yet." : `What a unit of warmth from the AC costs, as a share of gas. ${verdict}.`)}</div>
+        <div class="reason">${esc(pct === null ? "No prices to compare yet." : "What a unit of warmth from gas costs, as a share of the same warmth from the AC (100% = the same price).")}</div>
         <div class="dim">${esc(basis)}</div>
         ${this._row("Radiator base", `<span>${esc(base ? `${Math.round(base)}% under a heating AC` : "Shut while the AC heats")}</span>`)}
         ${this._warmthPriceRows(house, c.currency)}

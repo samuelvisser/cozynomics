@@ -887,7 +887,7 @@ async def test_the_radiator_base_follows_the_price_gap(
     # Gas heat costs 59 % more (1/0.63): 1 - 59/(60 + 10) = 16 %, rounded up
     # to the smallest opening (20 %, 10 % margin).
     assert decision.source == "ac" and decision.radiator_assist == 20
-    assert "gas heat costs 59% more than AC heat here, estimated" in decision.note
+    assert "gas heat costs 159% of AC heat here, estimated" in decision.note
 
     general.update(electricity_static_price=0.50)  # 105 %: gas is cheaper
     await _run(hass, coordinator)

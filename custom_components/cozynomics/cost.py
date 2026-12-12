@@ -190,16 +190,11 @@ def gas_premium(ratio: float | None) -> float | None:
 
 
 def cost_comparison(ratio: float | None) -> str | None:
-    """`ratio` in words, the way the preferences put it: "gas heat costs
-    85% more than AC heat"."""
-    premium = gas_premium(ratio)
-    if premium is None:
+    """`ratio` in words, gas heat as a share of AC heat: "gas heat costs
+    185% of AC heat" (85 % more, as the preferences count it)."""
+    if ratio is None or ratio <= 0:
         return None
-    if round(premium * 100) == 0:
-        return "gas heat and AC heat cost the same"
-    if premium > 0:
-        return f"gas heat costs {premium:.0%} more than AC heat"
-    return f"AC heat costs {(ratio or 0) - 1:.0%} more than gas heat"
+    return f"gas heat costs {1 / ratio:.0%} of AC heat"
 
 
 def radiator_base(

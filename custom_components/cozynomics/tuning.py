@@ -52,7 +52,9 @@ SETTINGS: tuple[TuningSetting, ...] = (
             "warmth: it lingers, it's quiet, it doesn't blow. While the AC is the "
             "cheaper heat, the radiator joins in as long as gas heat costs no "
             "more than this (plus the mixing range below) over AC heat, opening "
-            "wider the closer the prices are. 0 % leaves it to the mixing range."
+            "wider the closer the prices are: 40 % with a 15 % range lets it join "
+            "while gas heat costs up to 155 % of AC heat. 0 % leaves it to the "
+            "mixing range."
         ),
         default=0.0,
         minimum=0.0,
