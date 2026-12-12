@@ -2,7 +2,7 @@
 
 A change by hand holds until the next schedule change (schedule.py): a
 device switched off with its remote, a device that leads the room
-(overrides.py), a room target, an auto level. These live in memory, so a
+(overrides.py), a room target, an auto level, full blast. These live in memory, so a
 restart used to forget them, and CozyNomics then took the room over again
 at once: an AC switched off by hand at 09:19 came back on after a restart
 at 09:26, with no schedule change in between.
@@ -29,6 +29,7 @@ from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
+from .full_blast import RULE_BY_DIRECTION, FullBlast
 from .overrides import ManualOverride
 from .schedule import ManualHold
 
@@ -164,10 +165,44 @@ def _load_levels(coordinator: CozyNomicsCoordinator, data: Any) -> None:
             coordinator.auto_levels.setdefault(room_id, value)
 
 
+def full_blast_to_dict(blast: FullBlast) -> dict[str, Any]:
+    return {
+        "direction": blast.direction,
+        "since": _time(blast.since),
+        "manual": blast.manual,
+        "until": blast.until,
+    }
+
+
+def full_blast_from_dict(data: dict[str, Any]) -> FullBlast | None:
+    since = _parse_time(data.get("since"))
+    direction = data.get("direction")
+    if since is None or direction not in RULE_BY_DIRECTION:
+        return None
+    until = data.get("until")
+    return FullBlast(
+        direction=direction,
+        since=since,
+        manual=bool(data.get("manual")),
+        until=float(until) if isinstance(until, (int, float)) else None,
+    )
+
+
+def _dump_full_blasts(coordinator: CozyNomicsCoordinator) -> dict[str, Any]:
+    return {room_id: full_blast_to_dict(b) for room_id, b in coordinator.full_blasts.items()}
+
+
+def _load_full_blasts(coordinator: CozyNomicsCoordinator, data: Any) -> None:
+    for room_id, raw in (data or {}).items():
+        if isinstance(raw, dict) and (blast := full_blast_from_dict(raw)) is not None:
+            coordinator.full_blasts.setdefault(room_id, blast)
+
+
 KEPT: tuple[Kept, ...] = (
     Kept("overrides", _dump_overrides, _load_overrides),
     Kept("schedule_holds", _dump_holds, _load_holds),
     Kept("auto_levels", _dump_levels, _load_levels),
+    Kept("full_blasts", _dump_full_blasts, _load_full_blasts),
 )
 
 
