@@ -1250,18 +1250,27 @@ class CozyNomicsCoordinator:
 
     def _level_settings(self, config: dict) -> None:
         """Room settings an auto level asks for (the AC fan at level 1,
-        say; general options), above the schedule's (scheduled_settings.py).
-        A room on full blast takes full blast's (the AC fan at High)."""
+        say; general options). A room on full blast takes full blast's (the
+        AC fan at High), and a level a person set takes its own, both above
+        the schedule's (scheduled_settings.py). Otherwise (the schedule's
+        level, or the default) the schedule's setting wins where it has
+        one: ending full blast isn't a level change, so the fan goes back
+        to what the schedule says."""
         general = config.get("general", {})
         for room in config.get("rooms", []):
             if not has_levels(room):
                 continue
-            step = (
-                FULL_BLAST_STEP
-                if room["id"] in self.full_blasts
-                else self.room_level(room["id"])
-            )
-            wanted = level_settings(general, step)
+            room_id = room["id"]
+            if room_id in self.full_blasts:
+                wanted = level_settings(general, FULL_BLAST_STEP)
+            else:
+                wanted = level_settings(general, self.room_level(room_id))
+                if room_id not in self.auto_levels:
+                    wanted = {
+                        key: value
+                        for key, value in wanted.items()
+                        if self.scheduled_settings.value(room_id, key) is None
+                    }
             for key in SETTINGS:
                 self.scheduled_settings.override(
                     self._hass, config, room, key, wanted.get(key)
