@@ -198,11 +198,24 @@ def _load_full_blasts(coordinator: CozyNomicsCoordinator, data: Any) -> None:
             coordinator.full_blasts.setdefault(room_id, blast)
 
 
+def _dump_frost_since(coordinator: CozyNomicsCoordinator) -> dict[str, str | None]:
+    return {room_id: _time(since) for room_id, since in coordinator.frost_since.items()}
+
+
+def _load_frost_since(coordinator: CozyNomicsCoordinator, data: Any) -> None:
+    """When rooms went to frost protection, so its first, warmer stage
+    doesn't start over at every restart (room_mode.frost_limit)."""
+    for room_id, raw in (data or {}).items():
+        if (since := _parse_time(raw)) is not None:
+            coordinator.frost_since.setdefault(room_id, since)
+
+
 KEPT: tuple[Kept, ...] = (
     Kept("overrides", _dump_overrides, _load_overrides),
     Kept("schedule_holds", _dump_holds, _load_holds),
     Kept("auto_levels", _dump_levels, _load_levels),
     Kept("full_blasts", _dump_full_blasts, _load_full_blasts),
+    Kept("frost_since", _dump_frost_since, _load_frost_since),
 )
 
 

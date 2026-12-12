@@ -267,7 +267,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         assert self._link is not None
         if self.hvac_mode == HVACMode.OFF:
             standby = (
-                self._coordinator.standby_setpoint
+                self._coordinator.room_standby(self._room_id)
                 if self._coordinator is not None
                 else VIRTUAL_THERMOSTAT_MIN_TEMP
             )

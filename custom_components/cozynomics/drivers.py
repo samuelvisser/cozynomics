@@ -325,6 +325,12 @@ def fit_flow(value: float) -> float:
     return float(round(value))
 
 
+def _idle(decision: RoomDecision, standby: float | None) -> float | None:
+    """What the room's radiator valves hold while it needs no heat: frost
+    protection's temperature for now while in it, else the house's standby."""
+    return decision.frost_limit if decision.frost_limit is not None else standby
+
+
 def at_standby(state: State | None, standby: float | None) -> bool:
     """Whether a radiator valve is set no higher than the frost standby: it
     asks for heat only to keep its room from freezing. In a room CozyNomics
@@ -791,10 +797,12 @@ class Drivers:
                     # standby. Frost protection always keeps it.
                     await set_climate(hass, valve, None, None, ctx)
                     continue
+                # Frost protection's own temperature, warmer at first.
+                idle = _idle(decision, standby)
                 if position is not None:
-                    await self._position_valve(valve, position, opening, standby, ctx)
+                    await self._position_valve(valve, position, opening, idle, ctx)
                 else:
-                    target = decision.target if wants_heat else standby
+                    target = decision.target if wants_heat else idle
                     if forced_open or (wants_heat and decision.full_blast == DIRECTION_HEAT):
                         # As high as the valve goes.
                         target = FULL_BLAST_SETPOINT[DIRECTION_HEAT]
@@ -961,7 +969,7 @@ class Drivers:
             for d in decisions
             for valve in d.radiator_entities
             if valve_calling(state := hass.states.get(valve))
-            and not (d.frost_guarded and at_standby(state, standby))
+            and not (d.frost_guarded and at_standby(state, _idle(d, standby)))
         ]
         status.full_blast = any(d.full_blast == DIRECTION_HEAT for d in decisions)
         status.general = config.get("general", {})
@@ -970,7 +978,12 @@ class Drivers:
             not status.full_blast  # frost protection's emergency: all it has
         ) and (
             all(by_room[r].frost_wake for r in status.room_ids)
-            and all(at_standby(hass.states.get(v), standby) for v in status.valve_entities)
+            and all(
+                at_standby(hass.states.get(v), _idle(d, standby))
+                for d in decisions
+                for v in d.radiator_entities
+                if v in status.valve_entities
+            )
         )
         flow = boiler.get("demand_strategy") == BOILER_DEMAND_FLOW_SETPOINT
         if not (status.enabled and boiler.get("flow_entity" if flow else "climate_entity")):

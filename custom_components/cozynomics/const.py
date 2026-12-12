@@ -325,6 +325,14 @@ DEFAULT_GENERAL: dict = {
     # keeping up, goes full blast until it is back at frost_recovery above
     # the frost protection temperature (room_mode.py).
     "frost_emergency_below": 2.0,
+    # Frost protection in two stages (room_mode.frost_limit): for this many
+    # hours after a room goes to frost protection (Away, mostly), it is kept
+    # at `frost_first_temp`, so coming home soon finds the house only a bit
+    # cool; after that, the frost protection temperature itself. 0 hours
+    # goes straight to the frost protection temperature. Rooms can set
+    # their own hours.
+    "frost_first_temp": 12.0,
+    "frost_first_hours": 24.0,
     # With a house heat source other than auto, a room colder than this goes
     # back to auto (see coordinator.async_set_heat_source).
     "heat_source_floor": 16.0,

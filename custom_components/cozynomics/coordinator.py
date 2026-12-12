@@ -104,6 +104,7 @@ from .room_mode import (
     SCHEDULE_OFF_PRESETS,
     FrostWake,
     frost_flow_setpoint,
+    frost_limit,
     hvac_for_mode,
     mode_from_hvac,
     mode_options,
@@ -399,6 +400,9 @@ class CozyNomicsCoordinator:
         self._off_pending: set[str] = set()
         # Rooms in frost protection that turned on because they got too cold.
         self._frost_wakes: dict[str, FrostWake] = {}
+        # When each room in frost protection went to it, for its first,
+        # warmer stage (room_mode.frost_limit); kept across a restart.
+        self.frost_since: dict[str, datetime] = {}
 
     @property
     def config_data(self) -> dict[str, Any]:
@@ -874,6 +878,30 @@ class CozyNomicsCoordinator:
         value = boiler.get("valve_standby_temp")
         return float(value if value is not None else DEFAULT_BOILER["valve_standby_temp"])
 
+    def in_frost_protection(self, room_id: str) -> bool:
+        """In frost protection, or turned on by it for now."""
+        return room_id in self._frost_wakes or self.room_mode(room_id) == ROOM_MODE_FROST
+
+    def frost_limit(self, room_id: str, now: datetime | None = None) -> float:
+        """The temperature frost protection keeps the room at now: warmer
+        for its first hours, then the frost protection temperature."""
+        room = self._room(room_id) or {}
+        return frost_limit(
+            self.standby_setpoint,
+            room,
+            self._config.data.get("general", {}),
+            self.frost_since.get(room_id),
+            now or dt_util.utcnow(),
+        )
+
+    def room_standby(self, room_id: str) -> float:
+        """What a room's heating devices hold while it needs no heat: its
+        frost protection temperature now while in frost protection, the
+        house's standby otherwise."""
+        if self.in_frost_protection(room_id):
+            return self.frost_limit(room_id)
+        return self.standby_setpoint
+
     async def async_set_heat_source(self, source: str) -> None:
         """Which source may heat the house (select.py). AC only lowers the
         boiler's own thermostat, and gives it back afterwards."""
@@ -1018,7 +1046,7 @@ class CozyNomicsCoordinator:
         within `frost_join_margin` of that temperature turns on too, on its
         radiators only, so it doesn't fire the boiler on its own a little
         later; it goes back once it is warm enough or the others are done."""
-        limit = self.standby_setpoint
+        now = dt_util.utcnow()
         general = config.get("general", {})
         recovery = float(general.get("frost_recovery") or DEFAULT_GENERAL["frost_recovery"])
         join = general.get("frost_join_margin")
@@ -1043,9 +1071,16 @@ class CozyNomicsCoordinator:
         )
         for room in config.get("rooms", []):
             room_id = room["id"]
+            mode = self.room_mode(room_id)
+            if room.get("mode") != MODE_OFF and (
+                mode == ROOM_MODE_FROST or room_id in self._frost_wakes
+            ):
+                self.frost_since.setdefault(room_id, now)
+            else:
+                self.frost_since.pop(room_id, None)
             if room.get("mode") == MODE_OFF:
                 continue
-            mode = self.room_mode(room_id)
+            limit = self.frost_limit(room_id, now)
             current = _room_current(self._hass, room)
             if (wake := self._frost_wakes.get(room_id)) is not None:
                 if mode in OFF_ROOM_MODES or mode is None:
@@ -1717,6 +1752,8 @@ class CozyNomicsCoordinator:
                 room_mode=self.room_mode(room_id),
                 frost_wake=room_id in self._frost_wakes,
             )
+            if self.in_frost_protection(room_id):
+                decision.frost_limit = self.frost_limit(room_id)
             # CozyNomics keeps this room from freezing itself (_async_frost_guard,
             # or heating to a target above it), so a radiator valve's own
             # frost standby needn't fire the boiler.
@@ -1788,7 +1825,7 @@ class CozyNomicsCoordinator:
                 if thermostat is not None and thermostat.state == "off":
                     decision.mode = MODE_OFF
                     decision.note = (
-                        f"frost protection: it turns on below {self.standby_setpoint:g}°C"
+                        f"frost protection: it turns on below {self.frost_limit(room_id):g}°C"
                         if decision.room_mode == ROOM_MODE_FROST
                         else "the thermostat is off"
                     )

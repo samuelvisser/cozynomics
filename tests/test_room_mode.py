@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import json
+from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.cozynomics.const import (
@@ -16,6 +20,7 @@ from custom_components.cozynomics.const import (
     OPT_GENERAL,
     SUBENTRY_ROOM,
 )
+from custom_components.cozynomics.hand_memory import KEPT
 from custom_components.cozynomics.migration import CONFIG_ENTRY_VERSION
 from custom_components.cozynomics.room_mode import (
     ROOM_MODE_AUTO,
@@ -23,6 +28,7 @@ from custom_components.cozynomics.room_mode import (
     ROOM_MODE_FROST,
     ROOM_MODE_HEAT,
     ROOM_MODE_OFF,
+    frost_limit,
     hvac_for_mode,
     mode_from_hvac,
     mode_options,
@@ -525,3 +531,103 @@ async def test_an_alert_is_an_event_and_a_notification(hass: HomeAssistant) -> N
         "title": "Frost emergency: Room", "message": "cold",
     }]
     assert "x" in persistent_notification._async_get_or_create_notifications(hass)
+
+
+# -- Two stages: warmer at first, then the frost protection temperature -------------------
+
+
+def test_frost_limit_is_warmer_for_its_first_hours() -> None:
+    now = dt_util.utcnow()
+    general = {"frost_first_temp": 12.0, "frost_first_hours": 24.0}
+    assert frost_limit(5.0, {}, general, now - timedelta(hours=23), now) == 12.0
+    assert frost_limit(5.0, {}, general, now - timedelta(hours=25), now) == 5.0
+    assert frost_limit(5.0, {}, general, None, now) == 5.0
+    # The room's own hours win; 0 goes straight down.
+    assert frost_limit(5.0, {"frost_first_hours": 0}, general, now, now) == 5.0
+    assert frost_limit(5.0, {"frost_first_hours": 48}, general, now - timedelta(hours=30), now) == 12.0
+    # Never below the frost protection temperature itself.
+    assert frost_limit(14.0, {}, general, now, now) == 14.0
+    # Unset: 12 °C for 24 h.
+    assert frost_limit(5.0, {}, {}, now - timedelta(hours=1), now) == 12.0
+
+
+def _frost_boiler() -> dict[str, Any]:
+    return {**DEFAULT_BOILER, "valve_standby_temp": 5.0}
+
+
+def _valve_targets(services: Services) -> list[float]:
+    return [call["temperature"] for call in services.to("climate.set_temperature", VALVE)]
+
+
+async def test_frost_protection_holds_12_degrees_for_a_day_then_5(
+    hass: HomeAssistant, services: Services, freezer
+) -> None:
+    coordinator = await _coordinator(
+        hass, _room(radiator_entities=[VALVE], valve_control="thermostatic"), boiler=_frost_boiler()
+    )
+    _room_thermostat_off(hass)
+    _room_temp(hass, 15.0)
+    hass.states.async_set(
+        VALVE, "heat",
+        {"temperature": 5.0, "current_temperature": 15.0, "hvac_action": "idle",
+         "min_temp": 4, "max_temp": 35},
+    )
+    await _run(hass, coordinator)
+    assert coordinator.room_mode("room") == ROOM_MODE_FROST
+    assert coordinator.room_decisions["room"].frost_limit == 12.0
+    assert _valve_targets(services)[-1] == 12.0
+    assert "below 12°C" in coordinator.room_decisions["room"].note
+
+    hass.states.async_set(
+        VALVE, "heat",
+        {"temperature": 12.0, "current_temperature": 15.0, "hvac_action": "idle",
+         "min_temp": 4, "max_temp": 35},
+    )
+    freezer.tick(timedelta(hours=24, minutes=1))
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].frost_limit == 5.0
+    assert _valve_targets(services)[-1] == 5.0
+
+
+async def test_a_room_in_its_first_frost_day_turns_on_below_12(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_frost_boiler())
+    _room_thermostat_off(hass)
+    _room_temp(hass, 11.5)
+    _standby_valve(hass, 11.5, "idle")
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].frost_wake
+    targets = services.to("climate.set_temperature", PLAIN_THERMOSTAT)
+    assert targets and targets[-1]["temperature"] == 14.0  # 12 + the 2 °C recovery
+
+
+async def test_leaving_frost_protection_starts_the_first_stage_over(
+    hass: HomeAssistant, services: Services, freezer
+) -> None:
+    coordinator = await _coordinator(hass, _room(radiator_entities=[VALVE]), boiler=_frost_boiler())
+    _room_thermostat_off(hass)
+    _room_temp(hass, 15.0)
+    _standby_valve(hass, 15.0, "idle")
+    await _run(hass, coordinator)
+    freezer.tick(timedelta(hours=30))
+    await _run(hass, coordinator)
+    assert coordinator.frost_limit("room") == 5.0
+
+    hass.states.async_set(
+        PLAIN_THERMOSTAT, "heat", {"temperature": 20, "hvac_modes": ["off", "heat"], "min_temp": 7}
+    )
+    await _run(hass, coordinator)
+    assert "room" not in coordinator.frost_since
+    _room_thermostat_off(hass)
+    await _run(hass, coordinator)
+    assert coordinator.frost_limit("room") == 12.0
+
+
+def test_when_frost_protection_started_survives_a_restart() -> None:
+    since = dt_util.utcnow() - timedelta(hours=3)
+    before = SimpleNamespace(frost_since={"room": since})
+    after = SimpleNamespace(frost_since={})
+    kept = next(k for k in KEPT if k.key == "frost_since")
+    kept.load(after, json.loads(json.dumps(kept.dump(before))))
+    assert after.frost_since == {"room": since}

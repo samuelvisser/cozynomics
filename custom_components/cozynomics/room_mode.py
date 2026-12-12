@@ -20,6 +20,14 @@ on its radiators only, until it reaches `frost_recovery` above it or the
 others are done: one longer burn instead of a short one per room. A room
 that uses heat always shows on.
 
+Frost protection comes in two stages (`frost_limit`): for the first
+`frost_first_hours` (24 h) after a room goes to it, mostly through Away, the
+room is kept at `frost_first_temp` (12 °C), so coming home soon finds the
+house only a bit cool; after that it goes down to the frost protection
+temperature itself. A room's own `frost_first_hours` replaces the house's
+(0 for a room that is in frost protection every night, say). The radiator
+valves hold whichever applies, so it still holds if Home Assistant stops.
+
 Only cost counts for frost protection: no radiator base under the AC for
 comfort, and gas heat is cheaper than usual there, the boiler running on
 cooler water (`frost_flow_setpoint`, cost.cooler_water_gain). If a room
@@ -39,6 +47,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from typing import Any
 
 ROOM_MODE_OFF = "off"
@@ -107,6 +116,10 @@ def mode_options(hvac_modes: Iterable[str]) -> list[str]:
 
 # The frost flow temperature rises from its mild to its cold value as the
 # outside goes from the first to the second of these (°C).
+# Fallbacks for the general options of the same name (const.DEFAULT_GENERAL).
+FROST_FIRST_TEMP = 12.0
+FROST_FIRST_HOURS = 24.0
+
 FROST_FLOW_MILD_OUTSIDE = 0.0
 FROST_FLOW_COLD_OUTSIDE = -10.0
 
@@ -131,6 +144,34 @@ def frost_flow_setpoint(boiler: Mapping[str, Any], outside: float | None) -> flo
         value = mild + (cold - mild) * min(1.0, max(0.0, share))
     normal = boiler.get("flow_setpoint")
     return min(value, float(normal)) if normal is not None else value
+
+
+def frost_first_hours(room: Mapping[str, Any], general: Mapping[str, Any]) -> float:
+    """How long frost protection keeps the room at its first, warmer stage:
+    the room's own setting, else the house's."""
+    for value in (room.get("frost_first_hours"), general.get("frost_first_hours")):
+        if value is not None:
+            return max(0.0, float(value))
+    return FROST_FIRST_HOURS
+
+
+def frost_limit(
+    standby: float,
+    room: Mapping[str, Any],
+    general: Mapping[str, Any],
+    since: datetime | None,
+    now: datetime,
+) -> float:
+    """The temperature frost protection keeps the room at right now: the
+    first stage's `frost_first_temp` until `frost_first_hours` have passed
+    since the room went to frost protection (`since`), then `standby`, the
+    frost protection temperature. Never below `standby`."""
+    first = general.get("frost_first_temp")
+    first = FROST_FIRST_TEMP if first is None else float(first)
+    hours = frost_first_hours(room, general)
+    if since is None or hours <= 0 or first <= standby:
+        return standby
+    return first if now - since < timedelta(hours=hours) else standby
 
 
 @dataclass(slots=True)
