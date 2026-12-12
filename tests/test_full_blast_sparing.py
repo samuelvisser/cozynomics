@@ -8,7 +8,10 @@ from typing import Any
 import pytest
 from homeassistant.core import HomeAssistant
 
-from custom_components.cozynomics.const import BOILER_DEMAND_FLOW_SETPOINT, DEFAULT_BOILER
+from custom_components.cozynomics.const import (
+    BOILER_DEMAND_FLOW_SETPOINT,
+    DEFAULT_BOILER,
+)
 from custom_components.cozynomics.drivers import spared_opening
 from custom_components.cozynomics.night import hot_water_share
 
