@@ -288,6 +288,48 @@ async def test_full_blast_puts_the_fan_on_high_and_gives_it_back(hass: HomeAssis
     assert [c.data["fan_mode"] for c in fan_calls] == ["high", "auto"]
 
 
+async def test_after_full_blast_the_schedules_fan_beats_an_unchosen_level(
+    hass: HomeAssistant,
+) -> None:
+    """Ending full blast isn't a level change: the schedule's fan applies,
+    even with the room's level asking for another. A level a person picks
+    does beat the schedule."""
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.cozynomics.full_blast import FullBlast
+
+    await _setup(hass, level_ac_fan_mode_2="auto")
+    fan_calls = _mock(hass)
+    _ac(hass, fan="auto")
+    coordinator = hass.config_entries.async_entries("cozynomics")[0].runtime_data.coordinator
+    await _cycle(hass, coordinator)
+    await _pick(hass, "Quiet")
+    assert [c.data["fan_mode"] for c in fan_calls] == ["quiet"]
+    _ac(hass, fan="quiet")
+    await _cycle(hass, coordinator)
+
+    coordinator.full_blasts["bedroom"] = FullBlast("heat", dt_util.utcnow(), manual=True)
+    await _cycle(hass, coordinator)
+    _ac(hass, fan="high")
+    await _cycle(hass, coordinator)
+    del coordinator.full_blasts["bedroom"]
+    await _cycle(hass, coordinator)
+    assert [c.data["fan_mode"] for c in fan_calls] == ["quiet", "high", "quiet"]
+
+    _ac(hass, fan="quiet")
+    await _cycle(hass, coordinator)
+    # Picking the level the room is on anyway ends the change by hand:
+    # the schedule's fan stays.
+    await coordinator.async_set_auto_level("bedroom", 2)
+    await _cycle(hass, coordinator)
+    assert fan_calls[-1].data["fan_mode"] == "quiet"
+
+    coordinator.scheduled_levels["bedroom"] = 1
+    await coordinator.async_set_auto_level("bedroom", 2)  # a person picks 2 over the schedule's 1
+    await _cycle(hass, coordinator)
+    assert fan_calls[-1].data["fan_mode"] == "auto"
+
+
 # -- Night mode: a select on the AC's own device ---------------------------------
 
 NIGHT = "select.cozynomics_bedroom_scheduled_ac_night_mode"
