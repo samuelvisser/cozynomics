@@ -258,6 +258,7 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "valve_coast_minutes",
         "flow_setpoint",
         "night_flow_setpoint",
+        "full_blast_flow_setpoint",
         "frost_flow_setpoint",
         "frost_flow_setpoint_cold",
         "min_on_minutes",

@@ -236,6 +236,8 @@ BOILER_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_BOILER["flow_setpoint"]),
     Field("night_flow_setpoint", number(20, 90, 1, "°C"), section="demand", required=True,
           default=DEFAULT_BOILER["night_flow_setpoint"]),
+    Field("full_blast_flow_setpoint", number(20, 90, 1, "°C"), section="demand", required=True,
+          default=DEFAULT_BOILER["full_blast_flow_setpoint"]),
     Field("frost_flow_setpoint", number(20, 90, 1, "°C"), section="demand", required=True,
           default=DEFAULT_BOILER["frost_flow_setpoint"]),
     Field("frost_flow_setpoint_cold", number(20, 90, 1, "°C"), section="demand", required=True,

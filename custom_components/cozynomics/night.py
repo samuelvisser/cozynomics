@@ -54,9 +54,12 @@ def valve_settings(valves: dict[str, Any], *, night: bool) -> dict[str, Any]:
 
 
 def flow_setpoint(boiler: dict[str, Any], *, night: bool, full_blast: bool) -> float:
-    """The water temperature to ask for: the night one at night (cooler
-    radiators to sleep next to), the day one otherwise and on full blast."""
+    """The water temperature to ask for: the full blast one while any room
+    is on full blast (day or night), the night one at night (cooler
+    radiators to sleep next to), the day one otherwise."""
+    if full_blast:
+        return float(boiler.get("full_blast_flow_setpoint") or boiler["flow_setpoint"])
     cooler = boiler.get("night_flow_setpoint")
-    if cooler is not None and not full_blast and night:
+    if cooler is not None and night:
         return float(cooler)
     return float(boiler["flow_setpoint"])
