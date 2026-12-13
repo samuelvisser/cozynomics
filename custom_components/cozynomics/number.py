@@ -39,6 +39,7 @@ from .const import (
     VIRTUAL_THERMOSTAT_STEP,
 )
 from .coordinator import CozyNomicsCoordinator
+from .room_mode import SCHEDULE_RELEASE_PRESET
 from .schedule import EDGE_HIGH, EDGE_LOW, preset_default
 
 _EDGE_SUFFIX = {EDGE_LOW: "temperature", EDGE_HIGH: "cooling_temperature"}
@@ -106,10 +107,13 @@ class CozyNomicsScheduledTemperature(_RoomTemperatureNumber):
         )
 
     def _restored(self, value: float | None) -> None:
+        state = self._coordinator.schedule.room(self._room_id)
+        if state.preset == SCHEDULE_RELEASE_PRESET:
+            value = None  # the schedule had stopped scheduling the room
         super()._restored(value)
         if value is not None:
             # Known again, without moving the thermostat.
-            self._coordinator.schedule.room(self._room_id).targets.setdefault(self._edge, value)
+            state.targets.setdefault(self._edge, value)
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
@@ -118,9 +122,12 @@ class CozyNomicsScheduledTemperature(_RoomTemperatureNumber):
 
     @callback
     def _handle_cycle(self) -> None:
-        # A preset may have set it.
-        value = self._coordinator.schedule.room(self._room_id).targets.get(self._edge)
-        if value is not None and value != self._attr_native_value and self.hass is not None:
+        # A preset may have set it, or a "No schedule" slot cleared it.
+        state = self._coordinator.schedule.room(self._room_id)
+        value = state.targets.get(self._edge)
+        if value is None and state.preset != SCHEDULE_RELEASE_PRESET:
+            return
+        if value != self._attr_native_value and self.hass is not None:
             self._attr_native_value = value
             self.async_write_ha_state()
 

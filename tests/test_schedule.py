@@ -144,7 +144,7 @@ async def test_the_schedule_sets_the_room_unless_held_by_hand(hass: HomeAssistan
 async def test_a_preset_sets_its_temperatures(hass: HomeAssistant) -> None:
     await _setup(hass)
     assert hass.states.get(PRESET).attributes["options"] == [
-        "Comfort", "Eco", "Sleep", "Frost protection", "Off"
+        "Comfort", "Eco", "Sleep", "Frost protection", "Off", "No schedule"
     ]
     assert hass.states.get("number.cozynomics_bedroom_eco_temperature").state == "17.0"
 
@@ -203,6 +203,54 @@ async def test_a_room_switched_off_while_paused_stays_off(hass: HomeAssistant) -
     state = hass.states.get(THERMOSTAT)
     assert state.state == "heat"
     assert state.attributes["target_temp_low"] == 21
+
+
+async def _preset(hass: HomeAssistant, option: str) -> None:
+    await hass.services.async_call(
+        "select", "select_option", {"entity_id": PRESET, "option": option}, blocking=True
+    )
+    await hass.async_block_till_done()
+
+
+def test_no_schedule_forgets_what_the_schedule_asked() -> None:
+    holds = ScheduleHolds()
+    holds.scheduled("room", {EDGE_LOW: 19}, _at(0), WINDOW)
+    holds.manual_change("room", _at(1))
+    holds.unschedule("room", "No schedule")
+    assert holds.hold("room") is None
+    assert holds.release_all() == {}
+
+
+async def test_no_schedule_keeps_the_room_as_it_is(hass: HomeAssistant) -> None:
+    """A "No schedule" slot (the bedroom by day) leaves the room's mode and
+    target alone and stops scheduling it: the scheduled temperature goes
+    blank, and the room doesn't follow the earlier slot when a pause ends."""
+    entry = await _setup(hass)
+    holds = entry.runtime_data.coordinator.schedule
+    await _number(hass, SCHEDULED, 20.5)
+    holds.room("bedroom").last_change = None  # a new slot
+    await _preset(hass, "No schedule")
+    assert _range(hass)[0] == 20.5
+    assert hass.states.get(THERMOSTAT).state != "off"
+    assert hass.states.get(SCHEDULED).state == "unknown"
+    assert hass.states.get(PRESET).state == "No schedule"
+
+    # The next slot that sets something schedules the room again.
+    holds.room("bedroom").last_change = None
+    await _number(hass, SCHEDULED, 19.5)
+    assert _range(hass)[0] == 19.5
+    assert hass.states.get(PRESET).state == "unknown"
+    holds.room("bedroom").last_change = None
+    await _preset(hass, "No schedule")
+
+    # Someone switches the room off by day; Away comes and goes.
+    await hass.services.async_call(
+        "climate", "set_hvac_mode", {"entity_id": THERMOSTAT, "hvac_mode": "off"}, blocking=True
+    )
+    await hass.async_block_till_done()
+    await _switch(hass, True)
+    await _switch(hass, False)
+    assert hass.states.get(THERMOSTAT).state == "off"
 
 
 async def test_a_flag_pauses_schedules_and_keeps_them_paused(hass: HomeAssistant) -> None:
