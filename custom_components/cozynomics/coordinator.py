@@ -97,6 +97,7 @@ from .liveness import DATA_CHECK_INS, CheckIns, describe_silence
 from .roomtemp import quiet_sources, room_current, room_max_age, room_sources
 from .alerts import KIND_FROST_EMERGENCY, send_alert
 from .room_mode import (
+    DEFAULT_OFF_MODE,
     FROST_GUARDED_MODES,
     OFF_ROOM_MODES,
     ROOM_MODE_AUTO,
@@ -844,14 +845,26 @@ class CozyNomicsCoordinator:
         to that off mode."""
         self.overrides.clear()
         for room_id, targets in self.schedule.release_all().items():
-            if (room := self._room(room_id)) is not None and self.schedule.room(room_id).off is None:
+            if (room := self._room(room_id)) is not None and self._schedule_off_mode(room_id) is None:
                 self._frost_wakes.pop(room_id, None)
                 await self._async_apply_targets(room, targets)
                 await self._async_schedule_on(room)
         for room in self._config.data.get("rooms", []):
-            if (off := self.schedule.room(room["id"]).off) is not None:
+            if (off := self._schedule_off_mode(room["id"])) is not None:
                 await self._async_schedule_off(room, off)
         await self.async_run_once()
+
+    def _schedule_off_mode(self, room_id: str) -> str | None:
+        """The off mode the room's schedule asks for now: one picked during
+        a pause, or the latest slot's when that was an off mode (picked
+        before the pause, or before a restart); None while it asks for
+        temperatures."""
+        state = self.schedule.room(room_id)
+        if state.off is not None:
+            return state.off
+        if state.scheduled_off:
+            return SCHEDULE_OFF_PRESETS.get(state.preset or "", DEFAULT_OFF_MODE)
+        return None
 
     @property
     def thermostat_lowered(self) -> bool:

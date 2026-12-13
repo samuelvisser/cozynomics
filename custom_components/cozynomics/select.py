@@ -98,7 +98,11 @@ class CozyNomicsScheduledPreset(SelectEntity, RestoreEntity):
             if last.state == SCHEDULE_RELEASE_PRESET:
                 self._coordinator.schedule.unschedule(self._room_id, last.state)
             else:
-                self._coordinator.schedule.room(self._room_id).preset = last.state
+                state = self._coordinator.schedule.room(self._room_id)
+                state.preset = last.state
+                # The latest slot switched the room off: known again, without
+                # touching the room, so resuming from a pause keeps it off.
+                state.scheduled_off = last.state in SCHEDULE_OFF_PRESETS
         self._coordinator.add_listener(self._handle_cycle)
         self.async_on_remove(lambda: self._coordinator.remove_listener(self._handle_cycle))
 

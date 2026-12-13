@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 
 from homeassistant.config_entries import ConfigSubentryData
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, State
 from homeassistant.exceptions import ServiceValidationError
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from pytest_homeassistant_custom_component.common import MockConfigEntry, mock_restore_cache
 
 from custom_components.cozynomics.const import (
     DEFAULT_BOILER,
@@ -248,6 +248,37 @@ async def test_no_schedule_keeps_the_room_as_it_is(hass: HomeAssistant) -> None:
         "climate", "set_hvac_mode", {"entity_id": THERMOSTAT, "hvac_mode": "off"}, blocking=True
     )
     await hass.async_block_till_done()
+    await _switch(hass, True)
+    await _switch(hass, False)
+    assert hass.states.get(THERMOSTAT).state == "off"
+
+
+async def test_a_room_switched_off_by_the_schedule_before_a_pause_stays_off(
+    hass: HomeAssistant,
+) -> None:
+    """The schedule's latest slot is an off mode, picked before the pause
+    began: when the pause ends the room stays off, rather than taking the
+    temperature of the slot before it."""
+    entry = await _setup(hass)
+    await _heat(hass)
+    await _number(hass, SCHEDULED, 20)
+    entry.runtime_data.coordinator.schedule.room("bedroom").last_change = None  # a new slot
+    await _preset(hass, "Frost protection")
+    assert hass.states.get(THERMOSTAT).state == "off"
+
+    await _switch(hass, True)
+    await _switch(hass, False)
+    assert hass.states.get(THERMOSTAT).state == "off"
+    assert hass.states.get("select.cozynomics_bedroom_room_mode").state == "frost_protection"
+
+
+async def test_an_off_slot_is_remembered_across_a_restart(hass: HomeAssistant) -> None:
+    """After a restart the scheduled preset is restored; an off one still
+    keeps the room off when a pause ends."""
+    mock_restore_cache(hass, [State(PRESET, "Frost protection"), State(SCHEDULED, "20.0")])
+    entry = await _setup(hass)
+    assert entry.runtime_data.coordinator.schedule.room("bedroom").scheduled_off
+
     await _switch(hass, True)
     await _switch(hass, False)
     assert hass.states.get(THERMOSTAT).state == "off"
