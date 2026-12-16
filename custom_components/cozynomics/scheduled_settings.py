@@ -249,6 +249,11 @@ class ScheduledSettings:
         """Whether a change by hand holds the schedule's value back."""
         return (room_id, key) in self._holds
 
+    def overriding(self, room_id: str, key: str) -> str | None:
+        """The value CozyNomics itself wants for now (a level's, or full
+        blast's), above the schedule's; None when the schedule decides."""
+        return self._overrides.get((room_id, key))
+
     def restore(self, room_id: str, key: str, value: str) -> None:
         """The value from before a restart. The devices got it then (or a
         person has changed them since), so nothing is pending."""

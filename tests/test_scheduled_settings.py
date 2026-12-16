@@ -494,3 +494,35 @@ async def test_night_mode_set_by_hand_comes_back_after_full_blast(
     await coordinator.async_run_once()
     await hass.async_block_till_done()
     assert select_calls[-1].data["option"] == "Level 1"
+
+
+async def test_the_select_shows_when_a_level_holds_the_setting(hass: HomeAssistant) -> None:
+    """Automations can see that full blast (or a level) sets night mode now."""
+    from homeassistant.util import dt as dt_util
+
+    from custom_components.cozynomics.full_blast import FullBlast
+
+    _register_ac_with_night_mode(hass)
+    await _setup(hass)
+    async_mock_service(hass, "select", "select_option")
+    _mock(hass)
+    _ac(hass)
+    _night(hass, "Level 2")
+    coordinator = hass.config_entries.async_entries("cozynomics")[0].runtime_data.coordinator
+    await coordinator.async_run_once()
+    await hass.async_block_till_done()
+    attributes = hass.states.get(NIGHT).attributes
+    assert attributes["held_by_level"] is False
+    assert attributes["level_value"] is None
+
+    coordinator.full_blasts["bedroom"] = FullBlast("heat", dt_util.utcnow())
+    await coordinator.async_run_once()
+    await hass.async_block_till_done()
+    attributes = hass.states.get(NIGHT).attributes
+    assert attributes["held_by_level"] is True
+    assert attributes["level_value"] == "off"
+
+    del coordinator.full_blasts["bedroom"]
+    await coordinator.async_run_once()
+    await hass.async_block_till_done()
+    assert hass.states.get(NIGHT).attributes["held_by_level"] is False

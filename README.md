@@ -663,6 +663,13 @@ had: the schedule's, or the one a person (or an automation) had set. Switching
 night mode on by hand during full blast is fine: it stays on, full blast
 carries on, and that choice is what remains afterwards.
 
+While a level or full blast sets the AC fan or night mode, the room's
+scheduled setting select (`select.cozynomics_<room>_scheduled_ac_night_mode`,
+`..._scheduled_ac_fan_mode`) shows `held_by_level: true` and the value in
+`level_value`. Your own automations that set the same thing (night mode by
+time of day, or when the bedroom is dark) can check it and leave the room
+alone meanwhile, and act again when it goes back to false.
+
 **Full blast** (`switch.cozynomics_<room>_full_blast`): everything the room
 has, as with a setpoint past the limits (below), until the room is within
 1 °C of its setpoint or past the Full blast "until" temperature (21 °C

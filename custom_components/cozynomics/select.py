@@ -317,6 +317,7 @@ class CozyNomicsScheduledSetting(SelectEntity, RestoreEntity):
         self._devices: list[str] = []
         self._pending: set[str] = set()
         self._held = False
+        self._level: str | None = None
         self.update(room, write_state=False)
 
     def update(self, room: dict, *_: object, write_state: bool = True) -> None:
@@ -347,22 +348,32 @@ class CozyNomicsScheduledSetting(SelectEntity, RestoreEntity):
             offered.append(current)
         pending = self._coordinator.scheduled_settings.pending(self._room_id, self._setting.key)
         held = self._coordinator.scheduled_settings.held(self._room_id, self._setting.key)
-        shown = (self._attr_options, self._attr_current_option, self._pending, self._held)
-        if force or (offered, current, pending, held) != shown:
+        level = self._coordinator.scheduled_settings.overriding(self._room_id, self._setting.key)
+        shown = (
+            self._attr_options, self._attr_current_option, self._pending, self._held, self._level
+        )
+        if force or (offered, current, pending, held, level) != shown:
             self._attr_options = offered
             self._attr_current_option = current
             self._pending = pending
             self._held = held
+            self._level = level
             self.async_write_ha_state()
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         """Devices that still have to get the scheduled value (offline, or
         off for a setting that is only sent while running), and whether a
-        change by hand holds the schedule back (scheduled_settings.py)."""
+        change by hand holds the schedule back (scheduled_settings.py).
+        `held_by_level` is true while the room's level or full blast sets
+        it instead (auto_level.py), with `level_value` what it asks for:
+        automations that also set it (a night mode by time or darkness)
+        can leave the room alone meanwhile."""
         return {
             "waiting_for": sorted(self._pending),
             "held_by_hand": self._held,
+            "held_by_level": self._level is not None,
+            "level_value": self._level,
         }
 
     async def async_select_option(self, option: str) -> None:
