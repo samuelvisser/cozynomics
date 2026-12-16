@@ -8,6 +8,9 @@ A schedule slot can pick a preset here, or set a custom temperature there.
 
 Two more options switch the room off from a schedule: Frost protection and
 Off (room_mode.py). A scheduled temperature or preset later turns it back on.
+The last, No schedule, stops scheduling the room from that slot on: it keeps
+its mode and target, as if it had no schedule, until the next slot that sets
+something.
 
 Room mode: `select.cozynomics_<room>_room_mode` (off, heat, cool, auto,
 frost protection; room_mode.py), for rooms with a climate thermostat.
@@ -39,7 +42,12 @@ from .auto_level import OPTIONS, from_option, has_levels
 from .auto_level import level as auto_level
 from .const import DOMAIN, HEAT_SOURCE_AUTO, HEAT_SOURCES, NAME
 from .coordinator import CozyNomicsCoordinator
-from .room_mode import OFF_ROOM_MODES, ROOM_MODE_OPTIONS, SCHEDULE_OFF_PRESETS
+from .room_mode import (
+    OFF_ROOM_MODES,
+    ROOM_MODE_OPTIONS,
+    SCHEDULE_OFF_PRESETS,
+    SCHEDULE_RELEASE_PRESET,
+)
 from .scheduled_settings import SETTINGS, ScheduledSetting, options, room_settings
 
 ATTR_RESTORE_SETPOINT = "restore_setpoint"
@@ -48,8 +56,10 @@ _SETTING = "setting:"
 
 
 def _schedule_options(presets: list[str]) -> list[str]:
-    """The presets, then the ways a schedule can switch the room off."""
-    return [*presets, *(name for name in SCHEDULE_OFF_PRESETS if name not in presets)]
+    """The presets, then the ways a schedule can switch the room off, then
+    the one that stops scheduling it."""
+    extra = [*SCHEDULE_OFF_PRESETS, SCHEDULE_RELEASE_PRESET]
+    return [*presets, *(name for name in extra if name not in presets)]
 
 
 class CozyNomicsScheduledPreset(SelectEntity, RestoreEntity):
@@ -85,11 +95,14 @@ class CozyNomicsScheduledPreset(SelectEntity, RestoreEntity):
         last = await self.async_get_last_state()
         if last is not None and last.state in self._attr_options:
             self._attr_current_option = last.state
-            state = self._coordinator.schedule.room(self._room_id)
-            state.preset = last.state
-            # The latest slot switched the room off: known again, without
-            # touching the room, so resuming from a pause keeps it off.
-            state.scheduled_off = last.state in SCHEDULE_OFF_PRESETS
+            if last.state == SCHEDULE_RELEASE_PRESET:
+                self._coordinator.schedule.unschedule(self._room_id, last.state)
+            else:
+                state = self._coordinator.schedule.room(self._room_id)
+                state.preset = last.state
+                # The latest slot switched the room off: known again, without
+                # touching the room, so resuming from a pause keeps it off.
+                state.scheduled_off = last.state in SCHEDULE_OFF_PRESETS
         self._coordinator.add_listener(self._handle_cycle)
         self.async_on_remove(lambda: self._coordinator.remove_listener(self._handle_cycle))
 

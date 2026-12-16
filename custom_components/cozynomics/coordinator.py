@@ -104,6 +104,7 @@ from .room_mode import (
     ROOM_MODE_FROST,
     ROOM_MODE_HEAT,
     SCHEDULE_OFF_PRESETS,
+    SCHEDULE_RELEASE_PRESET,
     FrostWake,
     frost_flow_setpoint,
     frost_limit,
@@ -1338,7 +1339,13 @@ class CozyNomicsCoordinator:
 
     async def async_scheduled_preset(self, room_id: str, preset: str) -> None:
         """A schedule picked one of the room's presets (select.py), or one
-        that switches it off (room_mode.SCHEDULE_OFF_PRESETS)."""
+        that switches it off (room_mode.SCHEDULE_OFF_PRESETS), or "No
+        schedule", which stops scheduling it until the next slot that sets
+        something (schedule.ScheduleHolds.unschedule)."""
+        if preset == SCHEDULE_RELEASE_PRESET:
+            self.schedule.unschedule(room_id, preset)
+            await self.async_run_once()
+            return
         if (off_mode := SCHEDULE_OFF_PRESETS.get(preset)) is not None:
             await self._async_scheduled_off(room_id, off_mode, preset)
             return
@@ -1434,7 +1441,7 @@ class CozyNomicsCoordinator:
     def _preset_heat_target(self, room_id: str, preset: str) -> float | None:
         """The heating target a preset gives a room; None for one that
         switches it off."""
-        if preset in SCHEDULE_OFF_PRESETS:
+        if preset in SCHEDULE_OFF_PRESETS or preset == SCHEDULE_RELEASE_PRESET:
             return None
         return self.presets.targets(room_id, preset).get(EDGE_LOW)
 

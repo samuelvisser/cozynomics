@@ -15,7 +15,9 @@ before a schedule change (within the override window, 2 hours by default,
 per room in its settings) also holds through that next block and ends at
 the change after it. Pausing schedules (schedule_pause.py) holds every
 schedule back: the latest scheduled target of each room applies when the
-pause ends.
+pause ends. A "No schedule" slot (room_mode.SCHEDULE_RELEASE_PRESET) stops
+scheduling a room until its next scheduled value: it keeps what it has, and a
+pause ending leaves it alone.
 
 Several values written at one schedule change (heating and cooling) count as
 one change: arrivals within `SAME_CHANGE` of each other share one decision.
@@ -193,6 +195,18 @@ class ScheduleHolds:
             state.hold = None
             state.last_applied = True
         return state.last_applied
+
+    def unschedule(self, room_id: str, preset: str) -> None:
+        """The schedule stopped scheduling the room (a "No schedule" slot):
+        it keeps its mode and target, and nothing scheduled is waiting for
+        it, so a pause ending leaves it as it is."""
+        state = self.room(room_id)
+        state.targets.clear()
+        state.hold = None
+        state.preset = preset
+        state.off = None
+        state.scheduled_off = False
+        state.resume = None
 
     def release_all(self) -> dict[str, dict[str, float]]:
         """Every change by hand ends (a pause ended): what each room's schedule

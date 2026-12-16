@@ -71,6 +71,12 @@ SCHEDULE_OFF_PRESETS: dict[str, str] = {
     "Off": ROOM_MODE_OFF,
 }
 
+# The option a schedule picks to stop scheduling the room from that slot on
+# (select.py): the room keeps its mode and target, and is treated as having
+# no schedule (resuming after a pause leaves it alone) until the next
+# scheduled temperature or preset.
+SCHEDULE_RELEASE_PRESET = "No schedule"
+
 # Thermostat (hvac) modes per room mode, best first; auto is heat_cool on a
 # thermostat with a heating and a cooling setpoint.
 _HVAC_FOR_MODE: dict[str, tuple[str, ...]] = {
