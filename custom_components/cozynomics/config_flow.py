@@ -25,7 +25,7 @@ from homeassistant.data_entry_flow import section
 from homeassistant.helpers import selector
 from homeassistant.util import slugify
 
-from .auto_level import LEVEL_OPTIONS
+from .auto_level import LEVEL_SETTINGS, STEPS, level_option
 from . import discovery, roomtemp
 from .channels import CHANNELS
 from .config_model import room_id_for
@@ -60,9 +60,9 @@ from .const import (
 )
 from .flags import FLAG_DOMAINS
 from .flow_fields import (
-    AC_FAN_CHOICE,
     AREAS,
     DATE,
+    LEVEL_SETTING_CHOICES,
     POWER_SENSOR,
     TEMPERATURE_SENSOR,
     TEXT,
@@ -167,8 +167,15 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["full_blast_device_until"]),
     Field("schedule_pause_entities", entity(FLAG_DOMAINS, multiple=True), section="defaults"),
     *(
-        Field(key, AC_FAN_CHOICE, section="defaults", required=True, default=DEFAULT_GENERAL[key])
-        for key in LEVEL_OPTIONS
+        Field(
+            level_option(key, step),
+            LEVEL_SETTING_CHOICES[key],
+            section="defaults",
+            required=True,
+            default=DEFAULT_GENERAL[level_option(key, step)],
+        )
+        for key in LEVEL_SETTINGS
+        for step in STEPS
     ),
     Field("default_window_open_delay", number(0, 3600, 5, "s"), section="windows",
           default=DEFAULT_GENERAL["default_window_open_delay"]),

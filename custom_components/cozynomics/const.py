@@ -345,6 +345,12 @@ DEFAULT_GENERAL: dict = {
     "level_ac_fan_mode_3": "none",
     # And the AC fan while a room is on full blast (full_blast.py).
     "level_ac_fan_mode_full_blast": "high",
+    # The AC's night mode per level, and on full blast: off, so the unit can
+    # run flat out; it gets the schedule's (or its own) back afterwards.
+    "level_ac_night_mode_1": "none",
+    "level_ac_night_mode_2": "none",
+    "level_ac_night_mode_3": "none",
+    "level_ac_night_mode_full_blast": "off",
     # On/off entities that pause every schedule while on (schedule_pause.py).
     "schedule_pause_entities": [],
     # The house's night (night.py): on while it is night, such as a

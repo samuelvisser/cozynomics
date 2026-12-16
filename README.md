@@ -655,6 +655,14 @@ had before. A fan you change by hand stays until the level changes. Pick
 (**AC fan on full blast**, High by default): a room on full blast, however it
 started, runs its ACs' fan at that, and gets its level's fan back afterwards.
 
+The AC's night mode works the same way (**AC night mode at level 1/2/3**,
+**AC night mode on full blast**), for ACs with a night mode select. The
+levels leave it alone by default; full blast switches it **Off**, so the AC
+can run flat out. When full blast ends, the AC gets back the night mode it
+had: the schedule's, or the one a person (or an automation) had set. Switching
+night mode on by hand during full blast is fine: it stays on, full blast
+carries on, and that choice is what remains afterwards.
+
 **Full blast** (`switch.cozynomics_<room>_full_blast`): everything the room
 has, as with a setpoint past the limits (below), until the room is within
 1 °C of its setpoint or past the Full blast "until" temperature (21 °C

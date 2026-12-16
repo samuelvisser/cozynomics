@@ -72,7 +72,11 @@
               "level_ac_fan_mode_1": "AC fan at level 1 (gentle)",
               "level_ac_fan_mode_2": "AC fan at level 2 (normal)",
               "level_ac_fan_mode_3": "AC fan at level 3 (strong)",
-              "level_ac_fan_mode_full_blast": "AC fan on full blast"
+              "level_ac_fan_mode_full_blast": "AC fan on full blast",
+              "level_ac_night_mode_1": "AC night mode at level 1 (gentle)",
+              "level_ac_night_mode_2": "AC night mode at level 2 (normal)",
+              "level_ac_night_mode_3": "AC night mode at level 3 (strong)",
+              "level_ac_night_mode_full_blast": "AC night mode on full blast"
             },
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
@@ -99,7 +103,11 @@
               "level_ac_fan_mode_1": "The fan a room's ACs get while the room is on level 1. Above the schedule's fan; once the level ends, the AC gets the schedule's fan again (or the one it had). A fan changed by hand stays until the level changes. Leave alone: the schedule decides. You can type a fan mode your AC calls differently.",
               "level_ac_fan_mode_2": "The same for level 2. Leave alone: the schedule decides.",
               "level_ac_fan_mode_3": "The same for level 3. Leave alone: the schedule decides.",
-              "level_ac_fan_mode_full_blast": "The fan a room's ACs get while the room is on full blast; once it ends, the AC gets its level's fan (or the schedule's, or the one it had). Leave alone: the level decides."
+              "level_ac_fan_mode_full_blast": "The fan a room's ACs get while the room is on full blast; once it ends, the AC gets its level's fan (or the schedule's, or the one it had). Leave alone: the level decides.",
+              "level_ac_night_mode_1": "The night mode (low noise) a room's ACs get while the room is on level 1, for ACs that have one. Above the schedule's night mode; once the level ends, the AC gets the schedule's again (or the one it had). Leave alone: the schedule decides. You can type a value your AC calls differently.",
+              "level_ac_night_mode_2": "The same for level 2. Leave alone: the schedule decides.",
+              "level_ac_night_mode_3": "The same for level 3. Leave alone: the schedule decides.",
+              "level_ac_night_mode_full_blast": "The night mode a room's ACs get while the room is on full blast. Off lets the AC run flat out. Once full blast ends, the AC gets back the night mode it had: the schedule's, or the one a person had set. Switching night mode on by hand during full blast is fine and doesn't end full blast. Leave alone: the level decides."
             }
           },
           "night": {
@@ -274,7 +282,11 @@
               "level_ac_fan_mode_1": "AC fan at level 1 (gentle)",
               "level_ac_fan_mode_2": "AC fan at level 2 (normal)",
               "level_ac_fan_mode_3": "AC fan at level 3 (strong)",
-              "level_ac_fan_mode_full_blast": "AC fan on full blast"
+              "level_ac_fan_mode_full_blast": "AC fan on full blast",
+              "level_ac_night_mode_1": "AC night mode at level 1 (gentle)",
+              "level_ac_night_mode_2": "AC night mode at level 2 (normal)",
+              "level_ac_night_mode_3": "AC night mode at level 3 (strong)",
+              "level_ac_night_mode_full_blast": "AC night mode on full blast"
             },
             "data_description": {
               "default_comfort_band": "How far a room may drift from its target before heating or cooling starts.",
@@ -301,7 +313,11 @@
               "level_ac_fan_mode_1": "The fan a room's ACs get while the room is on level 1. Above the schedule's fan; once the level ends, the AC gets the schedule's fan again (or the one it had). A fan changed by hand stays until the level changes. Leave alone: the schedule decides. You can type a fan mode your AC calls differently.",
               "level_ac_fan_mode_2": "The same for level 2. Leave alone: the schedule decides.",
               "level_ac_fan_mode_3": "The same for level 3. Leave alone: the schedule decides.",
-              "level_ac_fan_mode_full_blast": "The fan a room's ACs get while the room is on full blast; once it ends, the AC gets its level's fan (or the schedule's, or the one it had). Leave alone: the level decides."
+              "level_ac_fan_mode_full_blast": "The fan a room's ACs get while the room is on full blast; once it ends, the AC gets its level's fan (or the schedule's, or the one it had). Leave alone: the level decides.",
+              "level_ac_night_mode_1": "The night mode (low noise) a room's ACs get while the room is on level 1, for ACs that have one. Above the schedule's night mode; once the level ends, the AC gets the schedule's again (or the one it had). Leave alone: the schedule decides. You can type a value your AC calls differently.",
+              "level_ac_night_mode_2": "The same for level 2. Leave alone: the schedule decides.",
+              "level_ac_night_mode_3": "The same for level 3. Leave alone: the schedule decides.",
+              "level_ac_night_mode_full_blast": "The night mode a room's ACs get while the room is on full blast. Off lets the AC run flat out. Once full blast ends, the AC gets back the night mode it had: the schedule's, or the one a person had set. Switching night mode on by hand during full blast is fine and doesn't end full blast. Leave alone: the level decides."
             }
           },
           "night": {
@@ -755,6 +771,14 @@
         "gfs_seamless": "GFS (NOAA, USA)",
         "meteofrance_seamless": "Météo-France",
         "ukmo_seamless": "UK Met Office"
+      }
+    },
+    "ac_night_choice": {
+      "options": {
+        "none": "Leave alone",
+        "off": "Off",
+        "level 1": "Level 1",
+        "level 2": "Level 2"
       }
     },
     "ac_fan_choice": {
