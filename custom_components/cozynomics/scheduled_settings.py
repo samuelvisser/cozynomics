@@ -230,8 +230,14 @@ class ScheduledSettings:
         # of an auto level), above the schedule's.
         self._overrides: dict[tuple[str, str], str] = {}
         # (room, key, device) -> what it had when an override began, given
-        # back when it ends if the schedule never set a value.
+        # back when it ends if the schedule never set a value, or if a
+        # person had chosen it (`_by_hand`). A person's change during the
+        # override takes its place.
         self._before: dict[tuple[str, str, str], str | None] = {}
+        # (room, key) whose value before (or during) an override was a
+        # person's choice: when the override ends, that comes back rather
+        # than the schedule's.
+        self._by_hand: set[tuple[str, str]] = set()
         # Whether each device ran at the last look, to catch it starting.
         self._running: dict[str, bool] = {}
 
@@ -242,6 +248,11 @@ class ScheduledSettings:
     def held(self, room_id: str, key: str) -> bool:
         """Whether a change by hand holds the schedule's value back."""
         return (room_id, key) in self._holds
+
+    def overriding(self, room_id: str, key: str) -> str | None:
+        """The value CozyNomics itself wants for now (a level's, or full
+        blast's), above the schedule's; None when the schedule decides."""
+        return self._overrides.get((room_id, key))
 
     def restore(self, room_id: str, key: str, value: str) -> None:
         """The value from before a restart. The devices got it then (or a
@@ -266,6 +277,7 @@ class ScheduledSettings:
             self._values[room_key] = _Scheduled(value)
             return False
         self._holds.pop(room_key, None)
+        self._by_hand.discard(room_key)
         if room_key in self._overrides:
             # Kept for when the override ends.
             self._values[room_key] = _Scheduled(value)
@@ -296,6 +308,8 @@ class ScheduledSettings:
         if room_key not in self._overrides:
             for entity_id in devices:
                 self._before[(*room_key, entity_id)] = setting.current(hass, entity_id)
+            if room_key in self._holds:
+                self._by_hand.add(room_key)
         if value is None:
             self._overrides.pop(room_key, None)
         else:
@@ -307,10 +321,13 @@ class ScheduledSettings:
         """What a device of the room should get now."""
         if (value := self._overrides.get((room_id, key))) is not None:
             return value
+        before = self._before.get((room_id, key, entity_id))
+        if (room_id, key) in self._by_hand and before is not None:
+            return before
         scheduled = self._values.get((room_id, key))
         if scheduled is not None and scheduled.value is not None:
             return scheduled.value
-        return self._before.get((room_id, key, entity_id))
+        return before
 
     def pending(self, room_id: str, key: str) -> set[str]:
         scheduled = self._values.get((room_id, key))
@@ -325,6 +342,7 @@ class ScheduledSettings:
             del self._overrides[room_key]
         for before_key in [k for k in self._before if k[0] not in room_ids or k[1] not in SETTINGS]:
             del self._before[before_key]
+        self._by_hand = {k for k in self._by_hand if k[0] in room_ids and k[1] in SETTINGS}
         for seen_key in [k for k in self._seen if k[0] not in room_ids or k[1] not in SETTINGS]:
             del self._seen[seen_key]
 
@@ -356,11 +374,17 @@ class ScheduledSettings:
                         and seen.value is not None
                         and not _same(value, seen.value)
                     ):
-                        self._changed_by_hand(room["id"], setting.key, entity_id, now)
+                        self._changed_by_hand(room["id"], setting.key, entity_id, value, now)
                     self._seen[seen_key] = _Seen(value, running)
 
-    def _changed_by_hand(self, room_id: str, key: str, entity_id: str, now: datetime) -> None:
+    def _changed_by_hand(
+        self, room_id: str, key: str, entity_id: str, value: str, now: datetime
+    ) -> None:
         self._holds[(room_id, key)] = ManualHold(since=now)
+        if (room_id, key) in self._overrides:
+            # Theirs for now, and what comes back once the override ends.
+            self._before[(room_id, key, entity_id)] = value
+            self._by_hand.add((room_id, key))
         if (scheduled := self._values.get((room_id, key))) is not None:
             scheduled.pending.discard(entity_id)  # their choice, not the schedule's
 
@@ -403,6 +427,8 @@ class ScheduledSettings:
                 scheduled.pending.discard(entity_id)
                 if (room_id, key) not in self._overrides:
                     self._before.pop((room_id, key, entity_id), None)
+            if not scheduled.pending and (room_id, key) not in self._overrides:
+                self._by_hand.discard((room_id, key))
         devices = {
             device
             for room in rooms.values()

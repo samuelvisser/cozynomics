@@ -18,10 +18,11 @@ are gentle by nature, so the boiler and valves always run as normal.
   more than `STRONG_HEATERS_BEHIND` behind.
 
 A level can also set some of the room's settings (`LEVEL_SETTINGS`, general
-options): by default level 1 puts the AC fan on Quiet, and full blast on
-High. That goes above the
-schedule's fan (scheduled_settings.py); once the level ends the AC gets the
-schedule's fan again, or the one it had before.
+options): by default level 1 puts the AC fan on Quiet, and full blast puts
+it on High and switches the AC's night mode off. That goes above the
+schedule's setting (scheduled_settings.py); once the level ends the AC gets
+the schedule's setting again, or the one it had before (its own, when a
+person had set it).
 
 A schedule slot can set the level (`select.cozynomics_<room>_scheduled_auto_level`);
 until one does, a room is on 2. A level set by hand is temporary: like a
@@ -102,10 +103,11 @@ def from_option(option: str) -> AutoLevel:
 # Room settings (scheduled_settings.py) a level can ask for, and the general
 # option naming the value per step: the AC fan at level 1 is
 # `level_ac_fan_mode_1`. "none" (or empty) leaves the setting to the schedule.
-LEVEL_SETTINGS: tuple[str, ...] = ("ac_fan_mode",)
+LEVEL_SETTINGS: tuple[str, ...] = ("ac_fan_mode", "ac_night_mode")
 LEAVE_ALONE = "none"
 # Full blast (full_blast.py), the step past 3, asks for its own settings
-# too: `level_ac_fan_mode_full_blast`, the AC fan at its highest by default.
+# too: `level_ac_fan_mode_full_blast`, the AC fan at its highest by default,
+# and `level_ac_night_mode_full_blast`, the AC's night mode off.
 FULL_BLAST_STEP = "full_blast"
 # Every step with settings of its own: the levels, then full blast.
 STEPS: tuple[int | str, ...] = (*LEVELS, FULL_BLAST_STEP)
