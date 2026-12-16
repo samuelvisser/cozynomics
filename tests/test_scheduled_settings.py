@@ -9,7 +9,7 @@ from pytest_homeassistant_custom_component.common import async_mock_service
 
 from custom_components.cozynomics.scheduled_settings import SETTINGS, display, match
 
-from .test_schedule import AC, SCHEDULED, _number, _setup
+from .test_schedule import AC, SCHEDULED, THERMOSTAT, _number, _setup
 
 FAN = "select.cozynomics_bedroom_scheduled_ac_fan_mode"
 FAN_MODES = ["auto", "low", "medium", "high", "middle", "quiet"]
@@ -270,6 +270,7 @@ async def test_full_blast_puts_the_fan_on_high_and_gives_it_back(hass: HomeAssis
     from homeassistant.util import dt as dt_util
 
     await _setup(hass)
+    await _room_on(hass)  # full blast needs the room on
     fan_calls = _mock(hass)
     _ac(hass, fan="auto")
     coordinator = hass.config_entries.async_entries("cozynomics")[0].runtime_data.coordinator
@@ -299,6 +300,7 @@ async def test_after_full_blast_the_schedules_fan_beats_an_unchosen_level(
     from custom_components.cozynomics.full_blast import FullBlast
 
     await _setup(hass, level_ac_fan_mode_2="auto")
+    await _room_on(hass)  # full blast needs the room on
     fan_calls = _mock(hass)
     _ac(hass, fan="auto")
     coordinator = hass.config_entries.async_entries("cozynomics")[0].runtime_data.coordinator
@@ -308,7 +310,7 @@ async def test_after_full_blast_the_schedules_fan_beats_an_unchosen_level(
     _ac(hass, fan="quiet")
     await _cycle(hass, coordinator)
 
-    coordinator.full_blasts["bedroom"] = FullBlast("heat", dt_util.utcnow(), manual=True)
+    coordinator.full_blasts["bedroom"] = FullBlast("heat", dt_util.utcnow())
     await _cycle(hass, coordinator)
     _ac(hass, fan="high")
     await _cycle(hass, coordinator)
@@ -328,6 +330,13 @@ async def test_after_full_blast_the_schedules_fan_beats_an_unchosen_level(
     await coordinator.async_set_auto_level("bedroom", 2)  # a person picks 2 over the schedule's 1
     await _cycle(hass, coordinator)
     assert fan_calls[-1].data["fan_mode"] == "auto"
+
+
+async def _room_on(hass: HomeAssistant) -> None:
+    await hass.services.async_call(
+        "climate", "set_hvac_mode", {"entity_id": THERMOSTAT, "hvac_mode": "heat"}, blocking=True
+    )
+    await hass.async_block_till_done()
 
 
 # -- Night mode: a select on the AC's own device ---------------------------------
@@ -409,6 +418,7 @@ async def test_full_blast_switches_night_mode_off_and_gives_it_back(
 
     _register_ac_with_night_mode(hass)
     await _setup(hass)
+    await _room_on(hass)  # full blast needs the room on
     select_calls = async_mock_service(hass, "select", "select_option")
     _mock(hass)
     _ac(hass)
@@ -446,6 +456,7 @@ async def test_night_mode_set_by_hand_comes_back_after_full_blast(
 
     _register_ac_with_night_mode(hass)
     await _setup(hass)
+    await _room_on(hass)  # full blast needs the room on
     select_calls = async_mock_service(hass, "select", "select_option")
     _mock(hass)
     _ac(hass)
@@ -504,6 +515,7 @@ async def test_the_select_shows_when_a_level_holds_the_setting(hass: HomeAssista
 
     _register_ac_with_night_mode(hass)
     await _setup(hass)
+    await _room_on(hass)  # full blast needs the room on
     async_mock_service(hass, "select", "select_option")
     _mock(hass)
     _ac(hass)
