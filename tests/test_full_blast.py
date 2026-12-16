@@ -185,3 +185,33 @@ async def test_full_blast_device_until_off_keeps_the_limit(
     assert services.to("climate.set_temperature", THERMOSTAT)[-1] == {
         "entity_id": THERMOSTAT, "temperature": 23.0
     }
+
+
+async def test_turning_the_room_off_ends_full_blast(hass: HomeAssistant, services: Services) -> None:
+    coordinator = await _hybrid_room(hass)
+    await coordinator.async_set_full_blast("room", True)
+    assert "room" in coordinator.full_blasts
+
+    _thermostat(hass, 21, mode="off")
+    await _run(hass, coordinator)
+    assert "room" not in coordinator.full_blasts
+    assert "full_blast" not in coordinator.schedule.room("room").temporary
+
+    # Back on: no full blast until someone asks for it again.
+    _thermostat(hass, 21)
+    await _run(hass, coordinator)
+    assert "room" not in coordinator.full_blasts
+    assert not coordinator.room_decisions["room"].full_blast
+
+
+async def test_turning_the_room_off_ends_a_setpoint_full_blast(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(hass)
+    _thermostat(hass, 26)
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].full_blast == "heat"
+
+    _thermostat(hass, 23, mode="off")
+    await _run(hass, coordinator)
+    assert "room" not in coordinator.full_blasts

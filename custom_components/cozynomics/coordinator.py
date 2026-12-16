@@ -1283,6 +1283,11 @@ class CozyNomicsCoordinator:
             self.schedule.set_temporary(room_id, TEMP_FULL_BLAST, dt_util.utcnow())
         await self.async_run_once()
 
+    def _end_full_blast(self, room_id: str) -> None:
+        """Full blast stops, however it started (switch or setpoint)."""
+        if self.full_blasts.pop(room_id, None) is not None:
+            self.schedule.clear_temporary(room_id, TEMP_FULL_BLAST)
+
     def _full_blast_direction(self, room: dict) -> str | None:
         """Which way the room is behind its setpoint by more than the
         margin, or None when it is close enough already."""
@@ -1778,6 +1783,13 @@ class CozyNomicsCoordinator:
                 and (decision.room_mode != ROOM_MODE_FROST or self._can_wake(room))
             )
             decisions.append(decision)
+            if room_id not in self._frost_wakes and (
+                mode == MODE_OFF or decision.room_mode in OFF_ROOM_MODES
+            ):
+                # Switching the room off ends its full blast too, the
+                # switch included: it doesn't wait to come back on. Frost
+                # protection's own emergency full blast is left alone.
+                self._end_full_blast(room_id)
             decision.schedule_hold = self.schedule.describe(room_id)
             decision.auto_level = self.room_level(room_id)
             eagerness = auto_level(decision.auto_level)
