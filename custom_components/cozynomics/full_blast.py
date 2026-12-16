@@ -17,6 +17,12 @@ carries on to it as normal. Full blast is a flag on the room's decision
 (`RoomDecision.full_blast`, the direction) that the rest of CozyNomics can
 use: a full-blast room wins a shared outdoor unit, for one.
 
+While a room is on full blast its ACs also get full blast's settings
+(auto_level.py, general options): the fan on High and night mode off by
+default. When it ends they get back what they had: the schedule's, or a
+person's choice. A person switching night mode on during full blast keeps
+it, and full blast carries on.
+
 Each direction is one `FullBlastRule`; a new kind (a boost for hot water,
 say) is one more rule.
 """

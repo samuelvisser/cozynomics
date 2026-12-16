@@ -141,6 +141,18 @@ AC_FAN_CHOICE = selector.SelectSelector(
         custom_value=True,
     )
 )
+# An AC night mode (the CN105 boards' Off, Level 1, Level 2), or whatever a
+# unit calls its own; "none" leaves it alone.
+AC_NIGHT_CHOICE = selector.SelectSelector(
+    selector.SelectSelectorConfig(
+        options=["none", "off", "level 1", "level 2"],
+        translation_key="ac_night_choice",
+        mode=selector.SelectSelectorMode.DROPDOWN,
+        custom_value=True,
+    )
+)
+# The choice each level setting (auto_level.LEVEL_SETTINGS) offers.
+LEVEL_SETTING_CHOICES = {"ac_fan_mode": AC_FAN_CHOICE, "ac_night_mode": AC_NIGHT_CHOICE}
 TOGGLE = selector.BooleanSelector()
 TEXT = selector.TextSelector()
 TEXT_LIST = selector.TextSelector(selector.TextSelectorConfig(multiple=True))
