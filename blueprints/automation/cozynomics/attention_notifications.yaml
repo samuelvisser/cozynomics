@@ -1,0 +1,109 @@
+blueprint:
+  name: CozyNomics - room needs attention
+  description: >-
+    Tell phones when a room has needed attention for a while: it wants heat or
+    cooling and nothing CozyNomics can do gives it (every source off, offline
+    or not allowed). Uses the rooms' "Attention needed" sensors. The message
+    says why, and is cleared from the phones once the room is fine again.
+  domain: automation
+  source_url: https://github.com/samuelvisser/cozynomics/blob/main/blueprints/automation/cozynomics/attention_notifications.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    attention_sensors:
+      name: Attention sensors
+      description: The rooms' "Attention needed" sensors (or the house-wide one).
+      selector:
+        entity:
+          integration: cozynomics
+          domain: binary_sensor
+          multiple: true
+    notify_services:
+      name: Notify
+      description: Notify actions to send to, for example notify.mobile_app_my_phone.
+      selector:
+        select:
+          options: []
+          multiple: true
+          custom_value: true
+    minutes:
+      name: Needs attention for
+      description: Only tell once a room has needed attention this long.
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 720
+          unit_of_measurement: min
+    clear:
+      name: Clear when solved
+      description: Remove the notification from the phones once the room is fine again.
+      default: true
+      selector:
+        boolean: {}
+
+mode: parallel
+max: 20
+
+triggers:
+  - trigger: state
+    entity_id: !input attention_sensors
+    from: "off"
+    to: "on"
+    for:
+      minutes: !input minutes
+    id: "on"
+  - trigger: state
+    entity_id: !input attention_sensors
+    from: "on"
+    to: "off"
+    id: "off"
+
+variables:
+  services: !input notify_services
+  clear: !input clear
+  minutes: !input minutes
+  sensor: "{{ trigger.entity_id }}"
+  room: >-
+    {{ device_attr(device_id(sensor), 'name_by_user')
+       or device_attr(device_id(sensor), 'name')
+       or state_attr(sensor, 'friendly_name') }}
+  reason: "{{ state_attr(sensor, 'reason') or '' }}"
+  tag: "cozynomics_attention_{{ sensor }}"
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: "on"
+        sequence:
+          - repeat:
+              for_each: "{{ services }}"
+              sequence:
+                - action: "{{ repeat.item }}"
+                  continue_on_error: true
+                  data:
+                    title: "{{ room }} needs attention"
+                    message: >-
+                      {{ reason if reason else 'It wants heat or cooling, and nothing CozyNomics can do gives it.' }}
+                    data:
+                      tag: "{{ tag }}"
+                      group: cozynomics
+      - conditions:
+          - condition: trigger
+            id: "off"
+          - condition: template
+            alias: Only rooms that were told about
+            value_template: >-
+              {{ clear and (now() - trigger.from_state.last_changed).total_seconds()
+                 >= minutes * 60 }}
+        sequence:
+          - repeat:
+              for_each: "{{ services }}"
+              sequence:
+                - action: "{{ repeat.item }}"
+                  continue_on_error: true
+                  data:
+                    message: clear_notification
+                    data:
+                      tag: "{{ tag }}"

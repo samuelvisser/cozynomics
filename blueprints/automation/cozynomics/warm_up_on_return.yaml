@@ -1,0 +1,80 @@
+blueprint:
+  name: CozyNomics - warm up on return
+  description: >-
+    When an Away flag goes off, put rooms that came back cold on full blast:
+    every heat source the room has at full, until it is within a degree of its
+    target or at CozyNomics' "Full blast heating until" temperature. A room
+    stays as it is when it is off, isn't heating, or is warm enough already.
+    Full blast ends by itself, or when you switch it off.
+  domain: automation
+  source_url: https://github.com/samuelvisser/cozynomics/blob/main/blueprints/automation/cozynomics/warm_up_on_return.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    away_flag:
+      name: Away flag
+      selector:
+        entity:
+          domain: [input_boolean, binary_sensor, switch]
+    full_blast_switches:
+      name: Rooms
+      description: The rooms' "Full blast" switches.
+      selector:
+        entity:
+          integration: cozynomics
+          domain: switch
+          multiple: true
+    below:
+      name: Only rooms colder than
+      default: 17
+      selector:
+        number:
+          min: 5
+          max: 25
+          step: 0.5
+          unit_of_measurement: °C
+    delay:
+      name: Wait first
+      description: Gives the rooms time to take their schedule back after Away.
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 600
+          unit_of_measurement: s
+
+mode: single
+
+triggers:
+  - trigger: state
+    entity_id: !input away_flag
+    from: "on"
+    to: "off"
+
+variables:
+  switches: !input full_blast_switches
+  below: !input below
+  delay: !input delay
+
+actions:
+  - delay:
+      seconds: "{{ delay }}"
+  - repeat:
+      for_each: "{{ switches }}"
+      sequence:
+        - variables:
+            thermostat: >-
+              {{ (device_entities(device_id(repeat.item)) if device_id(repeat.item) else [])
+                 | select('match', 'climate[.]') | first | default('') }}
+            current: "{{ state_attr(thermostat, 'current_temperature') if thermostat else none }}"
+        - if:
+            - condition: template
+              value_template: >-
+                {{ thermostat != '' and states(thermostat) in ['heat', 'heat_cool', 'auto']
+                   and current is number and current < below
+                   and is_state(repeat.item, 'off') }}
+          then:
+            - action: switch.turn_on
+              continue_on_error: true
+              target:
+                entity_id: "{{ repeat.item }}"

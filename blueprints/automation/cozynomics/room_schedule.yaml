@@ -1,0 +1,182 @@
+blueprint:
+  name: CozyNomics - room schedule from a Schedule helper
+  description: >-
+    Schedule a CozyNomics room with a Schedule helper: one temperature (or
+    preset) while the schedule is on, another while it is off. The automation
+    writes the room's scheduled temperature or scheduled preset, never its
+    thermostat, so CozyNomics knows a schedule from a person: a change by hand
+    holds until the next schedule change.
+
+
+    A block of the schedule can set its own values under its additional data,
+    which win over the ones here, for example `temperature: 21`,
+    `cooling_temperature: 25` or `preset: Sleep`. A preset can also be
+    "Frost protection", "Off" or "No schedule".
+  domain: automation
+  source_url: https://github.com/samuelvisser/cozynomics/blob/main/blueprints/automation/cozynomics/room_schedule.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    room:
+      name: Room
+      icon: mdi:home-thermometer
+      input:
+        schedule:
+          name: Schedule
+          selector:
+            entity:
+              domain: schedule
+        scheduled_temperature:
+          name: Scheduled temperature
+          description: The room's "Scheduled temperature" (heating).
+          selector:
+            entity:
+              integration: cozynomics
+              domain: number
+        scheduled_cooling_temperature:
+          name: Scheduled cooling temperature
+          description: The room's "Scheduled cooling temperature", for a room with an AC that cools.
+          default: []
+          selector:
+            entity:
+              integration: cozynomics
+              domain: number
+              multiple: true
+        scheduled_preset:
+          name: Scheduled preset
+          description: The room's "Scheduled preset", to schedule presets or switch the room off.
+          default: []
+          selector:
+            entity:
+              integration: cozynomics
+              domain: select
+              multiple: true
+    when_on:
+      name: While the schedule is on
+      icon: mdi:calendar-check
+      input:
+        on_temperature:
+          name: Temperature
+          default: 20
+          selector:
+            number:
+              min: 5
+              max: 30
+              step: 0.5
+              unit_of_measurement: °C
+        on_cooling_temperature:
+          name: Cooling temperature
+          default: 24
+          selector:
+            number:
+              min: 16
+              max: 32
+              step: 0.5
+              unit_of_measurement: °C
+        on_preset:
+          name: Preset instead
+          description: A preset name (for example Comfort); empty uses the temperatures above.
+          default: ""
+          selector:
+            text: {}
+    when_off:
+      name: While the schedule is off
+      icon: mdi:calendar-remove
+      input:
+        off_temperature:
+          name: Temperature
+          default: 16
+          selector:
+            number:
+              min: 5
+              max: 30
+              step: 0.5
+              unit_of_measurement: °C
+        off_cooling_temperature:
+          name: Cooling temperature
+          default: 28
+          selector:
+            number:
+              min: 16
+              max: 32
+              step: 0.5
+              unit_of_measurement: °C
+        off_preset:
+          name: Preset instead
+          description: >-
+            A preset name (for example Eco), or Frost protection, Off or No
+            schedule; empty uses the temperatures above.
+          default: ""
+          selector:
+            text: {}
+
+mode: queued
+
+triggers:
+  # Any change, also from one block to the next with other data.
+  - trigger: state
+    entity_id: !input schedule
+
+variables:
+  temperature_entity: !input scheduled_temperature
+  cooling_entities: !input scheduled_cooling_temperature
+  preset_entities: !input scheduled_preset
+  settings:
+    "on":
+      temperature: !input on_temperature
+      cooling_temperature: !input on_cooling_temperature
+      preset: !input on_preset
+    "off":
+      temperature: !input off_temperature
+      cooling_temperature: !input off_cooling_temperature
+      preset: !input off_preset
+  new: >-
+    {% set s = trigger.to_state %}
+    {% if s is none or s.state not in ['on', 'off'] %}{{ {} }}{% else %}
+    {% set base = settings[s.state] %}
+    {% set data = s.attributes if s.state == 'on' else {} %}
+    {{ {'temperature': data.temperature | default(base.temperature) | float,
+        'cooling_temperature': data.cooling_temperature | default(base.cooling_temperature) | float,
+        'preset': data.preset | default(base.preset) | string | trim} }}
+    {% endif %}
+  old: >-
+    {% set s = trigger.from_state %}
+    {% if s is none or s.state not in ['on', 'off'] %}{{ {} }}{% else %}
+    {% set base = settings[s.state] %}
+    {% set data = s.attributes if s.state == 'on' else {} %}
+    {{ {'temperature': data.temperature | default(base.temperature) | float,
+        'cooling_temperature': data.cooling_temperature | default(base.cooling_temperature) | float,
+        'preset': data.preset | default(base.preset) | string | trim} }}
+    {% endif %}
+
+conditions:
+  - alias: The schedule asks for something new (not a restart, not only its next event)
+    condition: template
+    value_template: >-
+      {{ new | count > 0 and old | count > 0 and new != old }}
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ new.preset != '' and preset_entities | count > 0 }}"
+    then:
+      - action: select.select_option
+        target:
+          entity_id: "{{ preset_entities }}"
+        data:
+          option: "{{ new.preset }}"
+    else:
+      - action: number.set_value
+        target:
+          entity_id: "{{ temperature_entity }}"
+        data:
+          value: "{{ new.temperature }}"
+      - if:
+          - condition: template
+            value_template: "{{ cooling_entities | count > 0 }}"
+        then:
+          - action: number.set_value
+            target:
+              entity_id: "{{ cooling_entities }}"
+            data:
+              value: "{{ new.cooling_temperature }}"

@@ -85,7 +85,8 @@ The architecture behind this, and the steps still to come, are in
 | Measured heat cost per source, from the house's own meters | ✅ 0.4.0 |
 | Radiator base under the AC chosen from the coming day's price gap | ✅ 0.4.0 |
 | Cost model: AC versus boiler by price, the AC top-up | ⏳ step 5 |
-| Blueprints (room schedule, presence, radiator notifications) and an ESPHome thermostat example | ⏳ step 7 |
+| Blueprints: room schedule, Away, presence, warm-up on return, alerts, attention, gas split | ✅ |
+| An ESPHome thermostat example | ⏳ step 7 |
 
 ---
 
@@ -292,7 +293,8 @@ entity ids.
 A few settings no longer exist and are dropped, with a warning in the log:
 
 - **Schedules and "off" slots.** Use a `schedule` helper or an automation that
-  sets the room's thermostat. Blueprints for this come in step 7.
+  writes the room's scheduled temperature, or the *room schedule* blueprint
+  (see Blueprints).
 - **Notification rules.** Use an automation that triggers on the
   `cozynomics_decision` event or on a room's attention binary sensor, and
   notifies whoever you like.
@@ -941,6 +943,12 @@ is off puts its linked wall thermostat at standby. Name the Away flag under
 **Pause schedules while** so no schedule switches a room back on meanwhile.
 Automations that shouldn't run while away check the same flag.
 
+The *away from home* blueprint does all of this (see Blueprints): it switches
+the rooms off, activates your scenes, and when you're back gives the rooms
+without a schedule the mode they had. The *away flag from presence* blueprint
+switches the flag, and *warm up on return* puts rooms that came back cold on
+full blast.
+
 With **Set the boiler's flow temperature**, switching the boiler's own
 thermostat off also keeps CozyNomics from using the boiler: rooms that need
 heat use their AC.
@@ -1032,7 +1040,7 @@ own names.
 | `select.gas_use` | Which tariff the gas meter counts into: `space_heating` or `hot_water_other` | A Utility Meter helper "Gas use" on the gas meter (`sensor.slimmelezer_gas_consumed`) with those two tariffs |
 | `sensor.gas_use_space_heating` | Gas used for heating, m³ | Created by that Utility Meter |
 | `sensor.gas_use_hot_water` | Gas used for everything else (hot water, here; cooking is electric), m³ | Created by that Utility Meter |
-| `automation.gas_use_switch_tariff_on_boiler_heat_demand` | Switches the tariff on `sensor.boiler_heat_demand`; after demand ends it waits for the next gas reading before switching back | Automation. Hot water drawn during a heat call counts as heating |
+| `automation.gas_use_switch_tariff_on_boiler_heat_demand` | Switches the tariff on `sensor.boiler_heat_demand`; after demand ends it waits for the next gas reading before switching back | The *split gas into heating and hot water* blueprint. Hot water drawn during a heat call counts as heating |
 
 **Air conditioners** (one set per indoor unit: `living_room`, `office`, `master_bedroom`, `child_room`)
 
@@ -1231,6 +1239,30 @@ actions:
         ttl: 0
         priority: high
 ```
+
+The *alerts to phones* blueprint (see Blueprints) does this for you.
+
+### Blueprints
+
+What CozyNomics leaves to Home Assistant (when, how warm, who gets told,
+what Away means) comes with blueprints, so you don't start from an empty
+automation. Each one works for any house: you pick your own rooms, flags and
+phones.
+
+| Blueprint | What it does |
+|---|---|
+| [Room schedule from a Schedule helper](blueprints/automation/cozynomics/room_schedule.yaml) | One temperature or preset while a Schedule helper is on, another while it is off. A block's additional data (`temperature`, `cooling_temperature`, `preset`) wins, so one schedule can hold several temperatures. Writes the room's scheduled temperature or preset, so changes by hand keep working. |
+| [Away from home](blueprints/automation/cozynomics/away_from_home.yaml) | While an Away flag is on: rooms off (each to its own off mode) and your scenes on. Afterwards, scheduled rooms follow their schedule and the others get their mode back. Remembers the rooms in a text helper, so a restart loses nothing. |
+| [Away flag from presence](blueprints/automation/cozynomics/away_from_presence.yaml) | Switches the Away flag on once everyone has been gone a while (30 minutes), and off when someone is home, with room for your own actions (a notification). |
+| [Warm up on return](blueprints/automation/cozynomics/warm_up_on_return.yaml) | When Away ends, puts rooms colder than 17 °C on full blast. |
+| [Alerts to phones](blueprints/automation/cozynomics/alert_notifications.yaml) | Sends `cozynomics_alert` events to phones, all or only urgent ones, by kind; urgent ones as critical alerts. |
+| [Room needs attention](blueprints/automation/cozynomics/attention_notifications.yaml) | Tells phones when a room's *Attention needed* sensor has been on for a while (30 minutes), with the reason, and clears it once solved. |
+| [Split gas into heating and hot water](blueprints/automation/cozynomics/gas_heating_split.yaml) | Switches a Utility Meter's tariff on the boiler's heat demand, so CozyNomics learns from the gas used for heating alone. |
+
+Import one under **Settings › Automations & scenes › Blueprints › Import
+blueprint** with its link on GitHub, then create an automation from it. They
+need Home Assistant 2024.10 or later. `tests/test_blueprints.py` runs each
+one as a real automation.
 
 ---
 

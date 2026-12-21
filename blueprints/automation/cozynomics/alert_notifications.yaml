@@ -1,0 +1,96 @@
+blueprint:
+  name: CozyNomics - alerts to phones
+  description: >-
+    Send CozyNomics alerts (the `cozynomics_alert` event) to phones: a frost
+    emergency, or a manual radiator that should be turned up or down. Urgent
+    alerts can come through as critical alerts, which play even when the phone
+    is on silent or Do Not Disturb. Works with the Home Assistant Companion
+    app; other notify actions get the title and message.
+  domain: automation
+  source_url: https://github.com/samuelvisser/cozynomics/blob/main/blueprints/automation/cozynomics/alert_notifications.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    notify_services:
+      name: Notify
+      description: Notify actions to send to, for example notify.mobile_app_my_phone.
+      selector:
+        select:
+          options: []
+          multiple: true
+          custom_value: true
+    which:
+      name: Which alerts
+      default: all
+      selector:
+        select:
+          options:
+            - label: All alerts
+              value: all
+            - label: Only urgent alerts (a person is needed now)
+              value: urgent
+    kinds:
+      name: Kinds of alert
+      description: Leave all selected to also get kinds that future versions add.
+      default: [frost_emergency, radiator_advice, other]
+      selector:
+        select:
+          multiple: true
+          options:
+            - label: Frost emergency
+              value: frost_emergency
+            - label: Manual radiator advice
+              value: radiator_advice
+            - label: Any other kind
+              value: other
+    critical:
+      name: Urgent alerts as critical alerts
+      description: Play urgent alerts even on silent or Do Not Disturb.
+      default: true
+      selector:
+        boolean: {}
+
+mode: queued
+max: 20
+
+triggers:
+  - trigger: event
+    event_type: cozynomics_alert
+
+variables:
+  services: !input notify_services
+  which: !input which
+  kinds: !input kinds
+  critical: !input critical
+  known_kinds: [frost_emergency, radiator_advice]
+  data: "{{ trigger.event.data }}"
+  urgent: "{{ data.urgent | default(false) | bool }}"
+  kind: "{{ data.kind | default('other') }}"
+  tag: "cozynomics_{{ kind }}_{{ data.room_id | default('house', true) }}"
+  extra: >-
+    {% if urgent and critical %}
+    {{ {'tag': tag, 'group': 'cozynomics', 'ttl': 0, 'priority': 'high',
+        'channel': 'alarm_stream',
+        'push': {'interruption-level': 'critical',
+                 'sound': {'name': 'default', 'critical': 1, 'volume': 1.0}}} }}
+    {% else %}
+    {{ {'tag': tag, 'group': 'cozynomics'} }}
+    {% endif %}
+
+conditions:
+  - condition: template
+    value_template: "{{ which == 'all' or urgent }}"
+  - condition: template
+    value_template: >-
+      {{ kind in kinds or (kind not in known_kinds and 'other' in kinds) }}
+
+actions:
+  - repeat:
+      for_each: "{{ services }}"
+      sequence:
+        - action: "{{ repeat.item }}"
+          continue_on_error: true
+          data:
+            title: "{{ data.title }}"
+            message: "{{ data.message }}"
+            data: "{{ extra }}"

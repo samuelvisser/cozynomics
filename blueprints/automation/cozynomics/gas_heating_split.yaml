@@ -1,0 +1,115 @@
+blueprint:
+  name: CozyNomics - split gas into heating and hot water
+  description: >-
+    CozyNomics learns what gas heat costs from the gas used for heating alone.
+    Most gas meters count heating and hot water together, so this switches a
+    Utility Meter's tariff on the boiler's heat demand: while the boiler heats
+    the house, gas counts as heating; otherwise as hot water (and anything else
+    on gas). After a heat call ends it waits for the meter's next reading,
+    which still covers the last minutes of heating.
+
+
+    Make a Utility Meter helper on the gas meter with two tariffs first (for
+    example space_heating and hot_water_other), then give CozyNomics its
+    heating sensor as the gas used for heating.
+  domain: automation
+  source_url: https://github.com/samuelvisser/cozynomics/blob/main/blueprints/automation/cozynomics/gas_heating_split.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    heat_demand:
+      name: Boiler heat demand
+      description: >-
+        On (or above 0, or "heating") while the boiler heats the house, for
+        example the boiler's or wall thermostat's heating binary sensor.
+      selector:
+        entity:
+          domain: [binary_sensor, sensor, switch, input_boolean]
+    gas_meter:
+      name: Gas meter
+      description: The gas meter sensor the Utility Meter counts.
+      selector:
+        entity:
+          domain: sensor
+    tariff_select:
+      name: Utility Meter tariff
+      description: The Utility Meter's tariff select.
+      selector:
+        entity:
+          domain: select
+          integration: utility_meter
+    heating_tariff:
+      name: Heating tariff
+      default: space_heating
+      selector:
+        text: {}
+    other_tariff:
+      name: Hot water (and other) tariff
+      default: hot_water_other
+      selector:
+        text: {}
+    reading_minutes:
+      name: Wait at most for the next reading
+      description: How often the gas meter reports, plus a minute (a Dutch smart meter, 5 minutes).
+      default: 6
+      selector:
+        number:
+          min: 0
+          max: 60
+          unit_of_measurement: min
+
+mode: restart
+
+triggers:
+  - trigger: state
+    entity_id: !input heat_demand
+    to: ~
+    id: demand
+  - trigger: homeassistant
+    event: start
+    id: start
+
+variables:
+  demand_entity: !input heat_demand
+  tariff_select: !input tariff_select
+  heating_tariff: !input heating_tariff
+  other_tariff: !input other_tariff
+  reading_minutes: !input reading_minutes
+  heating: >-
+    {% set s = states(demand_entity) %}
+    {{ s in ['on', 'heat', 'heating'] or s | float(0) > 0 }}
+
+conditions:
+  - condition: template
+    value_template: "{{ states(demand_entity) not in ['unknown', 'unavailable'] }}"
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ heating }}"
+    then:
+      - action: select.select_option
+        target:
+          entity_id: "{{ tariff_select }}"
+        data:
+          option: "{{ heating_tariff }}"
+    else:
+      - if:
+          - condition: trigger
+            id: demand
+        then:
+          - alias: The next reading still covers the last minutes of heating
+            wait_for_trigger:
+              - trigger: state
+                entity_id: !input gas_meter
+                to: ~
+            timeout:
+              minutes: "{{ reading_minutes }}"
+            continue_on_timeout: true
+          - delay:
+              seconds: 2
+      - action: select.select_option
+        target:
+          entity_id: "{{ tariff_select }}"
+        data:
+          option: "{{ other_tariff }}"
