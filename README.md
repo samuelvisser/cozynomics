@@ -901,11 +901,13 @@ attribute (`heat` or `cool`). Set the limits to 35 and 10 to turn it off.
 it to compare real costs on test days, or while a boiler or an AC is broken.
 It beats each room's own mode and preset, and changes by hand keep working.
 
-* **AC only**: rooms heat with their AC, the boiler gets no demand, valves
-  go to their idle state, and the boiler's own thermostat is lowered to
-  **Thermostat while AC only** (boiler settings, empty leaves it alone), so
-  its own room calling doesn't fire the boiler, and given back afterwards. Rooms
-  without an AC get no heat.
+* **AC only**: rooms with an AC heat with it, their valves go to their idle
+  state, and the boiler's own thermostat is lowered to **Thermostat while AC
+  only** (boiler settings, empty leaves it alone), so its own room calling
+  doesn't fire the boiler, and given back afterwards. While lowered, turning
+  that thermostat doesn't set its room; set the room from its CozyNomics
+  thermostat instead. Rooms without an AC (radiators only, like a bathroom)
+  keep heating with the boiler as usual.
 * **Boiler only**: rooms heat with their radiators, without the AC base, and
   every AC is held off. The boiler guard for manual radiators is set aside.
 

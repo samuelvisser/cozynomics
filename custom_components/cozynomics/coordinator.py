@@ -1708,7 +1708,8 @@ class CozyNomicsCoordinator:
             else None
         )
         can_use_boiler = can_use_boiler and self.boiler_guard is None
-        # AC only: no room uses the boiler, unless it's too cold (below).
+        # AC only: no room with an AC uses the boiler, unless it's too cold
+        # (below); rooms without one still do (per room, below).
         self._can_use_boiler = can_use_boiler and house != HEAT_SOURCE_AC_ONLY
         floor = general.get("heat_source_floor")
         # What each fuel costs now; per room, that per degree-hour (cost.py).
@@ -1754,7 +1755,7 @@ class CozyNomicsCoordinator:
                 preset_target=self._preset_heat_target,
                 firing_for=self.boiler_status.room_ids if self.boiler_status.firing else (),
             )
-            if boiler_up and house != HEAT_SOURCE_AC_ONLY
+            if boiler_up
             else None
         )
 
@@ -2018,10 +2019,15 @@ class CozyNomicsCoordinator:
                 source_pref = MODE_AUTO  # only reached with a house heat source
 
             # The house heat source beats the room's own choice, except
-            # where that would leave the room cold.
-            room_can_use_boiler = can_use_boiler and house != HEAT_SOURCE_AC_ONLY
+            # where that would leave the room cold. AC only is about rooms
+            # with an AC: a room without one (radiators only) keeps heating
+            # the way it always does.
+            room_house = house
+            if house == HEAT_SOURCE_AC_ONLY and not decision.ac_unit_ids:
+                room_house = HEAT_SOURCE_AUTO
+            room_can_use_boiler = can_use_boiler and room_house != HEAT_SOURCE_AC_ONLY
             fallback: str | None = None
-            if house != HEAT_SOURCE_AUTO:
+            if room_house != HEAT_SOURCE_AUTO:
                 if floor is not None and current < floor:
                     fallback = f"it's below {floor:g}°C"
                 elif house == HEAT_SOURCE_AC_ONLY and decision.ac_unit_ids and not has_ac:
@@ -2029,7 +2035,7 @@ class CozyNomicsCoordinator:
                 elif house == HEAT_SOURCE_BOILER_ONLY and radiator_wired and not boiler_up:
                     fallback = "the boiler is unavailable"
                 if fallback is None:
-                    source_pref = MODE_AC if house == HEAT_SOURCE_AC_ONLY else MODE_BOILER
+                    source_pref = MODE_AC if room_house == HEAT_SOURCE_AC_ONLY else MODE_BOILER
                     forced_by = "the house heat source is set to"
                 else:
                     source_pref = MODE_AUTO

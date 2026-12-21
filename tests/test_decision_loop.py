@@ -1339,6 +1339,23 @@ async def test_manual_radiator_rooms_work_with_every_house_heat_source(
     assert coordinator.room_decisions["room"].source == "ac"
 
 
+async def test_ac_only_leaves_rooms_without_an_ac_on_the_boiler(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """AC only is about rooms with an AC: a radiator-only room (a bathroom)
+    keeps heating with the boiler."""
+    coordinator = await _position_room(hass)
+    _room_temp(hass, 19.0)
+
+    await coordinator.async_set_heat_source("ac_only")
+    await hass.async_block_till_done()
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.source == "boiler"
+    assert "house heat source" not in decision.reason
+    assert coordinator.boiler_status.firing is True
+
+
 # -- Radiator coasting -------------------------------------------------------------
 
 
