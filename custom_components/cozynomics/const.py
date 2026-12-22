@@ -291,6 +291,10 @@ DEFAULT_GENERAL: dict = {
     # the room's target; CozyNomics only switches it off once the room is
     # this far past the target (see coordinator._hysteresis_direction).
     "ac_hold_release": 2.0,
+    # An AC that says "off" while its own device says it still runs is sent
+    # "off" again after this many seconds, until it stops (ac_running.py).
+    # 0 trusts the climate entity's "off".
+    "ac_off_confirm_seconds": 60,
     "default_window_override_minutes": 120,
     # Open windows (see windows.py).
     "default_window_open_delay": 30,

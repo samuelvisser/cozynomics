@@ -318,6 +318,94 @@ async def test_ac_stays_ours_until_it_reports_off(hass: HomeAssistant, services:
     assert services.to("climate.set_hvac_mode", AC) == []
 
 
+AC_STAGE = "sensor.room_ac_stage"
+
+
+def _register_cn105_ac(hass: HomeAssistant) -> None:
+    """An AC shaped like a Mitsubishi unit on an ESPHome CN105 board: a
+    climate entity with a Stage sensor on its device."""
+    entry = MockConfigEntry(domain="esphome")
+    entry.add_to_hass(hass)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={("esphome", "clim")}
+    )
+    registry = er.async_get(hass)
+    for domain, object_id, unique_id in (
+        ("climate", "room_ac", "AA:BB/0/climate/CLIM"),
+        ("sensor", "room_ac_stage", "AA:BB/0/text_sensor/CLIM_Stage"),
+    ):
+        registry.async_get_or_create(
+            domain,
+            "esphome",
+            unique_id,
+            suggested_object_id=object_id,
+            device_id=device.id,
+            config_entry=entry,
+        )
+
+
+async def test_an_ac_that_says_off_but_runs_gets_off_again(
+    hass: HomeAssistant, services: Services, freezer
+) -> None:
+    """An "off" the unit never took: the climate entity shows off while the
+    unit's own Stage sensor says it runs. Once that has lasted the confirm
+    time, "off" is sent again, then less and less often, until it stops."""
+    _register_cn105_ac(hass)
+    coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
+    _thermostat(hass, 15, mode="heat")
+    _room_temp(hass, 19.4)
+    _ac(hass, "off", 19)
+    hass.states.async_set(AC_STAGE, "GENTLE")
+
+    await _run(hass, coordinator)
+    assert services.to("climate.set_hvac_mode", AC) == []  # not yet: it may be stopping
+
+    sent = []
+    for _ in range(12):  # six minutes
+        freezer.tick(timedelta(seconds=30))
+        services.clear()
+        await _run(hass, coordinator)
+        calls = services.to("climate.set_hvac_mode", AC)
+        assert all(call["hvac_mode"] == "off" for call in calls)
+        sent.append(bool(calls))
+    # After 60 s, then waiting 60 s, 120 s, 240 s between tries.
+    assert [i for i, s in enumerate(sent) if s] == [1, 3, 7]
+
+    # It stopped: no more tries.
+    hass.states.async_set(AC_STAGE, "IDLE")
+    for _ in range(20):
+        freezer.tick(timedelta(seconds=30))
+        services.clear()
+        await _run(hass, coordinator)
+        assert services.to("climate.set_hvac_mode", AC) == []
+
+
+async def test_an_ac_that_stops_after_off_is_left_alone(
+    hass: HomeAssistant, services: Services, freezer
+) -> None:
+    """A good "off": the Stage sensor settles within seconds and nothing is
+    sent again. A unit with no such sensor is trusted as before."""
+    _register_cn105_ac(hass)
+    coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
+    _thermostat(hass, 15, mode="heat")
+    _room_temp(hass, 19.4)
+    _ac(hass, "off", 19)
+    hass.states.async_set(AC_STAGE, "LOW")
+    await _run(hass, coordinator)
+    freezer.tick(timedelta(seconds=10))
+    hass.states.async_set(AC_STAGE, "IDLE")
+    for _ in range(10):
+        freezer.tick(timedelta(seconds=30))
+        await _run(hass, coordinator)
+    assert services.to("climate.set_hvac_mode", AC) == []
+
+    hass.states.async_set(AC_STAGE, "unavailable")
+    for _ in range(10):
+        freezer.tick(timedelta(seconds=30))
+        await _run(hass, coordinator)
+    assert services.to("climate.set_hvac_mode", AC) == []
+
+
 async def test_ac_released_when_the_thermostat_turns_off(
     hass: HomeAssistant, services: Services
 ) -> None:
