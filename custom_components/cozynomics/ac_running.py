@@ -11,7 +11,10 @@ device: a sensor that reports what the unit is doing right now (see
 than the general setting `ac_off_confirm_seconds` while that sensor still
 says it is running gets "off" sent again, and again, until it really stops.
 The wait between tries doubles each time (up to `MAX_RETRY_INTERVAL`), so a
-sensor that is stuck can't make CozyNomics nag a unit that is off.
+sensor that is stuck can't make CozyNomics nag a unit that is off. A unit
+still running after a full `MAX_RETRY_INTERVAL` wait is past what retrying
+can be expected to fix: CozyNomics then raises an urgent alert (see
+alerts.py) and keeps trying. The alert is taken down once the unit stops.
 
 A unit with no such sensor is trusted as before: its climate entity is all
 there is to go by.
@@ -103,6 +106,9 @@ class _Mismatch:
     since: datetime
     tries: int = 0
     last_try: datetime | None = None
+    # The last try came after the longest wait: retrying isn't working.
+    after_longest_wait: bool = False
+    alerted: bool = False
 
 
 @dataclass(slots=True)
@@ -111,6 +117,8 @@ class OffConfirmation:
     another "off"."""
 
     _mismatches: dict[str, _Mismatch] = field(default_factory=dict)
+    # Units that had an alert out and have stopped (or left) since.
+    _resolved: set[str] = field(default_factory=set)
 
     def due(
         self,
@@ -122,7 +130,7 @@ class OffConfirmation:
         """Note what the unit reports (it says "off"; `running` is what its
         own sensor says) and whether it should get "off" again now."""
         if not running:
-            self._mismatches.pop(entity_id, None)
+            self.forget(entity_id)
             return False
         mismatch = self._mismatches.setdefault(entity_id, _Mismatch(since=now))
         if now - mismatch.since < confirm_after:
@@ -131,6 +139,7 @@ class OffConfirmation:
             wait = min(confirm_after * (2 ** (mismatch.tries - 1)), MAX_RETRY_INTERVAL)
             if now - mismatch.last_try < wait:
                 return False
+            mismatch.after_longest_wait = wait >= MAX_RETRY_INTERVAL
         mismatch.tries += 1
         mismatch.last_try = now
         return True
@@ -141,10 +150,26 @@ class OffConfirmation:
         mismatch = self._mismatches.get(entity_id)
         return mismatch.tries if mismatch else 0
 
+    def needs_alert(self, entity_id: str) -> bool:
+        """Whether the unit still ran through the longest wait and no alert
+        is out for it yet. Asking marks the alert as sent."""
+        mismatch = self._mismatches.get(entity_id)
+        if mismatch is None or mismatch.alerted or not mismatch.after_longest_wait:
+            return False
+        mismatch.alerted = True
+        return True
+
+    def pop_resolved(self) -> set[str]:
+        """Units with an alert out that are off now (or no longer checked)."""
+        resolved, self._resolved = self._resolved, set()
+        return resolved
+
     def forget(self, entity_id: str) -> None:
-        """The unit is on, unavailable or no longer ours to check."""
-        self._mismatches.pop(entity_id, None)
+        """The unit stopped, is on, unavailable or no longer ours to check."""
+        mismatch = self._mismatches.pop(entity_id, None)
+        if mismatch is not None and mismatch.alerted:
+            self._resolved.add(entity_id)
 
     def keep_only(self, entity_ids: set[str]) -> None:
         for entity_id in set(self._mismatches) - entity_ids:
-            del self._mismatches[entity_id]
+            self.forget(entity_id)

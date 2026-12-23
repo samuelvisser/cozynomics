@@ -47,7 +47,8 @@ from .const import (
 )
 from .config_model import with_room_overrides
 from .decision import BoilerStatus, RoomDecision, float_attr, float_state
-from .ac_running import OffConfirmation, reports_running
+from .ac_running import MAX_RETRY_INTERVAL, OffConfirmation, reports_running
+from .alerts import KIND_AC_NOT_OFF, clear_alert, send_alert
 from .auto_level import device_setpoint
 from .auto_level import level as auto_level
 from .full_blast import DEVICE_SETPOINT as FULL_BLAST_SETPOINT
@@ -76,6 +77,10 @@ _UNAVAILABLE = (None, "unknown", "unavailable")
 # or cool in summer) is the user's own choice, so CozyNomics leaves it alone
 # and treats the boiler as unavailable.
 _THERMOSTAT_HEATING_MODES = ("heat", "auto", "heat_cool")
+
+
+def _ac_alert_id(entity_id: str) -> str:
+    return f"{DOMAIN}_ac_not_off_{entity_id}"
 
 
 # -- Service helpers ----------------------------------------------------------
@@ -651,6 +656,7 @@ class Drivers:
         if seconds is None:
             seconds = DEFAULT_GENERAL["ac_off_confirm_seconds"]
         checked: set[str] = set()
+        names = {r["id"]: r.get("name") for r in config.get("rooms", [])}
         now = dt_util.utcnow()
         for unit in config.get("ac_units", []):
             entity_id = unit.get("climate_entity")
@@ -682,7 +688,28 @@ class Drivers:
                 contexts.get(room.room_id) if room else None,
                 force=True,
             )
+            if self._off_check.needs_alert(entity_id):
+                name = state.attributes.get("friendly_name") or entity_id
+                minutes = int(MAX_RETRY_INTERVAL.total_seconds() // 60)
+                send_alert(
+                    hass,
+                    KIND_AC_NOT_OFF,
+                    urgent=True,
+                    room_id=room.room_id if room else None,
+                    room_name=names.get(room.room_id) if room else None,
+                    title=f"{name} won't switch off",
+                    message=(
+                        f"{name} shows as off but is still running after "
+                        f"{self._off_check.tries(entity_id)} tries to switch it off, the "
+                        f"last after a {minutes}-minute wait. CozyNomics keeps trying every "
+                        f"{minutes} minutes. Switch it off with its remote, or check it."
+                    ),
+                    notification_id=_ac_alert_id(entity_id),
+                )
         self._off_check.keep_only(checked)
+        for entity_id in self._off_check.pop_resolved():
+            _LOGGER.info("%s has switched off after all", entity_id)
+            clear_alert(hass, _ac_alert_id(entity_id))
 
     # -- Electric heaters ----------------------------------------------------------
 

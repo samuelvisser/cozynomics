@@ -28,6 +28,7 @@ EVENT_ALERT = f"{DOMAIN}_alert"
 
 KIND_FROST_EMERGENCY = "frost_emergency"
 KIND_RADIATOR_ADVICE = "radiator_advice"
+KIND_AC_NOT_OFF = "ac_not_off"
 
 
 def send_alert(
@@ -41,6 +42,7 @@ def send_alert(
     room_id: str | None = None,
     room_name: str | None = None,
 ) -> None:
+    """Tell Home Assistant (see the module docstring)."""
     persistent_notification.async_create(
         hass, message, title=title, notification_id=notification_id
     )
@@ -55,3 +57,8 @@ def send_alert(
             "message": message,
         },
     )
+
+
+def clear_alert(hass: HomeAssistant, notification_id: str) -> None:
+    """Take down an alert's notification once what it warned about is over."""
+    persistent_notification.async_dismiss(hass, notification_id)

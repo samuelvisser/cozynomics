@@ -380,6 +380,49 @@ async def test_an_ac_that_says_off_but_runs_gets_off_again(
         assert services.to("climate.set_hvac_mode", AC) == []
 
 
+async def test_an_ac_that_keeps_running_raises_an_urgent_alert(
+    hass: HomeAssistant, services: Services, freezer
+) -> None:
+    """Still running after the longest wait between tries: an urgent alert
+    (for the phone automation), once. It is taken down when the unit stops."""
+    from homeassistant.components import persistent_notification
+
+    _register_cn105_ac(hass)
+    alerts: list[dict[str, Any]] = []
+    hass.bus.async_listen("cozynomics_alert", lambda event: alerts.append(event.data))
+    coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
+    _thermostat(hass, 15, mode="heat")
+    _room_temp(hass, 19.4)
+    _ac(hass, "off", 19)
+    hass.states.async_set(AC_STAGE, "GENTLE")
+
+    # Tries at 1, 2, 4, 8, 16 and 31 minutes; the last one followed the
+    # longest (15-minute) wait.
+    for _ in range(62):
+        await _run(hass, coordinator)
+        freezer.tick(timedelta(seconds=30))
+    assert alerts == []
+    await _run(hass, coordinator)
+    assert [a["kind"] for a in alerts] == ["ac_not_off"]
+    assert alerts[0]["urgent"] is True
+    assert alerts[0]["room_id"] == "room"
+    notifications = persistent_notification._async_get_or_create_notifications(hass)
+    assert any("ac_not_off" in key for key in notifications)
+
+    # It keeps trying, without alerting again.
+    for _ in range(40):
+        freezer.tick(timedelta(seconds=30))
+        await _run(hass, coordinator)
+    assert len(alerts) == 1
+    assert services.to("climate.set_hvac_mode", AC)
+
+    hass.states.async_set(AC_STAGE, "IDLE")
+    freezer.tick(timedelta(seconds=30))
+    await _run(hass, coordinator)
+    notifications = persistent_notification._async_get_or_create_notifications(hass)
+    assert not any("ac_not_off" in key for key in notifications)
+
+
 async def test_an_ac_that_stops_after_off_is_left_alone(
     hass: HomeAssistant, services: Services, freezer
 ) -> None:
