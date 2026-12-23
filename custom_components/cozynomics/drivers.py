@@ -22,7 +22,7 @@ from __future__ import annotations
 import logging
 import math
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Protocol
 
 from homeassistant.components.climate import ClimateEntityFeature
@@ -34,6 +34,7 @@ from .const import (
     BOILER_DEMAND_FLOW_SETPOINT,
     BOILER_DEMAND_HVAC_MODE,
     BOILER_DEMAND_THERMOSTAT_SETPOINT,
+    DEFAULT_GENERAL,
     DIRECTION_COOL,
     DIRECTION_HEAT,
     DOMAIN,
@@ -46,6 +47,8 @@ from .const import (
 )
 from .config_model import with_room_overrides
 from .decision import BoilerStatus, RoomDecision, float_attr, float_state
+from .ac_running import MAX_RETRY_INTERVAL, OffConfirmation, reports_running
+from .alerts import KIND_AC_NOT_OFF, clear_alert, send_alert
 from .auto_level import device_setpoint
 from .auto_level import level as auto_level
 from .full_blast import DEVICE_SETPOINT as FULL_BLAST_SETPOINT
@@ -76,15 +79,27 @@ _UNAVAILABLE = (None, "unknown", "unavailable")
 _THERMOSTAT_HEATING_MODES = ("heat", "auto", "heat_cool")
 
 
+def _ac_alert_id(entity_id: str) -> str:
+    return f"{DOMAIN}_ac_not_off_{entity_id}"
+
+
 # -- Service helpers ----------------------------------------------------------
 
 
 async def set_hvac_mode(
-    hass: HomeAssistant, entity_id: str, mode: str, context: Context | None = None
+    hass: HomeAssistant,
+    entity_id: str,
+    mode: str,
+    context: Context | None = None,
+    *,
+    force: bool = False,
 ) -> None:
+    """Set a climate entity's mode as CozyNomics. Skipped when the entity
+    already reports `mode`, unless `force`: the entity's state can be wrong
+    (an "off" the unit never took, see ac_running.py)."""
     OWN_COMMANDS.expect(entity_id, mode=mode)
     state = hass.states.get(entity_id)
-    if state is not None and state.state == mode:
+    if not force and state is not None and state.state == mode:
         return
     await hass.services.async_call(
         "climate",
@@ -496,6 +511,8 @@ class Drivers:
         # AC units CozyNomics switched on and hasn't released yet. Persisted,
         # so a restart still releases a unit it turned on before.
         self._driven_ac: set[str] = set()
+        # AC units that say "off" but whose own sensor says they still run.
+        self._off_check = OffConfirmation()
         self._boiler_demand: dict[str, BoilerDemandDriver] = {}
         self._fed: dict[str, tuple[float, datetime]] = {}
         # The boiler thermostat's own setpoint while demand has raised it.
@@ -615,6 +632,8 @@ class Drivers:
                 # command (its board rebooting just then) would otherwise
                 # run on with nobody to switch it off.
 
+        await self._confirm_ac_off(config, owner, contexts)
+
         # Units no longer in the config at all are released too.
         configured = {u.get("climate_entity") for u in config.get("ac_units", [])}
         for entity_id in self._driven_ac - configured:
@@ -622,6 +641,75 @@ class Drivers:
         self._driven_ac &= configured
         if self._driven_ac != before:
             self._save()
+
+    async def _confirm_ac_off(
+        self,
+        config: dict[str, Any],
+        owner: dict[str, RoomDecision],
+        contexts: dict[str, Context],
+    ) -> None:
+        """Send "off" again to every AC unit that says it is off while its own
+        device says it still runs (see ac_running.py), whoever switched it
+        off: its climate entity shows "off", so that is what was asked."""
+        hass = self._hass
+        seconds = config.get("general", {}).get("ac_off_confirm_seconds")
+        if seconds is None:
+            seconds = DEFAULT_GENERAL["ac_off_confirm_seconds"]
+        checked: set[str] = set()
+        names = {r["id"]: r.get("name") for r in config.get("rooms", [])}
+        now = dt_util.utcnow()
+        for unit in config.get("ac_units", []):
+            entity_id = unit.get("climate_entity")
+            if not entity_id:
+                continue
+            checked.add(entity_id)
+            state = hass.states.get(entity_id)
+            if not seconds or state is None or state.state != "off":
+                self._off_check.forget(entity_id)
+                continue
+            running = reports_running(hass, entity_id)
+            if running is None:
+                self._off_check.forget(entity_id)
+                continue
+            if not self._off_check.due(
+                entity_id, running, now, timedelta(seconds=float(seconds))
+            ):
+                continue
+            _LOGGER.warning(
+                "%s says it is off but its unit still runs: sending off again (try %d)",
+                entity_id,
+                self._off_check.tries(entity_id),
+            )
+            room = owner.get(unit["id"])
+            await set_hvac_mode(
+                hass,
+                entity_id,
+                "off",
+                contexts.get(room.room_id) if room else None,
+                force=True,
+            )
+            if self._off_check.needs_alert(entity_id):
+                name = state.attributes.get("friendly_name") or entity_id
+                minutes = int(MAX_RETRY_INTERVAL.total_seconds() // 60)
+                send_alert(
+                    hass,
+                    KIND_AC_NOT_OFF,
+                    urgent=True,
+                    room_id=room.room_id if room else None,
+                    room_name=names.get(room.room_id) if room else None,
+                    title=f"{name} won't switch off",
+                    message=(
+                        f"{name} shows as off but is still running after "
+                        f"{self._off_check.tries(entity_id)} tries to switch it off, the "
+                        f"last after a {minutes}-minute wait. CozyNomics keeps trying every "
+                        f"{minutes} minutes. Switch it off with its remote, or check it."
+                    ),
+                    notification_id=_ac_alert_id(entity_id),
+                )
+        self._off_check.keep_only(checked)
+        for entity_id in self._off_check.pop_resolved():
+            _LOGGER.info("%s has switched off after all", entity_id)
+            clear_alert(hass, _ac_alert_id(entity_id))
 
     # -- Electric heaters ----------------------------------------------------------
 
