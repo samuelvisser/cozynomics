@@ -1,0 +1,100 @@
+blueprint:
+  name: CozyNomics - away flag from presence
+  description: >-
+    Switch an Away flag on once everyone has been gone for a while, and off
+    again as soon as someone is home. Pair it with the "away from home"
+    blueprint, which does what Away means for the rooms. A flag switched off by
+    hand while everyone is still out stays off until everyone has left again.
+  domain: automation
+  source_url: https://github.com/samuelvisser/cozynomics/blob/main/blueprints/automation/cozynomics/away_from_presence.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    away_flag:
+      name: Away flag
+      selector:
+        entity:
+          domain: input_boolean
+    people:
+      name: People
+      description: People or device trackers that count. Everyone must be away.
+      selector:
+        entity:
+          domain: [person, device_tracker]
+          multiple: true
+    away_minutes:
+      name: Everyone away for
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 720
+          unit_of_measurement: min
+    off_on_return:
+      name: Switch off when someone comes home
+      default: true
+      selector:
+        boolean: {}
+    left_actions:
+      name: Also when everyone has left
+      description: For example a notification.
+      default: []
+      selector:
+        action: {}
+    back_actions:
+      name: Also when someone is back
+      default: []
+      selector:
+        action: {}
+
+mode: queued
+
+trigger_variables:
+  people: !input people
+
+triggers:
+  - alias: Everyone is somewhere other than home (an unknown state doesn't count)
+    trigger: template
+    value_template: >-
+      {{ people | count > 0 and
+         people | map('states') | reject('in', ['home', 'unknown', 'unavailable']) | list | count
+         == people | count }}
+    for:
+      minutes: !input away_minutes
+    id: left
+  - trigger: state
+    entity_id: !input people
+    to: home
+    id: back
+
+variables:
+  away_flag: !input away_flag
+  off_on_return: !input off_on_return
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: left
+          - condition: template
+            value_template: "{{ is_state(away_flag, 'off') }}"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: "{{ away_flag }}"
+          - sequence: !input left_actions
+      - conditions:
+          - condition: trigger
+            id: back
+          - condition: template
+            value_template: "{{ off_on_return and is_state(away_flag, 'on') }}"
+          - alias: Not from a restart or an outage
+            condition: template
+            value_template: >-
+              {{ trigger.from_state is not none and
+                 trigger.from_state.state not in ['unknown', 'unavailable'] }}
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: "{{ away_flag }}"
+          - sequence: !input back_actions

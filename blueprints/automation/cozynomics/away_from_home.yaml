@@ -1,0 +1,151 @@
+blueprint:
+  name: CozyNomics - away from home
+  description: >-
+    While an Away flag is on, switch the CozyNomics rooms off, each to its own
+    off mode (frost protection unless the room says otherwise), and optionally
+    activate scenes (lights off, fans off). When the flag goes off again, rooms
+    with a CozyNomics schedule take what their schedule asks for now, and rooms
+    without one that were heating or cooling get their mode back.
+
+
+    Also name the flag under CozyNomics' "Pause schedules while" (Configure ›
+    Defaults), so no schedule switches a room back on while you're away.
+
+
+    The rooms that were on are remembered in a text helper, so a restart while
+    you're away loses nothing. Give that helper a maximum length of 255.
+  domain: automation
+  source_url: https://github.com/samuelvisser/cozynomics/blob/main/blueprints/automation/cozynomics/away_from_home.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    away_flag:
+      name: Away flag
+      description: On while nobody is home, for example an input_boolean "Away".
+      selector:
+        entity:
+          domain: [input_boolean, binary_sensor, switch]
+    rooms:
+      name: Rooms
+      description: The CozyNomics room thermostats to switch off.
+      selector:
+        entity:
+          integration: cozynomics
+          domain: climate
+          multiple: true
+    memory:
+      name: Remember rooms in
+      description: A text helper (maximum length 255) that holds which rooms were on.
+      selector:
+        entity:
+          domain: input_text
+    scenes:
+      name: Also activate
+      description: Scenes for the rest of the house while away (lights, fans).
+      default: []
+      selector:
+        entity:
+          domain: scene
+          multiple: true
+    restore_delay:
+      name: Wait before restoring
+      description: >-
+        Gives CozyNomics time to resume its schedules first, so only rooms that
+        are still off afterwards get their mode back.
+      default: 10
+      selector:
+        number:
+          min: 0
+          max: 300
+          unit_of_measurement: s
+
+mode: queued
+
+triggers:
+  - trigger: state
+    entity_id: !input away_flag
+    from: "off"
+    to: "on"
+    id: away
+  - trigger: state
+    entity_id: !input away_flag
+    from: "on"
+    to: "off"
+    id: home
+
+variables:
+  rooms: !input rooms
+  memory: !input memory
+  scenes: !input scenes
+  restore_delay: !input restore_delay
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: away
+        sequence:
+          - alias: Remember the rooms that are on, and their mode
+            action: input_text.set_value
+            target:
+              entity_id: "{{ memory }}"
+            data:
+              value: >-
+                {% set ns = namespace(out=[]) %}
+                {% for room in rooms if states(room) not in ['off', 'unavailable', 'unknown'] %}
+                  {% set ns.out = ns.out + [room.split('.')[1] ~ '=' ~ states(room)] %}
+                {% endfor %}
+                {{ ns.out | join(',') }}
+          - alias: Switch the rooms off (each to its own off mode)
+            action: climate.turn_off
+            target:
+              entity_id: "{{ rooms }}"
+          - if:
+              - condition: template
+                value_template: "{{ scenes | length > 0 }}"
+            then:
+              - action: scene.turn_on
+                target:
+                  entity_id: "{{ scenes }}"
+      - conditions:
+          - condition: trigger
+            id: home
+        sequence:
+          - delay:
+              seconds: "{{ restore_delay }}"
+          - repeat:
+              for_each: >-
+                {{ states(memory).split(',') | map('trim') | select('search', '=') | list }}
+              sequence:
+                - variables:
+                    room: "climate.{{ repeat.item.split('=')[0] }}"
+                    mode: "{{ repeat.item.split('=')[1] }}"
+                    room_entities: "{{ device_entities(device_id(room)) if device_id(room) else [] }}"
+                    preset_entity: >-
+                      {{ room_entities | select('match', '^select[.].*_scheduled_preset$') | first | default('') }}
+                    temperature_entity: >-
+                      {{ room_entities | select('match', '^number[.].*_scheduled_temperature$') | first | default('') }}
+                    preset: "{{ states(preset_entity) if preset_entity else 'unknown' }}"
+                    temperature: "{{ states(temperature_entity) if temperature_entity else 'unknown' }}"
+                    scheduled: >-
+                      {{ preset != 'No schedule' and
+                         (preset not in ['unknown', 'unavailable'] or
+                          temperature not in ['unknown', 'unavailable']) }}
+                - alias: >-
+                    Only rooms still off and without a schedule: scheduled rooms
+                    take their current slot when the pause ends
+                  if:
+                    - condition: template
+                      value_template: "{{ is_state(room, 'off') and not scheduled }}"
+                  then:
+                    - action: climate.set_hvac_mode
+                      continue_on_error: true
+                      target:
+                        entity_id: "{{ room }}"
+                      data:
+                        hvac_mode: "{{ mode }}"
+          - action: input_text.set_value
+            target:
+              entity_id: "{{ memory }}"
+            data:
+              value: ""
