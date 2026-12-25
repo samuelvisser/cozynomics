@@ -123,7 +123,8 @@ def _preset_modes_for_room(room: dict) -> list[str]:
     presets = [MODE_AUTO]
     if room.get("ac_unit_ids"):
         presets.append(SOURCE_AC)
-    if room.get("radiator_entities"):
+    if room.get("radiator_entities") or room.get("manual_radiator"):
+        # A manual radiator is heated by the boiler too: radiators only.
         presets.append(SOURCE_BOILER)
     return presets
 
