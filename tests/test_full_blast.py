@@ -9,6 +9,8 @@ from .test_decision_loop import (
     AC,
     _ac,
     _coordinator,
+    _emma,
+    _emma_boiler,
     _room,
     THERMOSTAT,
     VALVE,
@@ -59,6 +61,50 @@ async def test_thermostat_above_23_is_full_blast_heating_until_21(
     assert not decision.full_blast == "heat" and "room" not in coordinator.full_blasts
     assert decision.source == "ac" and decision.target == 23 and decision.radiator_assist == 30
     assert services.to("climate.set_temperature", AC) == [{"entity_id": AC, "temperature": 23}]
+
+
+async def test_full_blast_fires_the_boiler_for_a_manual_radiator_too(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A room whose radiator CozyNomics can't shut still gets its radiator
+    heat on full blast: the AC at full and the boiler firing."""
+    coordinator = await _coordinator(
+        hass,
+        _room(ac_entities=[AC], manual_radiator=True),
+        boiler=_emma_boiler(),
+    )
+    _room_temp(hass, 19.0)
+    _ac(hass)
+    _emma(hass, own=20.0)
+    _thermostat(hass, 26)
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.full_blast == "heat" and decision.source == "ac"
+    assert services.to("climate.set_temperature", AC) == [{"entity_id": AC, "temperature": 31}]
+    assert coordinator.boiler_status.room_ids == ["room"]
+    assert coordinator.boiler_status.firing and coordinator.boiler_status.full_blast
+
+
+async def test_full_blast_leaves_a_manual_radiator_set_to_off_alone(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _coordinator(
+        hass,
+        _room(ac_entities=[AC], manual_radiator=True),
+        boiler=_emma_boiler(),
+    )
+    coordinator.radiator_advice.set_current("room", 0)
+    _room_temp(hass, 19.0)
+    _ac(hass)
+    _emma(hass, own=20.0)
+    _thermostat(hass, 26)
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.full_blast == "heat" and decision.source == "ac"
+    assert decision.radiator_assist is None
+    assert not coordinator.boiler_status.firing
 
 
 async def test_a_device_turned_to_max_is_full_blast_too(hass: HomeAssistant, services: Services) -> None:
