@@ -361,3 +361,44 @@ async def test_turning_the_room_off_ends_a_setpoint_full_blast(
     _thermostat(hass, 23, mode="off")
     await _run(hass, coordinator)
     assert "room" not in coordinator.full_blasts
+
+
+async def test_an_ac_switched_off_by_hand_leaves_the_room_to_its_radiators(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """An AC switched off by hand stays off for the schedule block, also
+    after full blast ends; the room is heated as if it had no AC."""
+    coordinator = await _coordinator(
+        hass,
+        _room(ac_entities=[AC], manual_radiator=True),
+        boiler=_emma_boiler(),
+    )
+    _room_temp(hass, 19.0)
+    _ac(hass)
+    _emma(hass, own=20.0)
+    _thermostat(hass, 26)
+    await _run(hass, coordinator)
+    _thermostat(hass, 23)
+    _ac(hass, "heat", 31)
+    await _run(hass, coordinator)
+
+    _ac(hass, "off", 31)  # switched off with its remote
+    await hass.async_block_till_done()
+    await _run(hass, coordinator)
+    assert coordinator.overrides["room"].mode == "off"
+    decision = coordinator.room_decisions["room"]
+    assert decision.full_blast == "heat" and decision.source == "boiler"
+    assert decision.hand_set == [AC]
+    assert "switched off by hand, left off" in decision.reason
+    assert coordinator.boiler_status.firing
+
+    # Full blast over: the radiators carry on to the target, the AC stays off.
+    _room_temp(hass, 21.0)
+    services.clear()
+    await _run(hass, coordinator)
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert not decision.full_blast and decision.source == "boiler"
+    assert coordinator.boiler_status.firing
+    assert services.to("climate.set_hvac_mode", AC) == []
+    assert services.to("climate.set_temperature", AC) == []

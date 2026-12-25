@@ -259,6 +259,20 @@ def _room_direction_limit(hass: HomeAssistant, room: dict) -> str | None:
     return state.state
 
 
+def _leave_out(decision: RoomDecision, device: str, ac_units_by_id: dict) -> None:
+    """The room decides as if it didn't have `device` (switched off by
+    hand): the drivers leave it as it is (`hand_set`) and the room's other
+    sources serve it."""
+    decision.hand_set = [*decision.hand_set, device]
+    decision.ac_unit_ids = [
+        unit_id
+        for unit_id in decision.ac_unit_ids
+        if ac_units_by_id.get(unit_id, {}).get("climate_entity") != device
+    ]
+    decision.radiator_entities = [v for v in decision.radiator_entities if v != device]
+    decision.heater_entities = [h for h in decision.heater_entities if h != device]
+
+
 def _room_source_preference(hass: HomeAssistant, room: dict) -> str | None:
     """The ac/boiler/auto source preference set live on the thermostat
     itself (its `preset_mode` — physical, via its own firmware, or the
@@ -744,9 +758,10 @@ class CozyNomicsCoordinator:
             kind = KIND_VALVE
             # The valve's own setpoint replaces a power set by hand.
             self._release_valve_power(room["id"], entity_id)
-        if room["id"] in self.full_blasts:
+        if room["id"] in self.full_blasts and new.state != "off":
             # Full blast keeps every other source at full: only this device
-            # follows the person, until full blast ends.
+            # follows the person, until full blast ends. Switched off, it
+            # stays off for the schedule block like any other (_pin_device).
             self._blast_hand.setdefault(room["id"], set()).add(entity_id)
             _LOGGER.debug("%s changed by hand during full blast: left as set", entity_id)
             self._hass.async_create_task(self.async_run_once(), "cozynomics_blast_hand")
@@ -1645,6 +1660,14 @@ class CozyNomicsCoordinator:
                 note=decision.note,
                 pinned_device=decision.pinned_device,
             )
+            for device in decision.hand_set:
+                state = self._hass.states.get(device)
+                what = (
+                    "switched off by hand, left off"
+                    if state is not None and state.state == "off"
+                    else "set by hand, left as it is"
+                )
+                decision.reason = f"{decision.reason} — {_friendly_name(self._hass, device)} {what}"
             if decision.empty_room and decision.mode != MODE_OFF and not decision.window_open:
                 decision.reason = f"{decision.reason} — {decision.empty_room}"
             if decision.making_room and decision.mode != MODE_OFF and not decision.window_open:
@@ -1835,6 +1858,12 @@ class CozyNomicsCoordinator:
             self._check_full_blast(room, general)
 
             override = self.overrides.get(room_id)
+            if override is not None and override.mode == "off" and not override.helpers:
+                # A device switched off by hand stays off until the schedule
+                # moves on; the room carries on with its other sources, as
+                # if it didn't have that one (full blast included).
+                _leave_out(decision, override.device, ac_units_by_id)
+                override = None
             # A radiator valve set by hand under position control: its
             # setpoint became the room's, and CozyNomics heats the room with
             # its radiators only, still setting how far the valves open.
@@ -1970,9 +1999,7 @@ class CozyNomicsCoordinator:
                         manual_fires_boiler=full_blast_fires_boiler(boiler, room),
                     )
                     if hand := self._blast_hand.get(room_id):
-                        decision.hand_set = sorted(hand)
-                        names = ", ".join(_friendly_name(hass, d) for d in decision.hand_set)
-                        decision.note += f"; {names} set by hand, left as it is"
+                        decision.hand_set = sorted({*decision.hand_set, *hand})
                     continue
 
             band = room.get("comfort_band") or default_band
