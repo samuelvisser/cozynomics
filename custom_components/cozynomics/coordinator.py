@@ -2405,7 +2405,9 @@ class CozyNomicsCoordinator:
         )
         if ac_ok:
             decision.source = SOURCE_AC
-            if radiators and decision.radiator_entities:
+            if radiators:
+                # The radiators too, smart valves wide open or a manual
+                # radiator: either way the boiler fires for this room.
                 decision.radiator_assist = 100.0
         elif radiators:
             decision.source = SOURCE_BOILER
