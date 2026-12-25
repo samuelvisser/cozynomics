@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import pytest
+
+from custom_components.cozynomics.coordinator import STARTUP_HOLD
 from homeassistant.core import HomeAssistant
 
 from .test_decision_loop import (
@@ -15,6 +17,7 @@ from .test_decision_loop import (
     THERMOSTAT,
     VALVE,
     VALVE_CLOSING,
+    SENSOR,
     Services,
     _hybrid_room,
     _room_temp,
@@ -84,6 +87,103 @@ async def test_full_blast_fires_the_boiler_for_a_manual_radiator_too(
     assert services.to("climate.set_temperature", AC) == [{"entity_id": AC, "temperature": 31}]
     assert coordinator.boiler_status.room_ids == ["room"]
     assert coordinator.boiler_status.firing and coordinator.boiler_status.full_blast
+
+
+async def test_full_blast_ac_only_for_a_manual_radiator_by_setting(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """full_blast_manual_radiator "ac": the boiler's heat would reach every
+    open manual radiator, so it stays off while the AC can heat."""
+    coordinator = await _coordinator(
+        hass,
+        _room(ac_entities=[AC], manual_radiator=True),
+        boiler=_emma_boiler(full_blast_manual_radiator="ac"),
+    )
+    _room_temp(hass, 19.0)
+    _ac(hass)
+    _emma(hass, own=20.0)
+    _thermostat(hass, 26)
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.full_blast == "heat" and decision.source == "ac"
+    assert decision.radiator_assist is None
+    assert not coordinator.boiler_status.firing
+
+
+async def test_a_room_can_choose_its_own_manual_radiator_full_blast(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _coordinator(
+        hass,
+        _room(ac_entities=[AC], manual_radiator=True, full_blast_manual_radiator="boiler"),
+        boiler=_emma_boiler(full_blast_manual_radiator="ac"),
+    )
+    _room_temp(hass, 19.0)
+    _ac(hass)
+    _emma(hass, own=20.0)
+    _thermostat(hass, 26)
+    await _run(hass, coordinator)
+
+    assert coordinator.room_decisions["room"].radiator_assist == 100
+    assert coordinator.boiler_status.firing
+
+
+async def test_a_device_set_by_hand_during_full_blast_leaves_the_rest_at_full(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """The AC changed by hand during full blast follows the person; the
+    radiators and the boiler stay at full, and full blast carries on."""
+    coordinator = await _hybrid_room(hass)
+    _thermostat(hass, 26)
+    await _run(hass, coordinator)
+    _thermostat(hass, 23)
+    _ac(hass, "heat", 31)
+    await _run(hass, coordinator)
+    services.clear()
+
+    _ac(hass, "heat", 21)  # someone turns the AC down with its remote
+    await hass.async_block_till_done()
+    await _run(hass, coordinator)
+
+    assert "room" not in coordinator.overrides
+    decision = coordinator.room_decisions["room"]
+    assert decision.full_blast == "heat" and decision.radiator_assist == 100
+    assert decision.hand_set == [AC] and not decision.pinned_device
+    assert "set by hand, left as it is" in decision.reason
+    assert services.to("climate.set_temperature", AC) == []  # left at 21
+    assert services.to("climate.set_temperature", THERMOSTAT) == []  # target kept
+    assert coordinator.boiler_status.firing
+
+    # Full blast over: the AC is CozyNomics' again.
+    _room_temp(hass, 21.0)
+    await _run(hass, coordinator)
+    await _run(hass, coordinator)
+    assert coordinator.room_decisions["room"].hand_set == []
+    assert "room" not in coordinator._blast_hand
+
+
+async def test_just_after_startup_a_room_without_a_reading_keeps_its_ac_running(
+    hass: HomeAssistant, services: Services
+) -> None:
+    coordinator = await _hybrid_room(hass)
+    _thermostat(hass, 26)
+    await _run(hass, coordinator)
+    _ac(hass, "heat", 31)
+    services.clear()
+
+    hass.states.async_set(SENSOR, "unavailable")  # sensors not back yet
+    await _run(hass, coordinator)
+
+    assert coordinator.room_decisions["room"].holding
+    assert services.to("climate.set_hvac_mode", AC) == []
+    assert services.to("climate.set_temperature", AC) == []
+
+    # Long after startup a lost reading still stops the room.
+    coordinator._started -= STARTUP_HOLD
+    await _run(hass, coordinator)
+    assert not coordinator.room_decisions["room"].holding
+    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
 
 
 async def test_full_blast_leaves_a_manual_radiator_set_to_off_alone(

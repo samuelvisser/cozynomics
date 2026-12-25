@@ -137,6 +137,16 @@ VALVE_CONTROLS = [VALVE_CONTROL_THERMOSTATIC, VALVE_CONTROL_POSITION]
 # A room's setting may also defer to the house-wide one.
 VALVE_CONTROL_INHERIT = "inherit"
 
+# What a room with a manual radiator (one CozyNomics can't shut) does on full
+# blast heating: also fire the boiler, so its radiator heats along with the
+# AC, or leave the boiler to the AC. The boiler's heat reaches every open
+# manual radiator in the house, so firing it warms those rooms too. Without
+# a working AC the radiator is all such a room has, so the boiler fires
+# either way. A room's setting may defer to the boiler's (VALVE_CONTROL_INHERIT).
+FULL_BLAST_MANUAL_BOILER = "boiler"
+FULL_BLAST_MANUAL_AC = "ac"
+FULL_BLAST_MANUAL_RADIATOR = [FULL_BLAST_MANUAL_BOILER, FULL_BLAST_MANUAL_AC]
+
 DEFAULT_BOILER: dict = {
     "enabled": False,
     "protocol": BOILER_PROTOCOL_OPENTHERM,
@@ -186,6 +196,9 @@ DEFAULT_BOILER: dict = {
     # hotter than usual (night.hot_water_share), so not at all while it
     # isn't. See coordinator._spare_hot_water.
     "full_blast_spare_rooms": True,
+    # A room with a manual radiator on full blast heating: fire the boiler
+    # too, or AC only (FULL_BLAST_MANUAL_RADIATOR). Rooms can set their own.
+    "full_blast_manual_radiator": FULL_BLAST_MANUAL_BOILER,
     # While only frost protection needs the boiler (room_mode.py): cool
     # water, at its most efficient, rising to the cold value as the outside
     # drops from 0 to -10 °C (room_mode.frost_flow_setpoint).

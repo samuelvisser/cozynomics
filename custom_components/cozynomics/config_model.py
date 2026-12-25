@@ -49,6 +49,7 @@ from .const import (
     THERMOSTAT_SOURCE_VIRTUAL,
     THERMOSTAT_SOURCES,
     VALVE_CONTROLS,
+    FULL_BLAST_MANUAL_RADIATOR,
     VALVE_IDLE_MODES,
     VALVE_IDLE_STANDBY,
     virtual_thermostat_entity_id,
@@ -280,6 +281,11 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     boiler["full_blast_spare_rooms"] = bool(
         raw.get("full_blast_spare_rooms", DEFAULT_BOILER["full_blast_spare_rooms"])
     )
+    manual = raw.get("full_blast_manual_radiator")
+    boiler["full_blast_manual_radiator"] = (
+        manual if manual in FULL_BLAST_MANUAL_RADIATOR
+        else DEFAULT_BOILER["full_blast_manual_radiator"]
+    )
     # Called `away_setpoint` before 0.20, when Away lowered it too.
     boiler["lowered_setpoint"] = as_float(raw.get("lowered_setpoint", raw.get("away_setpoint")))
     control = raw.get("valve_control")
@@ -350,6 +356,12 @@ def normalise_room(room_id: str, raw: Mapping[str, Any]) -> dict[str, Any] | Non
         # None follows the house-wide `valve_control` of the boiler settings.
         "valve_control": (
             raw.get("valve_control") if raw.get("valve_control") in VALVE_CONTROLS else None
+        ),
+        # None follows the boiler's `full_blast_manual_radiator`.
+        "full_blast_manual_radiator": (
+            raw.get("full_blast_manual_radiator")
+            if raw.get("full_blast_manual_radiator") in FULL_BLAST_MANUAL_RADIATOR
+            else None
         ),
         "ac_entities": as_entity_list(raw.get("ac_entities")),
         # The rooms whose warmth reaches this one (heat_yield.py); none means

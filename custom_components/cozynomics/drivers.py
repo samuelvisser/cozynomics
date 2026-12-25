@@ -581,7 +581,17 @@ class Drivers:
                 if decision.source == SOURCE_AC and decision.direction is not None:
                     serving.setdefault(unit_id, decision)
 
+        # Left as they are: set by hand (a pin, or during full blast), or in
+        # a room held just after startup.
         pinned = {d.pinned_device for d in decisions if d.pinned_device}
+        pinned |= {device for d in decisions for device in d.hand_set}
+        pinned |= {
+            units[unit_id]
+            for d in decisions
+            if d.holding
+            for unit_id in d.ac_unit_ids
+            if units.get(unit_id)
+        }
         before = set(self._driven_ac)
         for unit in config.get("ac_units", []):
             entity_id = unit.get("climate_entity")
@@ -724,7 +734,9 @@ class Drivers:
         for decision in decisions:
             ctx = contexts.get(decision.room_id)
             for heater in decision.heater_entities:
-                if heater == decision.pinned_device:
+                if decision.holding:
+                    continue  # just after startup: left as it is
+                if heater == decision.pinned_device or heater in decision.hand_set:
                     # Set by hand: leave it, take it back once that ends.
                     if heater_on(hass, heater):
                         self._driven_heaters.add(heater)
@@ -841,6 +853,8 @@ class Drivers:
                 room_opening = (
                     valve_opening(decision.target, room_temp, room_boiler) if room_wants_heat else 0.0
                 )
+            if decision.holding:
+                continue  # just after startup: its valves are left as they are
             for valve in decision.radiator_entities:
                 # Following a device set by hand: only its helpers heat.
                 wants_heat, opening = (
@@ -859,7 +873,9 @@ class Drivers:
                 elif held_power is not None:
                     # Its power was set by hand (fan.py): held there.
                     wants_heat, opening = held_power > 0, held_power
-                elif valve == decision.pinned_device and not valve_leads:
+                elif (
+                    valve == decision.pinned_device and not valve_leads
+                ) or valve in decision.hand_set:
                     # Set by hand: it regulates itself on the setpoint it was
                     # given, so any opening CozyNomics held is let go.
                     if held := find_position_control(hass, valve):

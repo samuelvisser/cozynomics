@@ -452,6 +452,7 @@
               "night_flow_setpoint": "Night flow temperature",
               "full_blast_flow_setpoint": "Full blast flow temperature",
               "full_blast_spare_rooms": "Spare other rooms during full blast",
+              "full_blast_manual_radiator": "Rooms with a manual radiator on full blast",
               "frost_flow_setpoint": "Frost protection flow temperature",
               "frost_flow_setpoint_cold": "Frost protection flow temperature in a hard frost",
               "min_on_minutes": "Burner on for at least",
@@ -479,6 +480,7 @@
               "flow_setpoint": "Flow temperature only: the water temperature asked for while rooms need heat.",
               "night_flow_setpoint": "Flow temperature only: the cooler water asked for at night (general settings, Night), so radiators are safe to sleep next to. Full blast gets its own temperature (below). Set it to the day temperature to keep that all night.",
               "full_blast_flow_setpoint": "Flow temperature only: the water asked for while any room is on full blast (its switch, or a setpoint above Boost above), day or night.",
+              "full_blast_manual_radiator": "When a room with a manual radiator goes on full blast heating. Fire the boiler: its radiator heats along with the AC, but the boiler's heat also reaches every other open manual radiator. AC only: the boiler stays off for it, unless its AC can't heat. Rooms can choose their own.",
               "full_blast_spare_rooms": "While a room is on full blast, the other rooms leave the boiler's heat to it: a room with an AC heats with the AC and keeps its radiators closed. A radiator-only room opens its valves less, by as much as the full blast water is hotter than it would be otherwise (flow temperature only), so not at all while it's no hotter.",
               "frost_flow_setpoint": "Flow temperature only: the water asked for while only frost protection needs heat (a room in frost protection that got too cold, or valves at their frost standby). Cool water is the most efficient, and plenty for a room held at frost level.",
               "frost_flow_setpoint_cold": "Used instead from -10 °C outside; between 0 and -10 °C it rises gradually from the frost protection flow temperature.",
@@ -607,6 +609,7 @@
                 "boiler_off_above": "Keep the boiler off above",
                 "manual_warm_enough": "Warm enough at (off, no schedule)",
                 "boiler_headroom": "Make room for the boiler by",
+                "full_blast_manual_radiator": "Manual radiator on full blast",
                 "off_mode": "Thermostat off means",
                 "valve_idle": "Radiator valves while no heat is needed",
                 "override_window_hours": "Hand changes before a schedule change",
@@ -630,6 +633,7 @@
                 "boiler_off_above": "Only for a room with a manual radiator. While this room is warmer than this, the boiler isn't used for other rooms. Empty follows the boiler setting.",
                 "manual_warm_enough": "Only for a room with a manual radiator. While this room is off and has no schedule, other rooms don't fire the boiler for a radiator base once it is this warm. Empty follows the boiler setting.",
                 "boiler_headroom": "Only for a room with a manual radiator. How far it may drop below its target before (and while) the boiler heats a room only radiators heat. 0 turns it off for this room. Empty follows the boiler setting.",
+                "full_blast_manual_radiator": "Only for a room with a manual radiator. Whether full blast heating also fires the boiler for it (the boiler's heat reaches every open manual radiator), or leaves it to the AC. Follow the boiler settings, or choose for this room.",
                 "off_mode": "What switching the room's thermostat off does. Frost protection keeps the radiator valves at the frost protection temperature and turns the room on if it gets that cold; Off switches everything off, with no frost protection.",
                 "valve_idle": "While the room is on but needs no radiator heat. Frost standby keeps the valves at the boiler's valve standby temperature, so the room can't freeze. Off closes them completely, for a room that is aired all the time; it has no frost protection.",
                 "override_window_hours": "A target set by hand this close before a schedule change also holds through the block after it. Empty follows the house setting.",
@@ -745,6 +749,19 @@
         "inherit": "Follow the boiler settings",
         "thermostatic": "Thermostatic (the valve regulates itself)",
         "position": "Position (CozyNomics sets how far it opens)"
+      }
+    },
+    "full_blast_manual_radiator": {
+      "options": {
+        "boiler": "Fire the boiler too (radiator and AC)",
+        "ac": "AC only (radiator only if the AC can't heat)"
+      }
+    },
+    "room_full_blast_manual_radiator": {
+      "options": {
+        "inherit": "Follow the boiler settings",
+        "boiler": "Fire the boiler too (radiator and AC)",
+        "ac": "AC only (radiator only if the AC can't heat)"
       }
     },
     "off_mode": {
