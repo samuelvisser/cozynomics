@@ -405,7 +405,7 @@ class CozyNomicsCoordinator:
         self.full_blasts: dict[str, FullBlast] = {}
         # Devices set by hand during a room's full blast: left as set, the
         # rest at full, until full blast ends (see _handle_device_change).
-        self._blast_hand: dict[str, set[str]] = {}
+        self.blast_hand: dict[str, set[str]] = {}
         self._started = dt_util.utcnow()
         # When a device set past a full-blast limit last started one, per room.
         self._blast_by_device: dict[str, datetime] = {}
@@ -572,6 +572,8 @@ class CozyNomicsCoordinator:
         await self.meters.async_load()
         await self.expected_weather.async_load()
         await self.hand_memory.async_load(self)
+        # A schedule replaying its current slot now isn't a new change.
+        self.schedule.started = self._started
 
     def add_listener(self, callback_fn) -> None:
         self._listeners.append(callback_fn)
@@ -762,7 +764,7 @@ class CozyNomicsCoordinator:
             # Full blast keeps every other source at full: only this device
             # follows the person, until full blast ends. Switched off, it
             # stays off for the schedule block like any other (_pin_device).
-            self._blast_hand.setdefault(room["id"], set()).add(entity_id)
+            self.blast_hand.setdefault(room["id"], set()).add(entity_id)
             _LOGGER.debug("%s changed by hand during full blast: left as set", entity_id)
             self._hass.async_create_task(self.async_run_once(), "cozynomics_blast_hand")
             return
@@ -1810,7 +1812,7 @@ class CozyNomicsCoordinator:
         for room in config.get("rooms", []):
             room_id = room["id"]
             if room_id not in self.full_blasts:
-                self._blast_hand.pop(room_id, None)  # full blast over: back to normal
+                self.blast_hand.pop(room_id, None)  # full blast over: back to normal
             mode = room.get("mode", MODE_AUTO)
             decision = RoomDecision(
                 room_id=room_id,
@@ -1998,7 +2000,7 @@ class CozyNomicsCoordinator:
                         ac_units_by_id, groups_by_id,
                         manual_fires_boiler=full_blast_fires_boiler(boiler, room),
                     )
-                    if hand := self._blast_hand.get(room_id):
+                    if hand := self.blast_hand.get(room_id):
                         decision.hand_set = sorted({*decision.hand_set, *hand})
                     continue
 

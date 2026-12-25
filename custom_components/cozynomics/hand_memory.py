@@ -134,6 +134,12 @@ def _dump_holds(coordinator: CozyNomicsCoordinator) -> dict[str, Any]:
             entry["hold"] = hold_to_dict(state.hold)
         if state.temporary:
             entry["temporary"] = {name: hold_to_dict(h) for name, h in state.temporary.items()}
+        if state.last_change is not None:
+            # What the schedule last wrote, so its replay after a restart
+            # isn't taken for a new change (schedule.REPLAY_WINDOW).
+            entry["targets"] = dict(state.targets)
+            entry["last_change"] = _time(state.last_change)
+            entry["last_applied"] = state.last_applied
         if entry:
             rooms[room_id] = entry
     return rooms
@@ -146,6 +152,12 @@ def _load_holds(coordinator: CozyNomicsCoordinator, data: Any) -> None:
         state = coordinator.schedule.room(room_id)
         if state.hold is None and isinstance(entry.get("hold"), dict):
             state.hold = hold_from_dict(entry["hold"])
+        if state.last_change is None and (last := _parse_time(entry.get("last_change"))):
+            state.last_change = last
+            state.last_applied = bool(entry.get("last_applied", True))
+            for edge, value in (entry.get("targets") or {}).items():
+                if isinstance(value, (int, float)):
+                    state.targets.setdefault(edge, float(value))
         for name, raw in (entry.get("temporary") or {}).items():
             if (
                 isinstance(raw, dict)
@@ -198,6 +210,30 @@ def _load_full_blasts(coordinator: CozyNomicsCoordinator, data: Any) -> None:
             coordinator.full_blasts.setdefault(room_id, blast)
 
 
+def _dump_blast_hand(coordinator: CozyNomicsCoordinator) -> dict[str, list[str]]:
+    return {room_id: sorted(devices) for room_id, devices in coordinator.blast_hand.items()}
+
+
+def _load_blast_hand(coordinator: CozyNomicsCoordinator, data: Any) -> None:
+    """Devices set by hand during a room's full blast (coordinator)."""
+    for room_id, devices in (data or {}).items():
+        if isinstance(devices, list):
+            coordinator.blast_hand.setdefault(room_id, set()).update(
+                d for d in devices if isinstance(d, str)
+            )
+
+
+def _dump_valve_power(coordinator: CozyNomicsCoordinator) -> dict[str, float]:
+    return dict(coordinator.valve_power)
+
+
+def _load_valve_power(coordinator: CozyNomicsCoordinator, data: Any) -> None:
+    """Radiator power set by hand (fan.py); it ends with its schedule hold."""
+    for valve, power in (data or {}).items():
+        if isinstance(power, (int, float)):
+            coordinator.valve_power.setdefault(valve, float(power))
+
+
 def _dump_frost_since(coordinator: CozyNomicsCoordinator) -> dict[str, str | None]:
     return {room_id: _time(since) for room_id, since in coordinator.frost_since.items()}
 
@@ -216,6 +252,8 @@ KEPT: tuple[Kept, ...] = (
     Kept("auto_levels", _dump_levels, _load_levels),
     Kept("full_blasts", _dump_full_blasts, _load_full_blasts),
     Kept("frost_since", _dump_frost_since, _load_frost_since),
+    Kept("blast_hand", _dump_blast_hand, _load_blast_hand),
+    Kept("valve_power", _dump_valve_power, _load_valve_power),
 )
 
 

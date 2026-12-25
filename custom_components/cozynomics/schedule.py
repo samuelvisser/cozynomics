@@ -21,6 +21,10 @@ pause ending leaves it alone.
 
 Several values written at one schedule change (heating and cooling) count as
 one change: arrivals within `SAME_CHANGE` of each other share one decision.
+Within `REPLAY_WINDOW` after a restart, a schedule writing the same values it
+last wrote is replaying its current slot: no new change. A slot missed while
+Home Assistant was down, replayed with other values, is a change as usual,
+so what it should have ended ends.
 
 The same rule (`ManualHold.survives`) holds for everything else a schedule
 sets: the room's auto level (a level set by hand also ends at a temperature
@@ -35,6 +39,10 @@ from datetime import datetime, timedelta
 
 # Writes this close together belong to the same schedule change.
 SAME_CHANGE = timedelta(seconds=90)
+# Just after a restart a schedule writes its current slot again (the
+# Scheduler integration does): the same values it last wrote are that slot
+# again, not a new schedule change, so changes by hand hold on.
+REPLAY_WINDOW = timedelta(minutes=10)
 
 EDGE_LOW = "low"
 EDGE_HIGH = "high"
@@ -128,6 +136,20 @@ class ScheduleHolds:
         self._rooms: dict[str, RoomSchedule] = {}
         # (room, name) of temporary states the last schedule change ended.
         self.ended: list[tuple[str, str]] = []
+        # When CozyNomics started (see REPLAY_WINDOW); None: no replays.
+        self.started: datetime | None = None
+
+    def _replay(self, state: RoomSchedule, targets: dict[str, float], now: datetime) -> bool:
+        """Whether `targets` are the schedule's last slot written again just
+        after a restart."""
+        return (
+            self.started is not None
+            and now - self.started <= REPLAY_WINDOW
+            and state.last_change is not None
+            and state.last_change < self.started
+            and bool(targets)
+            and all(state.targets.get(edge) == value for edge, value in targets.items())
+        )
 
     def set_temporary(self, room_id: str, name: str, now: datetime) -> None:
         """A temporary state began: it ends like a change by hand."""
@@ -178,6 +200,8 @@ class ScheduleHolds:
         """The schedule set the room's `targets` (edge -> value). Returns
         whether they apply now (False: a change by hand holds them back)."""
         state = self.room(room_id)
+        if self._replay(state, targets, now):
+            return state.last_applied  # the same slot again after a restart
         state.targets.update(targets)
         if state.last_change is not None and now - state.last_change <= SAME_CHANGE:
             # Part of the change that just arrived: same answer.
