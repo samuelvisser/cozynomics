@@ -160,7 +160,7 @@ async def test_a_device_set_by_hand_during_full_blast_leaves_the_rest_at_full(
     await _run(hass, coordinator)
     await _run(hass, coordinator)
     assert coordinator.room_decisions["room"].hand_set == []
-    assert "room" not in coordinator._blast_hand
+    assert "room" not in coordinator.blast_hand
 
 
 async def test_just_after_startup_a_room_without_a_reading_keeps_its_ac_running(

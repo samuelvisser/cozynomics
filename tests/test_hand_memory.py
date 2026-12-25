@@ -100,3 +100,69 @@ async def test_an_ac_switched_off_by_hand_stays_off_after_a_restart(
     assert restarted.schedule.hold("room") is not None
     assert "switched off by hand" in restarted.room_decisions["room"].reason
     assert services.to("climate.set_hvac_mode", AC) == []
+
+
+async def _blast_carried_through_a_change(hass: HomeAssistant, freezer):
+    """A room put on full blast and set to 22 by hand just before its
+    schedule's 19, then Home Assistant restarts."""
+    room = _room(ac_entities=[AC])
+    coordinator = await _coordinator(hass, room)
+    hass.states.async_set(THERMOSTAT, "heat", {"temperature": 22, "hvac_modes": ["off", "heat"]})
+    _room_temp(hass, 18.0)
+    _ac(hass, "heat", 22)
+    await _run(hass, coordinator)
+    await coordinator.async_set_full_blast("room", True)
+    freezer.tick(timedelta(minutes=10))
+    await coordinator.async_scheduled_targets("room", {"low": 19.0})  # carried through
+    assert "room" in coordinator.full_blasts
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+    freezer.tick(timedelta(minutes=4))  # a restart takes minutes
+    return room, await _coordinator(hass, room)
+
+
+async def test_a_schedule_replaying_its_slot_after_a_restart_is_no_new_change(
+    hass: HomeAssistant, services: Services, freezer
+) -> None:
+    _, restarted = await _blast_carried_through_a_change(hass, freezer)
+    # The Scheduler writes its current slot again at startup.
+    await restarted.async_scheduled_targets("room", {"low": 19.0})
+    await _run(hass, restarted)
+    assert "room" in restarted.full_blasts
+    assert restarted.schedule.hold("room") is None or restarted.schedule.hold("room").carried
+
+
+async def test_a_slot_missed_during_a_restart_still_ends_what_it_should(
+    hass: HomeAssistant, services: Services, freezer
+) -> None:
+    _, restarted = await _blast_carried_through_a_change(hass, freezer)
+    # A later slot fell while Home Assistant was down: replayed with its value.
+    await restarted.async_scheduled_targets("room", {"low": 15.0})
+    await _run(hass, restarted)
+    assert "room" not in restarted.full_blasts
+
+
+async def test_a_device_set_by_hand_during_full_blast_stays_so_after_a_restart(
+    hass: HomeAssistant, services: Services, freezer
+) -> None:
+    room = _room(ac_entities=[AC])
+    coordinator = await _coordinator(hass, room)
+    hass.states.async_set(THERMOSTAT, "heat", {"temperature": 21, "hvac_modes": ["off", "heat"]})
+    _room_temp(hass, 17.0)
+    _ac(hass, "heat", 31)
+    await _run(hass, coordinator)
+    await coordinator.async_set_full_blast("room", True)
+    _ac(hass, "heat", 24)  # its remote
+    await hass.async_block_till_done()
+    assert coordinator.blast_hand["room"] == {AC}
+    freezer.tick(timedelta(seconds=10))
+    async_fire_time_changed(hass)
+    await hass.async_block_till_done()
+
+    restarted = await _coordinator(hass, room)
+    services.clear()
+    await _run(hass, restarted)
+    assert restarted.room_decisions["room"].hand_set == [AC]
+    assert services.to("climate.set_temperature", AC) == []
