@@ -87,7 +87,13 @@ from .projection import Forecast, async_forecast
 from .forecast_record import SOURCE_WEATHER, VAR_CLOUD, ExpectedWeather, ForecastSeries, async_open_meteo, forecast_series
 from .solar import SolarOutlook, async_solar
 from .tuning import Tuning
-from .full_blast import MANUAL_MARGIN, RULE_BY_DIRECTION, RULES, FullBlast
+from .full_blast import (
+    MANUAL_MARGIN,
+    RULE_BY_DIRECTION,
+    RULES,
+    FullBlast,
+    full_blast_fires_boiler,
+)
 from .heaters import heater_available
 from .coast import DEFAULT_COAST_MINUTES, RoomTrend, will_coast_to
 from .manual_radiator import RadiatorAdvisor
@@ -138,6 +144,10 @@ LEARNING_INTERVAL = timedelta(hours=6)
 # right time ahead of each hour.
 FORECAST_INTERVAL = timedelta(hours=1)
 LEARNING_STARTUP_DELAY = 300.0
+# Just after startup the sensors come back one by one: a room without a
+# reading or a target yet leaves its devices as they are for this long,
+# rather than switching off what was running (an AC on full blast, say).
+STARTUP_HOLD = timedelta(minutes=10)
 
 # Temporary states that end at the schedule (schedule.py).
 TEMP_AUTO_LEVEL = "auto_level"
@@ -379,6 +389,10 @@ class CozyNomicsCoordinator:
         self._can_use_boiler = False
         # Rooms on full blast (full_blast.py).
         self.full_blasts: dict[str, FullBlast] = {}
+        # Devices set by hand during a room's full blast: left as set, the
+        # rest at full, until full blast ends (see _handle_device_change).
+        self._blast_hand: dict[str, set[str]] = {}
+        self._started = dt_util.utcnow()
         # When a device set past a full-blast limit last started one, per room.
         self._blast_by_device: dict[str, datetime] = {}
         # Auto levels set by hand (auto_level.py), temporary like a target
@@ -535,6 +549,7 @@ class CozyNomicsCoordinator:
 
     async def async_setup(self) -> None:
         """Load what the drivers remember across restarts."""
+        self._started = dt_util.utcnow()
         await self._drivers.async_load()
         await self.radiator_advice.async_load()
         await self.tuning.async_load()
@@ -729,6 +744,13 @@ class CozyNomicsCoordinator:
             kind = KIND_VALVE
             # The valve's own setpoint replaces a power set by hand.
             self._release_valve_power(room["id"], entity_id)
+        if room["id"] in self.full_blasts:
+            # Full blast keeps every other source at full: only this device
+            # follows the person, until full blast ends.
+            self._blast_hand.setdefault(room["id"], set()).add(entity_id)
+            _LOGGER.debug("%s changed by hand during full blast: left as set", entity_id)
+            self._hass.async_create_task(self.async_run_once(), "cozynomics_blast_hand")
+            return
         self._pin_device(room, entity_id, kind, new.state, climate_target(new))
 
     def _keeps_room_off(self, room: dict, old: State, new: State) -> bool:
@@ -1764,6 +1786,8 @@ class CozyNomicsCoordinator:
         decisions: list[RoomDecision] = []
         for room in config.get("rooms", []):
             room_id = room["id"]
+            if room_id not in self.full_blasts:
+                self._blast_hand.pop(room_id, None)  # full blast over: back to normal
             mode = room.get("mode", MODE_AUTO)
             decision = RoomDecision(
                 room_id=room_id,
@@ -1873,6 +1897,9 @@ class CozyNomicsCoordinator:
                     )
                 else:
                     decision.note = NOTE_NO_TARGET
+                if decision.mode != MODE_OFF and dt_util.utcnow() - self._started < STARTUP_HOLD:
+                    # Just restarted: leave what runs running until it reads.
+                    decision.holding = True
                 continue
 
             if empty := occupancy.setback(hass, room, general, low, high):
@@ -1940,7 +1967,12 @@ class CozyNomicsCoordinator:
                     self._fill_full_blast(
                         decision, blast.direction, until, can_use_boiler,
                         ac_units_by_id, groups_by_id,
+                        manual_fires_boiler=full_blast_fires_boiler(boiler, room),
                     )
+                    if hand := self._blast_hand.get(room_id):
+                        decision.hand_set = sorted(hand)
+                        names = ", ".join(_friendly_name(hass, d) for d in decision.hand_set)
+                        decision.note += f"; {names} set by hand, left as it is"
                     continue
 
             band = room.get("comfort_band") or default_band
@@ -2385,11 +2417,14 @@ class CozyNomicsCoordinator:
         can_use_boiler: bool,
         ac_units_by_id: dict,
         groups_by_id: dict,
+        *,
+        manual_fires_boiler: bool = True,
     ) -> None:
         """Every source in the room at full for `direction`: heating, the AC
         at its highest setting and the radiator valves wide open; cooling,
         the AC at its coldest. Beats the house heat source; the boiler guard
-        and Away still hold."""
+        and Away still hold. A manual radiator heats along with a working AC
+        only if `manual_fires_boiler` (full_blast_manual_radiator)."""
         hass = self._hass
         self._calling[decision.room_id] = direction
         decision.full_blast = direction
@@ -2405,9 +2440,9 @@ class CozyNomicsCoordinator:
         )
         if ac_ok:
             decision.source = SOURCE_AC
-            if radiators:
-                # The radiators too, smart valves wide open or a manual
-                # radiator: either way the boiler fires for this room.
+            if radiators and (decision.radiator_entities or manual_fires_boiler):
+                # The radiators too: smart valves wide open, or the boiler
+                # fired for a manual radiator where the setting says so.
                 decision.radiator_assist = 100.0
         elif radiators:
             decision.source = SOURCE_BOILER

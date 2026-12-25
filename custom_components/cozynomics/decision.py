@@ -44,6 +44,13 @@ class RoomDecision:
     # A device someone changed by hand (see overrides.py): it alone serves
     # the room, and the drivers leave it exactly as it was set.
     pinned_device: str | None = None
+    # Devices set by hand while the room is on full blast: left as they were
+    # set, while full blast keeps every other source at full (full_blast.py).
+    hand_set: list[str] = field(default_factory=list)
+    # Just after startup, before the room has a reading or a target: its
+    # devices are left exactly as they are, rather than switched off, until
+    # it can be decided on again (coordinator.STARTUP_HOLD).
+    holding: bool = False
     # Devices also set by hand that help the pinned one now (overrides.py):
     # CozyNomics drives these, and only these, besides the pinned device.
     helper_devices: list[str] = field(default_factory=list)

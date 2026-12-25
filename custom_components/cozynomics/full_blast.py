@@ -33,8 +33,18 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from .const import DIRECTION_COOL, DIRECTION_HEAT
+from .const import DIRECTION_COOL, DIRECTION_HEAT, FULL_BLAST_MANUAL_BOILER
 from .schedule import EDGE_HIGH, EDGE_LOW
+
+def full_blast_fires_boiler(boiler: dict[str, Any], room: dict[str, Any]) -> bool:
+    """Whether full blast heating fires the boiler for this room's manual
+    radiator alongside its AC: the room's `full_blast_manual_radiator`, else
+    the boiler's (const.FULL_BLAST_MANUAL_RADIATOR)."""
+    choice = room.get("full_blast_manual_radiator") or boiler.get(
+        "full_blast_manual_radiator", FULL_BLAST_MANUAL_BOILER
+    )
+    return choice == FULL_BLAST_MANUAL_BOILER
+
 
 # Devices are set this far during full blast; each takes the most it can.
 DEVICE_SETPOINT = {DIRECTION_HEAT: 35.0, DIRECTION_COOL: 10.0}
