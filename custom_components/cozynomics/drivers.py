@@ -715,6 +715,8 @@ class Drivers:
                         f"{minutes} minutes. Switch it off with its remote, or check it."
                     ),
                     notification_id=_ac_alert_id(entity_id),
+                    entity_id=entity_id,
+                    link_text=f"Open {name}",
                 )
         self._off_check.keep_only(checked)
         for entity_id in self._off_check.pop_resolved():
