@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -97,7 +98,16 @@ from .full_blast import (
 from .heaters import heater_available
 from .coast import DEFAULT_COAST_MINUTES, RoomTrend, will_coast_to
 from .manual_radiator import RadiatorAdvisor
-from .overrides import KIND_AC, KIND_HEATER, KIND_VALVE, OWN_COMMANDS, ManualOverride, climate_target
+from .overrides import (
+    KIND_AC,
+    KIND_HEATER,
+    KIND_VALVE,
+    MANUAL_RADIATOR,
+    OWN_COMMANDS,
+    ManualOverride,
+    climate_target,
+    kept_sources,
+)
 from .valves import find_position_control
 from .liveness import DATA_CHECK_INS, CheckIns, describe_silence
 from .roomtemp import quiet_sources, room_current, room_max_age, room_sources
@@ -271,6 +281,20 @@ def _leave_out(decision: RoomDecision, device: str, ac_units_by_id: dict) -> Non
     ]
     decision.radiator_entities = [v for v in decision.radiator_entities if v != device]
     decision.heater_entities = [h for h in decision.heater_entities if h != device]
+
+
+def _keep_only(decision: RoomDecision, kept: Collection[str]) -> None:
+    """Of the room's heat sources, only `kept` (SOURCE_*) may serve it: the
+    others weren't running when a device was switched off by hand, and that
+    may not start them (overrides.py). The drivers don't touch a device the
+    decision leaves out, and switch off an AC CozyNomics had on."""
+    if SOURCE_AC not in kept:
+        decision.ac_unit_ids = []
+    if SOURCE_BOILER not in kept:
+        decision.radiator_entities = []
+        decision.manual_radiator = False
+    if SOURCE_HEATER not in kept:
+        decision.heater_entities = []
 
 
 def _room_source_preference(hass: HomeAssistant, room: dict) -> str | None:
@@ -821,11 +845,31 @@ class CozyNomicsCoordinator:
                 mode = state.state if state is not None else pin.mode
             else:
                 pin.helpers = existing.helpers
+        if pin.mode == "off":
+            # Switched off: less heat is wanted, never another device
+            # instead. What else was running carries on; nothing new starts.
+            pin.kept = kept_sources(
+                self.room_decisions.get(room["id"]), self._devices_by_source(room), pin.device
+            )
         self.overrides[room["id"]] = pin
         _LOGGER.debug("%s changed by hand: %s follows it", pin.device, room["id"])
         self._hass.async_create_task(
             self._async_follow_device(room, mode, target), "cozynomics_follow_device"
         )
+
+    def _devices_by_source(self, room: dict) -> dict[str, list[str]]:
+        """The room's devices per heat source (SOURCE_*)."""
+        units = {u["id"]: u.get("climate_entity") for u in self._config.data.get("ac_units", [])}
+        radiators = list(room.get("radiator_entities", []))
+        if room.get("manual_radiator") and (
+            (setting := self.radiator_advice.current_setting(room["id"])) is None or setting > 0
+        ):
+            radiators.append(MANUAL_RADIATOR)
+        return {
+            SOURCE_AC: [e for u in room.get("ac_unit_ids", []) if (e := units.get(u))],
+            SOURCE_BOILER: radiators,
+            SOURCE_HEATER: list(room.get("heater_entities", [])),
+        }
 
     async def _async_follow_device(self, room: dict, mode: str, target: float | None) -> None:
         """Show the device's setting on the room's own thermostat."""
@@ -1862,10 +1906,16 @@ class CozyNomicsCoordinator:
             override = self.overrides.get(room_id)
             if override is not None and override.mode == "off" and not override.helpers:
                 # A device switched off by hand stays off until the schedule
-                # moves on; the room carries on with its other sources, as
-                # if it didn't have that one (full blast included).
-                _leave_out(decision, override.device, ac_units_by_id)
-                override = None
+                # moves on, and starts nothing else: the room's sources that
+                # were running then carry on (full blast included); with
+                # none, nothing heats or cools it (below). Frost protection
+                # may still use every other source. (The full blast switch
+                # ends every change by hand: then all sources are wanted.)
+                if override.kept or decision.frost_wake:
+                    _leave_out(decision, override.device, ac_units_by_id)
+                    if not decision.frost_wake:
+                        _keep_only(decision, override.kept or ())
+                    override = None
             # A radiator valve set by hand under position control: its
             # setpoint became the room's, and CozyNomics heats the room with
             # its radiators only, still setting how far the valves open.

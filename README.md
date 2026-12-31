@@ -60,6 +60,7 @@ The architecture behind this, and the steps still to come, are in
 | Changes by hand (a device switched off, a level) survive a restart | ✅ 0.27.1 |
 | A valve CozyNomics closed that then reports its own off setpoint is not taken for a hand change | ✅ 0.24.1 |
 | An AC switched off on its remote just after a CozyNomics command counts as switched off by hand | ✅ 0.29.0 |
+| A device switched off by hand starts nothing else: what else was running carries on, otherwise the room stops heating | ✅ 0.34.3 |
 | Full blast from a device (an AC remote) leaves the room at the "until" temperature | ✅ 0.29.0 |
 | No window detection from a drop on an AC's own reading | ✅ 0.29.0 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |

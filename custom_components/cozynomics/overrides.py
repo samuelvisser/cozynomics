@@ -16,6 +16,11 @@ remote, the knob on a radiator valve). When they do:
     they were turned on until the target is reached). The room's thermostat
     keeps the leading device's target. Switching a helper off drops it;
     switching the leading device off hands the lead to the first helper;
+  * a device switched off by hand means the person wants less heat (or
+    cooling), never another device instead: the room's other sources that
+    were running then carry on (`kept`), and the ones that weren't stay
+    off. With nothing else running, nothing heats or cools the room. Only
+    frost protection still uses whatever else the room has;
   * the override lasts like any change by hand (schedule.py): until the
     next schedule change, or the one after if it was made shortly before
     it; or until the room's thermostat is set by hand, or the room is
@@ -43,13 +48,25 @@ context.
 
 from __future__ import annotations
 
-from collections import deque
-from dataclasses import dataclass, field
 import time
+from collections import deque
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import Context, State
+
+from .const import (
+    DIRECTION_COOL,
+    DIRECTION_HEAT,
+    SOURCE_AC,
+    SOURCE_BOILER,
+    SOURCE_HEATER,
+)
+
+if TYPE_CHECKING:
+    from .decision import RoomDecision
 
 KIND_AC = "ac"
 KIND_VALVE = "valve"
@@ -80,10 +97,61 @@ class ManualOverride:
     helpers: list[ManualOverride] = field(default_factory=list)
     # For a helper: whether it is running now.
     helping: bool = True
+    # For a device switched off: the room's other heat sources (SOURCE_*)
+    # that were running then, and carry on; the rest stay off. None (a
+    # change stored before this was kept) counts as nothing.
+    kept: list[str] | None = None
 
     @property
     def devices(self) -> list[str]:
         return [self.device, *(h.device for h in self.helpers)]
+
+
+# What `devices_by_source` lists for a manual radiator: it has no entity,
+# but the boiler heats the room through it.
+MANUAL_RADIATOR = "manual_radiator"
+
+
+def sources_in_use(
+    decision: RoomDecision | None, devices_by_source: Mapping[str, Sequence[str]]
+) -> set[str]:
+    """The heat sources (SOURCE_*) a room's decision runs.
+
+    `devices_by_source` lists the room's devices per source, to tell which
+    source a device set by hand belongs to."""
+    if decision is None or decision.window_open or decision.holding:
+        return set()
+    if decision.full_blast == DIRECTION_HEAT:
+        return {SOURCE_AC, SOURCE_BOILER, SOURCE_HEATER}
+    if decision.full_blast == DIRECTION_COOL:
+        return {SOURCE_AC}
+    if decision.pinned_device:
+        devices = {decision.pinned_device, *decision.helper_devices}
+        return {
+            source
+            for source, members in devices_by_source.items()
+            if devices.intersection(members)
+        }
+    used: set[str] = set()
+    if decision.direction is not None and decision.source is not None:
+        used.add(decision.source)
+    if (decision.radiator_assist or 0) > 0:
+        used.add(SOURCE_BOILER)  # the radiator base under a heating AC
+    return used
+
+
+def kept_sources(
+    decision: RoomDecision | None,
+    devices_by_source: Mapping[str, Sequence[str]],
+    device: str,
+) -> list[str]:
+    """What carries on once `device` is switched off by hand: the sources the
+    room was running that have a device left besides that one."""
+    return sorted(
+        source
+        for source in sources_in_use(decision, devices_by_source)
+        if any(d != device for d in devices_by_source.get(source, ()))
+    )
 
 
 def climate_target(state: State | None) -> float | None:
