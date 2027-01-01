@@ -80,6 +80,7 @@ def override_to_dict(override: ManualOverride) -> dict[str, Any]:
         "since": _time(override.since),
         "helping": override.helping,
         "helpers": [override_to_dict(h) for h in override.helpers],
+        "kept": override.kept,
     }
 
 
@@ -97,6 +98,7 @@ def override_from_dict(data: dict[str, Any]) -> ManualOverride | None:
         since=since,
         helpers=helpers,
         helping=bool(data.get("helping", True)),
+        kept=[k for k in kept if isinstance(k, str)] if isinstance(kept := data.get("kept"), list) else None,
     )
 
 
