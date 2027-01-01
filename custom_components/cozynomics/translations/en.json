@@ -528,10 +528,11 @@
         },
         "calibration": {
           "title": "Temperature of {room}",
-          "description": "The room's temperature is the weighted average of these sources, each corrected by its offset. A weight of 0 leaves a source out. To calibrate, compare with a thermometer you trust and set the offset to the difference.\n\nNow:\n{readings}",
+          "description": "The room's temperature is the weighted average of these sources, each corrected by its offset. A weight of 0 leaves a source out while the others read. When every source that counts drops out, the room reads its weight-0 sources that may stand in, and else its AC units and smart radiators. To calibrate, compare with a thermometer you trust and set the offset to the difference.\n\nNow:\n{readings}",
           "data": {
             "weight": "Weight",
-            "offset": "Offset"
+            "offset": "Offset",
+            "fallback": "Use when the others drop out"
           }
         },
         "devices": {

@@ -447,6 +447,7 @@ def temperature_sources(raw: Mapping[str, Any]) -> dict[str, Any]:
             "entity": entity_id,
             "weight": as_float((calibration.get(entity_id) or {}).get("weight"), 100.0),
             "offset": as_float((calibration.get(entity_id) or {}).get("offset"), 0.0),
+            "fallback": (calibration.get(entity_id) or {}).get("fallback") is not False,
         }
         for entity_id in entities
     ]

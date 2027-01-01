@@ -646,6 +646,7 @@ class RoomSubentryFlow(_SubentryFlow):
                 entity_id: {
                     "weight": float((user_input.get(entity_id) or {}).get("weight", 100)),
                     "offset": float((user_input.get(entity_id) or {}).get("offset", 0)),
+                    "fallback": bool((user_input.get(entity_id) or {}).get("fallback", True)),
                 }
                 for entity_id in entities
             }
@@ -664,6 +665,7 @@ class RoomSubentryFlow(_SubentryFlow):
                         vol.Required("offset", default=cal.get("offset", 0.0)): number(
                             -10, 10, 0.1, "°C"
                         ),
+                        vol.Required("fallback", default=cal.get("fallback", True)): TOGGLE,
                     }
                 ),
                 {"collapsed": False},

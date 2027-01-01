@@ -56,7 +56,14 @@ from .cost import fuel_prices
 from .projection import warmth_overview
 from .history import TrustPolicy
 from .forecast_record import VAR_CLOUD, ForecastSeries, forecast_series
-from .roomtemp import reading, room_max_age, room_sources, room_temperature
+from .roomtemp import (
+    reading,
+    room_max_age,
+    room_reading,
+    room_sources,
+    room_temperature,
+    room_temperature_entities,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -250,8 +257,11 @@ class CozyNomicsBoilerStatusSensor(SensorEntity):
 
 class CozyNomicsRoomTemperatureSensor(SensorEntity):
     """The room's temperature: the weighted, calibrated blend of every
-    sensor in it (see roomtemp.py). What the room's thermostat shows and the
-    decision loop works with, kept in long-term statistics."""
+    sensor in it (see roomtemp.py), kept in long-term statistics. Only the
+    sources that count: while they are all out it is empty, and the
+    stand-in reading the room runs on is in its attributes. Whatever copies
+    this sensor into a device then stops, so no device is fed its own
+    reading back."""
 
     _attr_has_entity_name = True
     _attr_name = "Temperature"
@@ -286,7 +296,7 @@ class CozyNomicsRoomTemperatureSensor(SensorEntity):
         if self._unsub is not None:
             self._unsub()
             self._unsub = None
-        entities = [s.entity for s in room_sources(self._room)]
+        entities = room_temperature_entities(self._room)
         if entities:
             self._unsub = async_track_state_change_event(
                 self.hass, entities, self._source_changed
@@ -313,6 +323,11 @@ class CozyNomicsRoomTemperatureSensor(SensorEntity):
                 for s in sources
             ]
         }
+        if self._attr_native_value is None:
+            stand_in = room_reading(self.hass, self._room)
+            if stand_in.fallback:
+                self._attr_extra_state_attributes["fallback_temperature"] = stand_in.value
+                self._attr_extra_state_attributes["fallback_sources"] = list(stand_in.fallback)
         if write_state:
             self.async_write_ha_state()
 

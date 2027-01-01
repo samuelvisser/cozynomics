@@ -227,6 +227,24 @@ async def test_ac_stays_on_at_target_and_modulates(
     assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "off"}]
 
 
+async def test_room_runs_on_its_ac_when_its_sensor_drops_out(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """A room whose only sensor is gone reads its AC instead of leaving the
+    room unheated, and says so."""
+    coordinator = await _coordinator(hass, _room(ac_entities=[AC]))
+    _thermostat(hass, 21)
+    hass.states.async_set(
+        AC, "off", {"temperature": 20, "target_temp_step": 1, "current_temperature": 19.0}
+    )
+    hass.states.async_set(SENSOR, "unavailable")
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert decision.current == pytest.approx(19.0)
+    assert services.to("climate.set_hvac_mode", AC) == [{"entity_id": AC, "hvac_mode": "heat"}]
+    assert "temperature from" in decision.reason
+
+
 async def test_a_held_ac_resting_is_no_heating_problem(
     hass: HomeAssistant, services: Services, freezer
 ) -> None:
