@@ -50,7 +50,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from .alerts import KIND_RADIATOR_ADVICE, send_alert
+from .alerts import KIND_RADIATOR_ADVICE, entity_id_for, send_alert
 from .const import DIRECTION_HEAT, DOMAIN, MODE_OFF, SOURCE_BOILER
 from .decision import RoomDecision
 
@@ -377,7 +377,16 @@ class RadiatorAdvisor:
             title=f"{decision.name} radiator",
             message=message,
             notification_id=_notification_id(decision.room_id),
+            entity_id=entity_id_for(
+                self._hass, "number", setting_unique_id(decision.room_id)
+            ),
+            link_text=f"Open {decision.name} radiator set to",
         )
+
+def setting_unique_id(room_id: str) -> str:
+    """Unique id of `number.cozynomics_<room>_radiator_set_to`, the setting a person keeps."""
+    return f"{DOMAIN}_{room_id}_radiator_set_to"
+
 
 def _notification_id(room_id: str) -> str:
     return f"{DOMAIN}_radiator_{room_id}"

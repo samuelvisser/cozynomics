@@ -528,9 +528,47 @@ async def test_an_alert_is_an_event_and_a_notification(hass: HomeAssistant) -> N
     await hass.async_block_till_done()
     assert [e.data for e in events] == [{
         "kind": "frost_emergency", "urgent": True, "room_id": "room", "room_name": "Room",
-        "title": "Frost emergency: Room", "message": "cold",
+        "title": "Frost emergency: Room", "message": "cold", "entity_id": None, "url": None,
     }]
     assert "x" in persistent_notification._async_get_or_create_notifications(hass)
+
+
+async def test_an_alert_links_to_where_to_act(hass: HomeAssistant) -> None:
+    """The notification and the event carry the page with the setting to change."""
+    from homeassistant.components import persistent_notification
+    from homeassistant.helpers import device_registry as dr
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import (
+        MockConfigEntry,
+        async_capture_events,
+    )
+
+    from custom_components.cozynomics.alerts import EVENT_ALERT, send_alert
+
+    entry = MockConfigEntry(domain=DOMAIN)
+    entry.add_to_hass(hass)
+    room = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id, identifiers={(DOMAIN, "room_nursery")}
+    )
+    setting = er.async_get(hass).async_get_or_create(
+        "number", DOMAIN, "cozynomics_nursery_radiator_set_to",
+        config_entry=entry, device_id=room.id,
+    ).entity_id
+    events = async_capture_events(hass, EVENT_ALERT)
+    for notification_id, entity_id in (("a", setting), ("b", None), ("c", "sensor.loose")):
+        send_alert(
+            hass, "radiator_advice", room_id="nursery", room_name="Nursery",
+            title="Nursery radiator", message="Set it to 20%.",
+            notification_id=notification_id, entity_id=entity_id, link_text="Open it",
+        )
+    await hass.async_block_till_done()
+    page = f"/config/devices/device/{room.id}"
+    assert [(e.data["entity_id"], e.data["url"]) for e in events] == [
+        (setting, page), (None, page), ("sensor.loose", "/history?entity_id=sensor.loose"),
+    ]
+    assert events[0].data["message"] == "Set it to 20%."
+    shown = persistent_notification._async_get_or_create_notifications(hass)["a"]
+    assert shown["message"] == f"Set it to 20%.\n\n[Open it]({page})"
 
 
 # -- Two stages: warmer at first, then the frost protection temperature -------------------
