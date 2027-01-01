@@ -124,6 +124,42 @@ async def test_alerts_by_kind(hass: HomeAssistant) -> None:
 
 
 @pytest.mark.usefixtures("blueprints")
+async def test_alerts_open_their_page_on_tap(hass: HomeAssistant) -> None:
+    calls = async_mock_service(hass, "notify", "phone")
+    await _automation(hass, "alert_notifications", {"notify_services": ["notify.phone"]})
+    hass.bus.async_fire(
+        "cozynomics_alert",
+        {"kind": "radiator_advice", "urgent": True, "room_id": "a", "title": "T",
+         "message": "M", "url": "/config/devices/device/x"},
+    )
+    hass.bus.async_fire("cozynomics_alert", {"kind": "radiator_advice", "title": "T", "message": "M"})
+    await hass.async_block_till_done()
+    assert calls[0].data["data"]["url"] == "/config/devices/device/x"
+    assert calls[0].data["data"]["clickAction"] == "/config/devices/device/x"
+    assert calls[0].data["data"]["push"]["interruption-level"] == "critical"
+    assert "url" not in calls[1].data["data"]
+
+
+@pytest.mark.usefixtures("blueprints")
+async def test_alerts_open_a_page_of_your_own(hass: HomeAssistant) -> None:
+    calls = async_mock_service(hass, "notify", "phone")
+    await _automation(
+        hass, "alert_notifications",
+        {"notify_services": ["notify.phone"], "open_page": "/home/room-{room_slug}"},
+    )
+    for room in ("baby_room", None):
+        hass.bus.async_fire(
+            "cozynomics_alert",
+            {"kind": "radiator_advice", "room_id": room, "title": "T", "message": "M",
+             "url": "/config/devices/device/x"},
+        )
+    await hass.async_block_till_done()
+    assert [c.data["data"]["url"] for c in calls] == [
+        "/home/room-baby-room", "/config/devices/device/x",
+    ]
+
+
+@pytest.mark.usefixtures("blueprints")
 async def test_attention_after_a_while_then_cleared(hass: HomeAssistant, freezer: Any) -> None:
     calls = async_mock_service(hass, "notify", "phone")
     sensor = "binary_sensor.cozynomics_study_attention_needed"

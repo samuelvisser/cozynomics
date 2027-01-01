@@ -39,6 +39,7 @@ from .const import (
     VIRTUAL_THERMOSTAT_STEP,
 )
 from .coordinator import CozyNomicsCoordinator
+from .manual_radiator import setting_unique_id
 from .room_mode import SCHEDULE_RELEASE_PRESET
 from .schedule import EDGE_HIGH, EDGE_LOW, preset_default
 
@@ -183,7 +184,7 @@ class CozyNomicsRadiatorSetTo(NumberEntity):
         self._coordinator = coordinator
         self._room_id = room["id"]
         self.entity_id = f"number.{DOMAIN}_{self._room_id}_radiator_set_to"
-        self._attr_unique_id = f"{DOMAIN}_{self._room_id}_radiator_set_to"
+        self._attr_unique_id = setting_unique_id(self._room_id)
         self.update_room(room, write_state=False)
 
     def update_room(self, room: dict, *, write_state: bool = True) -> None:

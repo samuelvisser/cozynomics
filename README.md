@@ -1217,8 +1217,13 @@ When something needs a person, CozyNomics shows a notification in Home
 Assistant and fires a `cozynomics_alert` event. It doesn't send pushes
 itself: who hears an alert, on which phone and how loud, is up to an
 automation, next to the rest of the house's notifications. The event data:
-`kind` (`frost_emergency`, `radiator_advice`), `urgent` (a person is needed
-now), `room_id`, `room_name`, `title` and `message`.
+`kind` (`frost_emergency`, `radiator_advice`, `ac_not_off`), `urgent` (a
+person is needed now), `room_id`, `room_name`, `title`, `message`,
+`entity_id` (what to act on, such as the room's *Radiator set to* setting)
+and `url`: the Home Assistant page to open for it, the device page with
+that setting (or the room's). The notification in Home Assistant links to
+it; put it in a push as `url` (iPhone) and `clickAction` (Android) to open
+it on tap.
 
 Example: urgent alerts as a critical push (plays even on silent):
 
@@ -1234,6 +1239,8 @@ actions:
       title: "{{ trigger.event.data.title }}"
       message: "{{ trigger.event.data.message }}"
       data:
+        url: "{{ trigger.event.data.url }}"
+        clickAction: "{{ trigger.event.data.url }}"
         push:
           sound: {name: default, critical: 1, volume: 1.0}
         ttl: 0
@@ -1255,7 +1262,7 @@ phones.
 | [Away from home](blueprints/automation/cozynomics/away_from_home.yaml) | While an Away flag is on: rooms off (each to its own off mode) and your scenes on. Afterwards, scheduled rooms follow their schedule and the others get their mode back. Remembers the rooms in a text helper, so a restart loses nothing. |
 | [Away flag from presence](blueprints/automation/cozynomics/away_from_presence.yaml) | Switches the Away flag on once everyone has been gone a while (30 minutes), and off when someone is home, with room for your own actions (a notification). |
 | [Warm up on return](blueprints/automation/cozynomics/warm_up_on_return.yaml) | When Away ends, puts rooms colder than 17 °C on full blast. |
-| [Alerts to phones](blueprints/automation/cozynomics/alert_notifications.yaml) | Sends `cozynomics_alert` events to phones, all or only urgent ones, by kind; urgent ones as critical alerts. |
+| [Alerts to phones](blueprints/automation/cozynomics/alert_notifications.yaml) | Sends `cozynomics_alert` events to phones, all or only urgent ones, by kind; urgent ones as critical alerts. A tap opens the setting to change, or a page of your own. |
 | [Room needs attention](blueprints/automation/cozynomics/attention_notifications.yaml) | Tells phones when a room's *Attention needed* sensor has been on for a while (30 minutes), with the reason, and clears it once solved. |
 | [Split gas into heating and hot water](blueprints/automation/cozynomics/gas_heating_split.yaml) | Switches a Utility Meter's tariff on the boiler's heat demand, so CozyNomics learns from the gas used for heating alone. |
 

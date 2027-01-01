@@ -4,8 +4,10 @@ blueprint:
     Send CozyNomics alerts (the `cozynomics_alert` event) to phones: a frost
     emergency, or a manual radiator that should be turned up or down. Urgent
     alerts can come through as critical alerts, which play even when the phone
-    is on silent or Do Not Disturb. Works with the Home Assistant Companion
-    app; other notify actions get the title and message.
+    is on silent or Do Not Disturb. Tapping one opens the page to act on it
+    (for radiator advice, the room's "Radiator set to" setting). Works with
+    the Home Assistant Companion app; other notify actions get the title and
+    message.
   domain: automation
   source_url: https://github.com/samuelvisser/cozynomics/blob/main/blueprints/automation/cozynomics/alert_notifications.yaml
   homeassistant:
@@ -49,6 +51,17 @@ blueprint:
       default: true
       selector:
         boolean: {}
+    open_page:
+      name: Page to open on tap
+      description: >-
+        Leave empty to open the page CozyNomics gives with the alert (the
+        device or room with the setting to change). Or a page of your own,
+        such as /lovelace/heating. {room_id} becomes the alert's room id and
+        {room_slug} the same with dashes (/my-dashboard/room-{room_slug});
+        alerts without a room then keep CozyNomics' own page.
+      default: ""
+      selector:
+        text: {}
 
 mode: queued
 max: 20
@@ -62,20 +75,26 @@ variables:
   which: !input which
   kinds: !input kinds
   critical: !input critical
+  open_page: !input open_page
   known_kinds: [frost_emergency, radiator_advice]
   data: "{{ trigger.event.data }}"
   urgent: "{{ data.urgent | default(false) | bool }}"
   kind: "{{ data.kind | default('other') }}"
   tag: "cozynomics_{{ kind }}_{{ data.room_id | default('house', true) }}"
+  url: >-
+    {% set room = data.room_id | default('', true) or '' %}
+    {% if open_page and (room or '{room_' not in open_page) %}
+    {{ open_page | replace('{room_id}', room) | replace('{room_slug}', room | replace('_', '-')) }}
+    {% else %}{{ data.url | default('', true) or '' }}{% endif %}
+  base: >-
+    {% set b = {'tag': tag, 'group': 'cozynomics'} %}
+    {{ dict(b, url=url, clickAction=url) if url else b }}
   extra: >-
     {% if urgent and critical %}
-    {{ {'tag': tag, 'group': 'cozynomics', 'ttl': 0, 'priority': 'high',
-        'channel': 'alarm_stream',
-        'push': {'interruption-level': 'critical',
-                 'sound': {'name': 'default', 'critical': 1, 'volume': 1.0}}} }}
-    {% else %}
-    {{ {'tag': tag, 'group': 'cozynomics'} }}
-    {% endif %}
+    {{ dict(base, ttl=0, priority='high', channel='alarm_stream',
+        push={'interruption-level': 'critical',
+              'sound': {'name': 'default', 'critical': 1, 'volume': 1.0}}) }}
+    {% else %}{{ base }}{% endif %}
 
 conditions:
   - condition: template
