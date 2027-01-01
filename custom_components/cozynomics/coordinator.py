@@ -269,6 +269,29 @@ def _room_direction_limit(hass: HomeAssistant, room: dict) -> str | None:
     return state.state
 
 
+def _house_fallback(
+    house: str,
+    *,
+    current: float,
+    floor: float | None,
+    ac_listed: bool,
+    has_ac: bool,
+    radiator_wired: bool,
+    boiler_up: bool,
+) -> str | None:
+    """Why the house heat source (AC only, boiler only) is set aside for a
+    room, so that it isn't left cold; None when it holds."""
+    if house == HEAT_SOURCE_AUTO:
+        return None
+    if floor is not None and current < floor:
+        return f"it's below {floor:g}°C"
+    if house == HEAT_SOURCE_AC_ONLY and ac_listed and not has_ac:
+        return "its AC is unavailable"
+    if house == HEAT_SOURCE_BOILER_ONLY and radiator_wired and not boiler_up:
+        return "the boiler is unavailable"
+    return None
+
+
 def _leave_out(decision: RoomDecision, device: str, ac_units_by_id: dict) -> None:
     """The room decides as if it didn't have `device` (switched off by
     hand): the drivers leave it as it is (`hand_set`) and the room's other
@@ -2045,10 +2068,38 @@ class CozyNomicsCoordinator:
                 else:
                     if blast.direction == DIRECTION_COOL:
                         decision.target = high
+                    # Full blast beats the room's own source choice, but
+                    # never counts on the boiler while the house is on AC
+                    # only: there it may fire only where AC only itself
+                    # would set the house choice aside (too cold, its AC
+                    # unavailable).
+                    blast_can_use_boiler = can_use_boiler and (
+                        house != HEAT_SOURCE_AC_ONLY
+                        or _house_fallback(
+                            house,
+                            current=current,
+                            floor=floor,
+                            ac_listed=bool(decision.ac_unit_ids),
+                            has_ac=any(
+                                _available(
+                                    hass, ac_units_by_id.get(u, {}).get("climate_entity")
+                                )
+                                for u in decision.ac_unit_ids
+                            ),
+                            radiator_wired=decision.radiator_wired,
+                            boiler_up=boiler_up,
+                        )
+                        is not None
+                    )
                     self._fill_full_blast(
-                        decision, blast.direction, until, can_use_boiler,
+                        decision, blast.direction, until, blast_can_use_boiler,
                         ac_units_by_id, groups_by_id,
                         manual_fires_boiler=full_blast_fires_boiler(boiler, room),
+                        boiler_held_by=(
+                            "the house heat source is set to AC only"
+                            if can_use_boiler and not blast_can_use_boiler
+                            else None
+                        ),
                     )
                     if hand := self.blast_hand.get(room_id):
                         decision.hand_set = sorted({*decision.hand_set, *hand})
@@ -2131,14 +2182,16 @@ class CozyNomicsCoordinator:
             # The house heat source beats the room's own choice, except
             # where that would leave the room cold.
             room_can_use_boiler = can_use_boiler and house != HEAT_SOURCE_AC_ONLY
-            fallback: str | None = None
+            fallback = _house_fallback(
+                house,
+                current=current,
+                floor=floor,
+                ac_listed=bool(decision.ac_unit_ids),
+                has_ac=has_ac,
+                radiator_wired=radiator_wired,
+                boiler_up=boiler_up,
+            )
             if house != HEAT_SOURCE_AUTO:
-                if floor is not None and current < floor:
-                    fallback = f"it's below {floor:g}°C"
-                elif house == HEAT_SOURCE_AC_ONLY and decision.ac_unit_ids and not has_ac:
-                    fallback = "its AC is unavailable"
-                elif house == HEAT_SOURCE_BOILER_ONLY and radiator_wired and not boiler_up:
-                    fallback = "the boiler is unavailable"
                 if fallback is None:
                     source_pref = MODE_AC if house == HEAT_SOURCE_AC_ONLY else MODE_BOILER
                     forced_by = "the house heat source is set to"
@@ -2498,11 +2551,13 @@ class CozyNomicsCoordinator:
         groups_by_id: dict,
         *,
         manual_fires_boiler: bool = True,
+        boiler_held_by: str | None = None,
     ) -> None:
         """Every source in the room at full for `direction`: heating, the AC
         at its highest setting and the radiator valves wide open; cooling,
-        the AC at its coldest. Beats the house heat source; the boiler guard
-        and Away still hold. A manual radiator heats along with a working AC
+        the AC at its coldest. Beats the room's own source choice; the boiler
+        guard, Away and the house on AC only (`can_use_boiler`, with
+        `boiler_held_by` saying why) still hold. A manual radiator heats along with a working AC
         only if `manual_fires_boiler` (full_blast_manual_radiator)."""
         hass = self._hass
         self._calling[decision.room_id] = direction
@@ -2540,6 +2595,8 @@ class CozyNomicsCoordinator:
             if decision.source
             else f"full blast {verb} asked, but nothing here can do it right now"
         )
+        if boiler_held_by and direction == DIRECTION_HEAT and decision.radiator_wired:
+            decision.note += f"; the radiators stay out of it: {boiler_held_by}"
 
     def _run_helpers(
         self,
