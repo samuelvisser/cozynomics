@@ -78,7 +78,13 @@ from .const import (
 from .coordinator import CozyNomicsCoordinator
 from .device_control import DeviceControlManager
 from .linked_thermostat import Setpoints, ThermostatLink, available
-from .roomtemp import TemperatureSource, room_max_age, room_sources, room_temperature
+from .roomtemp import (
+    TemperatureSource,
+    room_current,
+    room_max_age,
+    room_sources,
+    room_temperature_entities,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -174,6 +180,9 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._attr_preset_mode = MODE_AUTO
         self._attr_preset_modes: list[str] = [MODE_AUTO]
         self._sources: list[TemperatureSource] = []
+        # Every entity the room may read its temperature from, fallbacks too.
+        self._temp_entities: list[str] = []
+        self._temp_room: dict = {}
         self._max_age = None
         self._remove_temp_tracker = None
         self._attr_hvac_action = HVACAction.OFF
@@ -223,8 +232,11 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
 
         self._max_age = room_max_age(room)
         sources = room_sources(room)
-        if sources != self._sources:
+        self._temp_room = room
+        entities = room_temperature_entities(room)
+        if sources != self._sources or entities != self._temp_entities:
             self._sources = sources
+            self._temp_entities = entities
             self._subscribe_current_temp()
         self._read_current_temp()
 
@@ -366,10 +378,10 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         if self._remove_temp_tracker is not None:
             self._remove_temp_tracker()
             self._remove_temp_tracker = None
-        if self.hass is None or not self._sources:
+        if self.hass is None or not self._temp_entities:
             return
         self._remove_temp_tracker = async_track_state_change_event(
-            self.hass, [s.entity for s in self._sources], self._handle_current_temp_change
+            self.hass, self._temp_entities, self._handle_current_temp_change
         )
 
     @callback
@@ -378,11 +390,10 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self.async_write_ha_state()
 
     def _read_current_temp(self) -> None:
-        """The room's blended temperature (see roomtemp.py)."""
+        """The room's temperature, a stand-in's while its own sensors are
+        out (see roomtemp.py)."""
         self._attr_current_temperature = (
-            room_temperature(self.hass, self._sources, self._max_age)
-            if self.hass is not None
-            else None
+            room_current(self.hass, self._temp_room) if self.hass is not None else None
         )
 
     @property

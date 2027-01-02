@@ -58,7 +58,7 @@ from .guard import thermostat_calling, thermostat_rooms
 from .heaters import heater_available, heater_on, is_switched, set_switched
 from .overrides import OWN_COMMANDS, climate_target
 from .room_mode import ROOM_MODE_FROST, ROOM_MODE_OFF, frost_flow_setpoint
-from .roomtemp import room_current, room_sources
+from .roomtemp import room_current, room_measured, room_sources
 from .valves import (
     PositionControl,
     find_external_sensor,
@@ -947,6 +947,9 @@ class Drivers:
                 decision.source == SOURCE_BOILER or assist is not None
             )
             room_temp = room_current(hass, room)
+            # Only the room's own sources are fed to its valves, never a
+            # stand-in: that could be the valve itself (roomtemp.py).
+            fed_temp = room_measured(hass, room)
             measured_by = [s.entity for s in room_sources(room) if s.weight > 0]
             control = room.get("valve_control") or boiler.get("valve_control")
             room_boiler = valve_settings(
@@ -1049,10 +1052,10 @@ class Drivers:
                         )
                 if (
                     room.get("feed_valve_temperature", False)
-                    and room_temp is not None
+                    and fed_temp is not None
                     and not any(same_device(hass, valve, e) for e in measured_by)
                 ):
-                    await self._feed_valve(valve, room_temp, ctx)
+                    await self._feed_valve(valve, fed_temp, ctx)
                 else:
                     await self._unfeed_valve(valve, ctx)
         self.valve_openings = openings

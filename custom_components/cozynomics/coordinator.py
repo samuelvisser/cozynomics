@@ -110,7 +110,7 @@ from .overrides import (
 )
 from .valves import find_position_control
 from .liveness import DATA_CHECK_INS, CheckIns, describe_silence
-from .roomtemp import quiet_sources, room_current, room_max_age, room_sources
+from .roomtemp import RoomReading, room_current, room_reading, room_temperature_entities
 from .alerts import KIND_AC_ONLY_NO_HEAT, KIND_FROST_EMERGENCY, clear_alert, send_alert
 from .room_mode import (
     DEFAULT_OFF_MODE,
@@ -242,11 +242,20 @@ def _room_current(hass: HomeAssistant, room: dict) -> float | None:
     return room_current(hass, room)
 
 
+def _describe_fallback(hass: HomeAssistant, measured: RoomReading) -> str:
+    """The sentence saying the room runs on a stand-in, and why."""
+    names = ", ".join(_friendly_name(hass, entity_id) for entity_id in measured.fallback)
+    why = "; ".join(describe_silence(hass, q) for q in measured.quiet)
+    return f"temperature from {names}" + (
+        f" because {why}" if why else " because the room's own sensors read nothing"
+    )
+
+
 def _temperature_entities(config: dict) -> set[str]:
     """Every sensor a room reads its temperature from (see liveness.py)."""
     entities: set[str] = set()
     for room in config.get("rooms", []):
-        entities.update(s.entity for s in room_sources(room))
+        entities.update(room_temperature_entities(room))
         thermostat = room.get("thermostat_entity") or ""
         if thermostat.startswith("climate.") and room.get("thermostat_source") != "virtual":
             entities.add(thermostat)
@@ -1806,6 +1815,8 @@ class CozyNomicsCoordinator:
                 decision.reason = f"{decision.reason} — {decision.empty_room}"
             if decision.making_room and decision.mode != MODE_OFF and not decision.window_open:
                 decision.reason = f"{decision.reason} — {decision.making_room}"
+            if decision.fallback_reading and decision.current is not None:
+                decision.reason = f"{decision.reason} — {decision.fallback_reading}"
             if decision.problem:
                 decision.blocked = True
                 decision.reason = f"{decision.reason} — {decision.problem}"
@@ -2044,9 +2055,12 @@ class CozyNomicsCoordinator:
                 continue
 
             low, high = _room_targets(hass, room)
-            current = _room_current(hass, room)
+            measured = room_reading(hass, room)
+            current = measured.value
             decision.target = low
             decision.current = current
+            if measured.fallback:
+                decision.fallback_reading = _describe_fallback(hass, measured)
             if low is None or high is None or current is None:
                 self._calling[room_id] = None
                 thermostat = hass.states.get(room.get("thermostat_entity") or "")
@@ -2058,7 +2072,7 @@ class CozyNomicsCoordinator:
                         else "the thermostat is off"
                     )
                 elif current is None:
-                    quiet = quiet_sources(hass, room_sources(room), room_max_age(room))
+                    quiet = room_reading(hass, room).quiet
                     decision.note = (
                         f"{NOTE_NO_RELIABLE_TEMPERATURE}: "
                         + "; ".join(describe_silence(hass, q) for q in quiet)
