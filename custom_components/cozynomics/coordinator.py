@@ -17,6 +17,7 @@ the "which source wins" step does.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import logging
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -111,6 +112,7 @@ from .overrides import (
 from .valves import find_position_control
 from .liveness import DATA_CHECK_INS, CheckIns, describe_silence
 from .roomtemp import RoomReading, room_current, room_reading, room_temperature_entities
+from .thermostat_hold import ThermostatHold, shifted_history
 from .alerts import KIND_AC_ONLY_NO_HEAT, KIND_FROST_EMERGENCY, clear_alert, send_alert
 from .room_mode import (
     DEFAULT_OFF_MODE,
@@ -444,6 +446,9 @@ class CozyNomicsCoordinator:
         # The boiler thermostat's setpoint to give back once it needn't be
         # lowered any more (heat source AC only); kept by select.py.
         self.thermostat_restore: float | None = None
+        # Keeps the boiler's own thermostat from calling for heat by itself
+        # while CozyNomics wants none for its room (thermostat_hold.py).
+        self.thermostat_hold = ThermostatHold()
         # The house heat source (select.py): auto, AC only or boiler only.
         self.heat_source = HEAT_SOURCE_AUTO
         # Schedules versus changes by hand (schedule.py).
@@ -743,6 +748,9 @@ class CozyNomicsCoordinator:
         if inputs is None:
             self.heat_yield = prior_yield(heat_inputs(config, measuring=False))
             return
+        inputs = dataclasses.replace(
+            inputs, shifted=shifted_history(self._hass, config.get("boiler", {}), config.get("rooms", []))
+        )
         try:
             self.heat_yield = await async_measure(
                 self._hass, TrustPolicy.from_general(config.get("general", {})), inputs
@@ -1622,6 +1630,11 @@ class CozyNomicsCoordinator:
         self.check_ins.observe(_temperature_entities(config))
         previous = self.room_decisions
         await self._async_release_thermostat(config.get("boiler", {}))
+        # Before anything reads a room temperature: undo the boiler
+        # thermostat's raised calibration in what it reports.
+        self.thermostat_hold.observe(
+            self._hass, config.get("boiler", {}), config.get("rooms", []), dt_util.utcnow()
+        )
         await self._async_frost_guard(config)
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
@@ -1640,6 +1653,18 @@ class CozyNomicsCoordinator:
             boiler_hands_off=self.boiler_hands_off,
         )
         self.boiler_status.guard = self.boiler_guard
+        try:
+            await self.thermostat_hold.async_apply(
+                self._hass,
+                config.get("boiler", {}),
+                config.get("rooms", []),
+                boiler_rooms=set(self.boiler_status.room_ids),
+                holding={d.room_id for d in decisions if d.holding},
+                now=dt_util.utcnow(),
+                hands_off=self.boiler_hands_off,
+            )
+        except Exception:  # never let it stop heating
+            _LOGGER.exception("Holding the boiler thermostat off failed")
         try:
             now = dt_util.utcnow()
             self.scheduled_settings.observe(self._hass, config, now)

@@ -271,6 +271,8 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "flow_refresh_seconds",
         "boiler_headroom",
         "boiler_headroom_minutes",
+        "thermostat_hold_margin",
+        "thermostat_hold_max",
     ):
         boiler[key] = as_float(raw.get(key), DEFAULT_BOILER[key])
     boiler["other_radiator_volume"] = as_float(raw.get("other_radiator_volume"), 0.0)
@@ -291,6 +293,7 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
     boiler["valve_control"] = control if control in VALVE_CONTROLS else DEFAULT_BOILER["valve_control"]
     for key in (
         "climate_entity",
+        "thermostat_calibration_entity",
         "flow_entity",
         "flame_entity",
         "water_temp_entity",
