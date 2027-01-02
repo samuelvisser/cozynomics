@@ -205,7 +205,7 @@ actions:
         {%- else -%}-1{%- endif -%}
       here: "{{ '%.6f,%.6f' % (lat, lon) if good else '' }}"
   - choose:
-      - alias: Switched on: the spot is where the phone is now
+      - alias: "Switched on: the spot is where the phone is now"
         conditions:
           - condition: trigger
             id: arm
@@ -215,7 +215,7 @@ actions:
               entity_id: !input spot
             data:
               value: "{{ here ~ ',' ~ now_ts ~ ',' ~ now_ts if good else ',,,' ~ now_ts }}"
-      - alias: Home again, or on for too long: switch off
+      - alias: "Home again, or on for too long: switch off"
         conditions:
           - condition: or
             conditions:
@@ -232,7 +232,7 @@ actions:
               entity_id: !input spot
             data:
               value: ""
-      - alias: No spot yet (no good location when switched on): take this one
+      - alias: "No spot yet (no good location when switched on): take this one"
         conditions:
           - condition: trigger
             id: moved
@@ -244,7 +244,7 @@ actions:
               entity_id: !input spot
             data:
               value: "{{ here ~ ',' ~ now_ts ~ ',' ~ armed_at }}"
-      - alias: Left the spot after staying there long enough: warm up
+      - alias: "Left the spot after staying there long enough: warm up"
         conditions:
           - condition: trigger
             id: moved
@@ -303,7 +303,7 @@ actions:
                       continue_on_error: true
                       target:
                         entity_id: "{{ repeat.item }}"
-      - alias: Still on the way (not stayed long enough): the spot moves along
+      - alias: "Still on the way (not stayed long enough): the spot moves along"
         conditions:
           - condition: trigger
             id: moved
