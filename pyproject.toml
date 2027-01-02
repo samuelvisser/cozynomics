@@ -1,6 +1,6 @@
 [project]
 name = "cozynomics"
-version = "0.35.1"
+version = "0.37.0"
 requires-python = ">=3.13"
 dependencies = []
 

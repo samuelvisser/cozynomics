@@ -25,6 +25,7 @@ from typing import Any
 
 from homeassistant.core import HomeAssistant
 
+from .corrections import READINGS
 from .liveness import Silence, silence
 
 _NO_DATA = (None, "unknown", "unavailable")
@@ -52,8 +53,15 @@ def sources_from(raw: Iterable[Mapping[str, Any]]) -> list[TemperatureSource]:
 
 
 def reading(hass: HomeAssistant, entity_id: str) -> float | None:
-    """What one source reads right now, uncorrected; None when it has nothing
-    to say."""
+    """What one source reads right now, before its room offset; None when it
+    has nothing to say. A device CozyNomics shifts on purpose (a wall
+    thermostat it keeps from calling, thermostat_hold.py) reads what it would
+    without that shift (corrections.py)."""
+    return READINGS.correct(entity_id, raw_reading(hass, entity_id))
+
+
+def raw_reading(hass: HomeAssistant, entity_id: str) -> float | None:
+    """What one source reports right now, exactly as the device says it."""
     state = hass.states.get(entity_id)
     if state is None or state.state in _NO_DATA:
         return None

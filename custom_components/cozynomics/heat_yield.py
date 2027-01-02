@@ -138,6 +138,9 @@ class HeatInputs:
     # The volume the starting estimates are for: the rooms, plus radiators
     # elsewhere.
     house_volume: float
+    # Temperature entities a device shifts on purpose, each with the entity
+    # holding that shift, taken off their history (thermostat_hold.py).
+    shifted: Mapping[str, str] = field(default_factory=dict)
 
     def prior(self, room: RoomInputs, direction: str) -> RoomFit:
         """What the room's fit assumes before measuring."""
@@ -620,13 +623,15 @@ async def async_measure(
     outdoor = await series(inputs.outdoor) if inputs.outdoor else []
     own = {r.temperature for r in inputs.rooms if r.temperature}
     around = {e for r in inputs.rooms for n in r.neighbours for e, _ in n.members if e}
-    temperatures = {e: await series(SeriesRequest(e)) for e in sorted(own)}
+    shifted = inputs.shifted
+    temperatures = {e: await series(SeriesRequest(e, minus=shifted.get(e))) for e in sorted(own)}
     # As a neighbour, a room sensor newer than the others is estimated from
     # the outside before it existed (backfill), so the rooms next to it keep
     # their older days. A room's own warmth is never estimated.
     outside = inputs.outdoor.entity_id if inputs.outdoor else None
     neighbour_temperatures = {
-        e: await series(SeriesRequest(e, relative_to=outside)) for e in sorted(around)
+        e: await series(SeriesRequest(e, relative_to=outside, minus=shifted.get(e)))
+        for e in sorted(around)
     }
 
     def estimate(trusted: float) -> float:

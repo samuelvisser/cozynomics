@@ -13,6 +13,7 @@ from custom_components.cozynomics.const import (
     OPT_BOILER,
     OPT_GENERAL,
 )
+from custom_components.cozynomics.corrections import READINGS
 from custom_components.cozynomics.migration import CONFIG_ENTRY_VERSION
 from custom_components.cozynomics.overrides import OWN_COMMANDS
 
@@ -27,6 +28,7 @@ def fresh_own_commands() -> None:
     """What CozyNomics asked of devices is one per Home Assistant: start each
     test without the last test's commands."""
     OWN_COMMANDS.reset()
+    READINGS.reset()
 
 
 @pytest.fixture

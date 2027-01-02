@@ -294,6 +294,11 @@ async def async_series(
     if not trusted:
         source = "states"
         trusted = await reader.states(request.entity_id, split, end, request.statistic)
+    if request.minus and trusted:
+        added = await reader.statistics(request.minus, split, end, Statistic.MEAN)
+        if not added:
+            added = await reader.states(request.minus, split, end, Statistic.MEAN)
+        trusted = {hour: value - added.get(hour, 0.0) for hour, value in trusted.items()}
     samples = [
         Sample(hour, value, 1.0, source, trusted=True)
         for hour, value in sorted(trusted.items())

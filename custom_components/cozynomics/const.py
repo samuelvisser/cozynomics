@@ -226,6 +226,15 @@ DEFAULT_BOILER: dict = {
     # is set to this (°C), and back to what it had afterwards. None = left
     # alone.
     "lowered_setpoint": None,
+    # Keeping the boiler's own thermostat from calling by itself
+    # (thermostat_hold.py): its temperature calibration entity (a number;
+    # None = off), how far above its setpoint it is made to read while
+    # CozyNomics wants no boiler heat for its room, and the most the
+    # calibration is raised by. That most is also how far below its
+    # setpoint the thermostat heats on its own if Home Assistant stops.
+    "thermostat_calibration_entity": None,
+    "thermostat_hold_margin": 0.5,
+    "thermostat_hold_max": 3.0,
     # The one entity every protocol needs: what CozyNomics will eventually
     # turn heat on/off through and send a setpoint to (an OpenTherm Gateway
     # or Plugwise Emma/Anna climate entity in external-control mode, a plain
