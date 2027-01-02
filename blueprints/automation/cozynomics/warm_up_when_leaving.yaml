@@ -1,0 +1,317 @@
+blueprint:
+  name: CozyNomics - warm up when I leave here
+  description: >-
+    Switch it on where you are (a dashboard or HomeKit switch), and the house
+    starts warming up as soon as your phone has left that spot: no clock time.
+    "Here" is where the phone is when you switch it on. Switched on while still
+    on the way, "here" moves along until you have stayed in one spot for a
+    while. On leaving it switches the Away flags off (rooms go back to their
+    schedule), turns on your heading-home flags if Away was on, runs your own
+    actions (a notification), and puts rooms that are well below their target
+    on full blast, which ends by itself near the target. It then switches
+    itself off: one trip per switch-on.
+
+    Needs a text helper (max length 100 or more) to remember the spot. The spot
+    and the time are kept in it, so a restart loses nothing.
+  domain: automation
+  source_url: https://github.com/samuelvisser/cozynomics/blob/main/blueprints/automation/cozynomics/warm_up_when_leaving.yaml
+  homeassistant:
+    min_version: "2024.10.0"
+  input:
+    person:
+      name: Person
+      description: Whose phone counts. Needs GPS (latitude and longitude).
+      selector:
+        entity:
+          domain: [person, device_tracker]
+    armed:
+      name: Switch
+      description: The switch you turn on where you are. Switches off by itself after leaving.
+      selector:
+        entity:
+          domain: input_boolean
+    spot:
+      name: Spot memory
+      description: A text helper the blueprint uses to remember the spot. Don't edit it.
+      selector:
+        entity:
+          domain: input_text
+    leave_distance:
+      name: Left once this far away
+      default: 1000
+      selector:
+        number:
+          min: 200
+          max: 20000
+          step: 100
+          unit_of_measurement: m
+    stay:
+      name: Must have stayed there at least
+      description: >-
+        Leaving only counts after the phone has been at the spot this long, so
+        a switch-on on the way doesn't fire before you have arrived.
+      default: 15
+      selector:
+        number:
+          min: 0
+          max: 240
+          unit_of_measurement: min
+    max_accuracy:
+      name: Ignore locations less accurate than
+      description: Rough phone locations (a jump of a few km indoors) are left out.
+      default: 200
+      selector:
+        number:
+          min: 20
+          max: 5000
+          step: 10
+          unit_of_measurement: m
+    expire:
+      name: Switch off by itself after
+      default: 12
+      selector:
+        number:
+          min: 1
+          max: 72
+          unit_of_measurement: h
+    away_flags:
+      name: Away flags to switch off
+      default: []
+      selector:
+        entity:
+          domain: [input_boolean, switch]
+          multiple: true
+    heading_home_flags:
+      name: Heading-home flags to switch on
+      description: Only when an Away flag was on, for automations that watch the trip home.
+      default: []
+      selector:
+        entity:
+          domain: input_boolean
+          multiple: true
+    leave_actions:
+      name: Also do
+      description: Your own actions when you leave, such as a notification.
+      default: []
+      selector:
+        action: {}
+    full_blast_switches:
+      name: Full blast rooms
+      description: >-
+        The rooms' "Full blast" switches. A room goes on full blast only when it
+        is heating and at least the margin below its target.
+      default: []
+      selector:
+        entity:
+          integration: cozynomics
+          domain: switch
+          multiple: true
+    below_target_by:
+      name: Full blast when below the target by
+      default: 1.5
+      selector:
+        number:
+          min: 0
+          max: 10
+          step: 0.5
+          unit_of_measurement: °C
+    delay:
+      name: Wait before full blast
+      description: Gives the rooms time to take their schedule back after Away.
+      default: 30
+      selector:
+        number:
+          min: 0
+          max: 600
+          unit_of_measurement: s
+
+mode: queued
+max: 20
+
+trigger_variables:
+  spot_entity: !input spot
+  expire_hours: !input expire
+
+triggers:
+  - trigger: state
+    entity_id: !input armed
+    to: "on"
+    id: arm
+  - trigger: state
+    entity_id: !input person
+    attribute: latitude
+    id: moved
+  - trigger: state
+    entity_id: !input person
+    attribute: longitude
+    id: moved
+  - trigger: state
+    entity_id: !input person
+    to: home
+    id: home
+  - trigger: template
+    value_template: >-
+      {% set p = states(spot_entity).split(',') %}
+      {{ p | count == 4 and p[3] | is_number
+         and now().timestamp() - p[3] | int > expire_hours * 3600 }}
+    id: tick
+  - trigger: homeassistant
+    event: start
+    id: tick
+
+conditions:
+  - condition: state
+    entity_id: !input armed
+    state: "on"
+
+variables:
+  person: !input person
+  armed: !input armed
+  spot: !input spot
+  leave_distance: !input leave_distance
+  stay: !input stay
+  max_accuracy: !input max_accuracy
+  expire: !input expire
+  away_flags: !input away_flags
+  heading_home_flags: !input heading_home_flags
+  switches: !input full_blast_switches
+  below_target_by: !input below_target_by
+  delay: !input delay
+
+actions:
+  # A queued run checks again: an earlier run may have fired already.
+  - condition: state
+    entity_id: !input armed
+    state: "on"
+  - variables:
+      now_ts: "{{ now().timestamp() | int }}"
+      lat: "{{ state_attr(person, 'latitude') }}"
+      lon: "{{ state_attr(person, 'longitude') }}"
+      good: >-
+        {{ lat is number and lon is number
+           and (state_attr(person, 'gps_accuracy') | float(0)) <= max_accuracy }}
+      parts: "{{ states(spot).split(',') }}"
+      has_spot: "{{ parts | count == 4 and parts[0] | is_number and parts[2] | is_number }}"
+      spot_lat: "{{ parts[0] | float(0) if has_spot else 0 }}"
+      spot_lon: "{{ parts[1] | float(0) if has_spot else 0 }}"
+      spot_since: "{{ parts[2] | int(0) if has_spot else 0 }}"
+      armed_at: "{{ parts[3] | int(0) if parts | count == 4 and parts[3] | is_number else now_ts }}"
+      moved_m: >-
+        {%- if good and has_spot -%}
+          {%- set p1 = spot_lat * pi / 180 -%}{%- set p2 = lat * pi / 180 -%}
+          {%- set dp = p2 - p1 -%}{%- set dl = (lon - spot_lon) * pi / 180 -%}
+          {%- set a = sin(dp / 2) ** 2 + cos(p1) * cos(p2) * sin(dl / 2) ** 2 -%}
+          {{- (2 * 6371000 * asin(sqrt(a))) | round(0) -}}
+        {%- else -%}-1{%- endif -%}
+      here: "{{ '%.6f,%.6f' % (lat, lon) if good else '' }}"
+  - choose:
+      - alias: Switched on: the spot is where the phone is now
+        conditions:
+          - condition: trigger
+            id: arm
+        sequence:
+          - action: input_text.set_value
+            target:
+              entity_id: !input spot
+            data:
+              value: "{{ here ~ ',' ~ now_ts ~ ',' ~ now_ts if good else ',,,' ~ now_ts }}"
+      - alias: Home again, or on for too long: switch off
+        conditions:
+          - condition: or
+            conditions:
+              - condition: trigger
+                id: home
+              - condition: template
+                value_template: "{{ now_ts - armed_at > expire * 3600 }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input armed
+          - action: input_text.set_value
+            target:
+              entity_id: !input spot
+            data:
+              value: ""
+      - alias: No spot yet (no good location when switched on): take this one
+        conditions:
+          - condition: trigger
+            id: moved
+          - condition: template
+            value_template: "{{ good and not has_spot }}"
+        sequence:
+          - action: input_text.set_value
+            target:
+              entity_id: !input spot
+            data:
+              value: "{{ here ~ ',' ~ now_ts ~ ',' ~ armed_at }}"
+      - alias: Left the spot after staying there long enough: warm up
+        conditions:
+          - condition: trigger
+            id: moved
+          - condition: template
+            value_template: "{{ moved_m >= leave_distance and now_ts - spot_since >= stay * 60 }}"
+        sequence:
+          - variables:
+              away_was_on: "{{ away_flags | select('is_state', 'on') | list | count > 0 }}"
+          - action: input_boolean.turn_off
+            target:
+              entity_id: !input armed
+          - action: input_text.set_value
+            target:
+              entity_id: !input spot
+            data:
+              value: ""
+          - if:
+              - condition: template
+                value_template: "{{ away_flags | count > 0 }}"
+            then:
+              - action: homeassistant.turn_off
+                continue_on_error: true
+                target:
+                  entity_id: "{{ away_flags }}"
+          - if:
+              - condition: template
+                value_template: "{{ away_was_on and heading_home_flags | count > 0 }}"
+            then:
+              - action: input_boolean.turn_on
+                continue_on_error: true
+                target:
+                  entity_id: "{{ heading_home_flags }}"
+          - sequence: !input leave_actions
+          - delay:
+              seconds: "{{ delay }}"
+          - repeat:
+              for_each: "{{ switches }}"
+              sequence:
+                - variables:
+                    thermostat: >-
+                      {{ (device_entities(device_id(repeat.item)) if device_id(repeat.item) else [])
+                         | select('match', 'climate[.]') | first | default('') }}
+                    current: "{{ state_attr(thermostat, 'current_temperature') if thermostat else none }}"
+                    target: >-
+                      {% set t = state_attr(thermostat, 'temperature') if thermostat else none %}
+                      {{ t if t is number else (state_attr(thermostat, 'target_temp_low') if thermostat else none) }}
+                - if:
+                    - condition: template
+                      value_template: >-
+                        {{ thermostat != '' and states(thermostat) in ['heat', 'heat_cool', 'auto']
+                           and current is number and target is number
+                           and current <= target - below_target_by
+                           and is_state(repeat.item, 'off') }}
+                  then:
+                    - action: switch.turn_on
+                      continue_on_error: true
+                      target:
+                        entity_id: "{{ repeat.item }}"
+      - alias: Still on the way (not stayed long enough): the spot moves along
+        conditions:
+          - condition: trigger
+            id: moved
+          - condition: template
+            value_template: "{{ moved_m >= leave_distance }}"
+        sequence:
+          - action: input_text.set_value
+            target:
+              entity_id: !input spot
+            data:
+              value: "{{ here ~ ',' ~ now_ts ~ ',' ~ armed_at }}"
