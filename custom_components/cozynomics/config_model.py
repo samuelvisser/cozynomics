@@ -187,6 +187,7 @@ def normalise_general(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         "frost_first_temp",
         "frost_first_hours",
         "heat_source_floor",
+        "ac_only_no_heat_alert_minutes",
         "full_blast_heat_above",
         "full_blast_heat_until",
         "full_blast_cool_below",
@@ -286,8 +287,6 @@ def normalise_boiler(raw: Mapping[str, Any] | None) -> dict[str, Any]:
         manual if manual in FULL_BLAST_MANUAL_RADIATOR
         else DEFAULT_BOILER["full_blast_manual_radiator"]
     )
-    # Called `away_setpoint` before 0.20, when Away lowered it too.
-    boiler["lowered_setpoint"] = as_float(raw.get("lowered_setpoint", raw.get("away_setpoint")))
     control = raw.get("valve_control")
     boiler["valve_control"] = control if control in VALVE_CONTROLS else DEFAULT_BOILER["valve_control"]
     for key in (

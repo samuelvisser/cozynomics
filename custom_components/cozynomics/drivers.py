@@ -245,6 +245,12 @@ class BoilerDemandDriver(Protocol):
         self, hass: HomeAssistant, boiler: dict[str, Any], status: BoilerStatus
     ) -> None: ...
 
+    async def async_release(self, hass: HomeAssistant, boiler: dict[str, Any]) -> bool:
+        """Hand back whatever this strategy asked of the boiler, once, when
+        CozyNomics stops running it (AC only). False while the device can't
+        be reached yet (then it is tried again next cycle)."""
+        ...
+
 
 class HvacModeDemand:
     """The boiler's climate entity is a master switch, kept in heat; whatever
@@ -254,6 +260,9 @@ class HvacModeDemand:
         self, hass: HomeAssistant, boiler: dict[str, Any], status: BoilerStatus
     ) -> None:
         await set_hvac_mode(hass, boiler["climate_entity"], "heat")
+
+    async def async_release(self, hass: HomeAssistant, boiler: dict[str, Any]) -> bool:
+        return True  # it only ever kept heat mode on: nothing to give back
 
 
 class ThermostatSetpointDemand:
@@ -311,6 +320,24 @@ class ThermostatSetpointDemand:
 
         status.setpoint = wanted
         await set_target(hass, entity_id, wanted, direction=DIRECTION_HEAT)
+
+    async def async_release(self, hass: HomeAssistant, boiler: dict[str, Any]) -> bool:
+        """Demand raised the setpoint: back to the household's (or the
+        standby setpoint), as when demand ends. Nothing raised: left alone."""
+        if self._held is None and self.restore is None:
+            return True
+        if not boiler_available(hass, boiler):
+            return False
+        back_to = boiler.get("standby_setpoint")
+        if back_to is None:
+            back_to = self.restore
+        self._held, self.restore = None, None
+        if back_to is not None:
+            entity_id = boiler["climate_entity"]
+            await set_target(
+                hass, entity_id, fit_to_device(hass, entity_id, back_to), direction=DIRECTION_HEAT
+            )
+        return True
 
 
 def valve_calling(state: State | None) -> bool:
@@ -413,6 +440,19 @@ class FlowSetpointDemand:
             return
         await self._set(hass, entity_id, value)
         self._written = (value, now)
+
+    async def async_release(self, hass: HomeAssistant, boiler: dict[str, Any]) -> bool:
+        """0 hands the boiler back to its own thermostat. Written only if
+        CozyNomics' own demand is still on it."""
+        entity_id = boiler["flow_entity"]
+        state = hass.states.get(entity_id)
+        if state is None or state.state in ("unavailable", "unknown"):
+            return False
+        self._on, self._since = False, None
+        if self._written is not None and self._written[0] > 0 and float_state(hass, entity_id):
+            await self._set(hass, entity_id, 0.0)
+        self._written = None
+        return True
 
     @staticmethod
     async def _set(hass: HomeAssistant, entity_id: str, value: float) -> None:
@@ -525,22 +565,28 @@ class Drivers:
         # control, or set by hand to its own setpoint). The radiator's
         # true state: a valve held open reports itself idle.
         self.valve_openings: dict[str, float | None] = {}
+        # AC only (hands off): whether what CozyNomics asked of the boiler
+        # and the valves has been handed back. Persisted, so a restart in AC
+        # only doesn't hand back again (over a boiler run by hand since).
+        self._handed_back = False
 
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
         self._driven_ac = set(data.get("driven_ac", []))
         self._driven_heaters = set(data.get("driven_heaters", []))
         self._boiler_restore = data.get("boiler_restore")
+        self._handed_back = bool(data.get("boiler_handed_back", False))
+
+    def _data(self) -> dict[str, Any]:
+        return {
+            "driven_ac": sorted(self._driven_ac),
+            "driven_heaters": sorted(self._driven_heaters),
+            "boiler_restore": self._boiler_restore,
+            "boiler_handed_back": self._handed_back,
+        }
 
     def _save(self) -> None:
-        self._store.async_delay_save(
-            lambda: {
-                "driven_ac": sorted(self._driven_ac),
-                "driven_heaters": sorted(self._driven_heaters),
-                "boiler_restore": self._boiler_restore,
-            },
-            5,
-        )
+        self._store.async_delay_save(self._data, 5)
 
     async def async_drive(
         self,
@@ -549,13 +595,94 @@ class Drivers:
         contexts: dict[str, Context],
         *,
         hold_off: bool = False,
+        boiler_hands_off: bool = False,
     ) -> BoilerStatus:
         """Drive every device. `hold_off` (boiler only) switches off any AC that is
-        on, also ones CozyNomics didn't turn on (a schedule or automation)."""
+        on, also ones CozyNomics didn't turn on (a schedule or automation).
+        `boiler_hands_off` (AC only): the ACs and heaters only; the boiler,
+        its thermostat and the radiator valves are left alone, after what
+        CozyNomics asked of them is handed back once (`_hand_back`)."""
         await self._drive_ac(config, decisions, contexts, hold_off)
         await self._drive_heaters(decisions, contexts, hold_off)
+        if boiler_hands_off:
+            if not self._handed_back and await self._hand_back(config, decisions, contexts):
+                self._handed_back = True
+                # Right away: a restart before a delayed save would hand
+                # back again, over whatever a person set since.
+                await self._store.async_save(self._data())
+            boiler = config.get("boiler", {})
+            return BoilerStatus(enabled=bool(boiler.get("enabled")), hands_off=True)
+        if self._handed_back:
+            self._handed_back = False  # running the boiler again
+            self._save()
         await self._drive_valves(config, decisions, contexts)
         return await self._drive_boiler(config, decisions)
+
+    async def _hand_back(
+        self,
+        config: dict[str, Any],
+        decisions: list[RoomDecision],
+        contexts: dict[str, Context],
+    ) -> bool:
+        """AC only starts: give the boiler and the valves back to themselves.
+
+        The boiler demand goes back to what it was without CozyNomics (a flow
+        temperature of 0 hands the boiler to its own thermostat). Each
+        radiator valve regulates itself again, on its own sensor, at its
+        room's heating target (frost protection's temperature for a room in
+        it; a room switched fully off keeps its valves off),
+        with any opening CozyNomics held let go. So a boiler someone runs by
+        hand in AC only heats rooms to their targets, and nothing heats a
+        room that is off. After this, CozyNomics sends them nothing until
+        the house leaves AC only. False: the boiler couldn't be reached yet.
+        """
+        hass = self._hass
+        boiler = config.get("boiler", {})
+        rooms = {room["id"]: room for room in config.get("rooms", [])}
+        standby = boiler.get("valve_standby_temp")
+        for decision in decisions:
+            room = rooms.get(decision.room_id, {})
+            ctx = contexts.get(decision.room_id)
+            thermostat = hass.states.get(room.get("thermostat_entity") or "")
+            room_on = decision.room_mode not in (ROOM_MODE_OFF, ROOM_MODE_FROST) and (
+                thermostat is not None and thermostat.state not in ("off", "unavailable", "unknown")
+            )
+            target = climate_target(thermostat) if room_on else _idle(decision, standby)
+            control = room.get("valve_control") or boiler.get("valve_control")
+            if decision.room_mode == ROOM_MODE_OFF or target is None:
+                continue  # fully off: its valves stay off, as they are
+            for valve in decision.radiator_entities:
+                position = (
+                    find_position_control(hass, valve)
+                    if control == VALVE_CONTROL_POSITION
+                    else None
+                )
+                setpoint = fit_to_device(hass, valve, target, DIRECTION_HEAT)
+                if position is not None:
+                    # Closed at `setpoint`: thermostatic again, fully open
+                    # below it and shut above it.
+                    await self._position_valve(valve, position, 0.0, setpoint, ctx)
+                else:
+                    await set_climate(hass, valve, DIRECTION_HEAT, setpoint, ctx)
+                await self._unfeed_valve(valve, ctx)
+        self.valve_openings = {
+            valve: None for decision in decisions for valve in decision.radiator_entities
+        }
+        flow = boiler.get("demand_strategy") == BOILER_DEMAND_FLOW_SETPOINT
+        if not (boiler.get("enabled") and boiler.get("flow_entity" if flow else "climate_entity")):
+            return True
+        strategy = boiler.get("demand_strategy", BOILER_DEMAND_HVAC_MODE)
+        demand = self._boiler_demand.get(strategy)
+        if demand is None:
+            demand = self._boiler_demand[strategy] = BOILER_DEMAND_DRIVERS[strategy]()
+            if hasattr(demand, "restore"):
+                demand.restore = self._boiler_restore
+        if not await demand.async_release(hass, boiler):
+            return False
+        if self._boiler_restore is not None and getattr(demand, "restore", None) is None:
+            self._boiler_restore = None
+            self._save()
+        return True
 
     # -- AC ---------------------------------------------------------------------
 

@@ -155,6 +155,8 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["frost_first_hours"]),
     Field("heat_source_floor", number(5, 25, 0.5, "°C"), section="defaults",
           default=DEFAULT_GENERAL["heat_source_floor"]),
+    Field("ac_only_no_heat_alert_minutes", number(0, 240, 5, "min"), section="defaults",
+          default=DEFAULT_GENERAL["ac_only_no_heat_alert_minutes"]),
     Field("schedule_presets", TEXT_LIST, section="defaults",
           default=DEFAULT_GENERAL["schedule_presets"]),
     *(
@@ -274,7 +276,6 @@ BOILER_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_BOILER["boiler_headroom"]),
     Field("boiler_headroom_minutes", number(0, 360, 15, "min"), section="demand", required=True,
           default=DEFAULT_BOILER["boiler_headroom_minutes"]),
-    Field("lowered_setpoint", number(5, 25, 0.5, "°C"), section="demand"),
     Field("flame_entity", entity("binary_sensor"), section="telemetry"),
     Field("water_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
     Field("return_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),

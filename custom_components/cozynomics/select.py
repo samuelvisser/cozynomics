@@ -259,9 +259,12 @@ class CozyNomicsRoomMode(SelectEntity, RestoreEntity):
 class CozyNomicsHeatSource(SelectEntity, RestoreEntity):
     """Which source may heat the house: auto (each room chooses), AC only
     or boiler only. For comparing costs on test days, or while a boiler or
-    AC is broken. A room colder than the house's `heat_source_floor` goes
-    back to auto until it warms up. AC only lowers the boiler's own
-    thermostat; the setpoint to give back afterwards survives a restart."""
+    AC is broken. On boiler only, a room colder than the house's
+    `heat_source_floor` goes back to auto until it warms up. On AC only
+    CozyNomics runs the ACs and leaves the boiler, its thermostat and the
+    radiator valves alone (coordinator.boiler_hands_off). The attribute
+    keeps a boiler thermostat setpoint that versions up to 0.38 lowered
+    during AC only, so it is given back once, also after a restart."""
 
     _attr_has_entity_name = True
     _attr_translation_key = "heat_source"

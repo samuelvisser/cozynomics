@@ -40,6 +40,7 @@ from .backfill import MAX_BACKFILL_WEIGHT
 from .const import (
     BOILER_STATUS_DISABLED,
     BOILER_STATUS_FIRING,
+    BOILER_STATUS_HANDS_OFF,
     BOILER_STATUS_IDLE,
     BOILER_STATUS_OPTIONS,
     DOMAIN,
@@ -236,6 +237,8 @@ class CozyNomicsBoilerStatusSensor(SensorEntity):
     def update_from_status(self, status: BoilerStatus) -> None:
         if not status.enabled:
             self._attr_native_value = BOILER_STATUS_DISABLED
+        elif status.hands_off:
+            self._attr_native_value = BOILER_STATUS_HANDS_OFF
         else:
             self._attr_native_value = BOILER_STATUS_FIRING if status.firing else BOILER_STATUS_IDLE
         self._attr_extra_state_attributes = {

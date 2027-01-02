@@ -119,6 +119,8 @@ class BoilerStatus:
     # Only frost protection needs the boiler: rooms it turned on, valves at
     # their frost standby. The water can be cool (room_mode.frost_flow_setpoint).
     frost_only: bool = False
+    # AC only: CozyNomics leaves the boiler alone (coordinator.boiler_hands_off).
+    hands_off: bool = False
 
 
 def float_state(hass: HomeAssistant, entity_id: str | None) -> float | None:

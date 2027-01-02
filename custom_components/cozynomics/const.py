@@ -225,7 +225,6 @@ DEFAULT_BOILER: dict = {
     # While heat source AC only holds it lowered, the boiler's own thermostat
     # is set to this (°C), and back to what it had afterwards. None = left
     # alone.
-    "lowered_setpoint": None,
     # The one entity every protocol needs: what CozyNomics will eventually
     # turn heat on/off through and send a setpoint to (an OpenTherm Gateway
     # or Plugwise Emma/Anna climate entity in external-control mode, a plain
@@ -350,9 +349,13 @@ DEFAULT_GENERAL: dict = {
     # their own hours.
     "frost_first_temp": 12.0,
     "frost_first_hours": 24.0,
-    # With a house heat source other than auto, a room colder than this goes
-    # back to auto (see coordinator.async_set_heat_source).
+    # With the house heat source on boiler only, a room colder than this goes
+    # back to choosing its own source (coordinator._house_fallback). AC only
+    # never falls back on the boiler.
     "heat_source_floor": 16.0,
+    # AC only: minutes a room may want heat with no AC to give it before an
+    # alert (coordinator._check_ac_only_heat); 0 = no alert.
+    "ac_only_no_heat_alert_minutes": 10,
     # Named targets a schedule can pick per room (see presets in number.py).
     "schedule_presets": ["Comfort", "Eco", "Sleep"],
     # The AC fan each auto level asks for (auto_level.LEVEL_SETTINGS);
@@ -436,7 +439,14 @@ ROOM_STATUS_OPTIONS = [
 BOILER_STATUS_DISABLED = "disabled"
 BOILER_STATUS_IDLE = "idle"
 BOILER_STATUS_FIRING = "firing"
-BOILER_STATUS_OPTIONS = [BOILER_STATUS_DISABLED, BOILER_STATUS_IDLE, BOILER_STATUS_FIRING]
+# AC only: CozyNomics leaves the boiler alone, whatever it does.
+BOILER_STATUS_HANDS_OFF = "hands_off"
+BOILER_STATUS_OPTIONS = [
+    BOILER_STATUS_DISABLED,
+    BOILER_STATUS_IDLE,
+    BOILER_STATUS_FIRING,
+    BOILER_STATUS_HANDS_OFF,
+]
 
 # A manual radiator's urgency: the room's only heat source (primary,
 # essential) vs alongside already-commanded smart radiators (supplemental,

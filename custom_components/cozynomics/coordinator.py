@@ -111,7 +111,7 @@ from .overrides import (
 from .valves import find_position_control
 from .liveness import DATA_CHECK_INS, CheckIns, describe_silence
 from .roomtemp import quiet_sources, room_current, room_max_age, room_sources
-from .alerts import KIND_FROST_EMERGENCY, send_alert
+from .alerts import KIND_AC_ONLY_NO_HEAT, KIND_FROST_EMERGENCY, clear_alert, send_alert
 from .room_mode import (
     DEFAULT_OFF_MODE,
     FROST_GUARDED_MODES,
@@ -274,20 +274,21 @@ def _house_fallback(
     *,
     current: float,
     floor: float | None,
-    ac_listed: bool,
-    has_ac: bool,
     radiator_wired: bool,
     boiler_up: bool,
 ) -> str | None:
-    """Why the house heat source (AC only, boiler only) is set aside for a
-    room, so that it isn't left cold; None when it holds."""
-    if house == HEAT_SOURCE_AUTO:
+    """Why boiler only is set aside for a room, so that it isn't left cold
+    (below `floor`, or the boiler unavailable); None when it holds.
+
+    AC only is never set aside: there CozyNomics runs the ACs and nothing
+    else, and leaves the boiler alone (user rule 2027-01-02). A room that
+    can't be heated by an AC then gets no heat, and says so
+    (`_check_ac_only_heat`)."""
+    if house != HEAT_SOURCE_BOILER_ONLY:
         return None
     if floor is not None and current < floor:
         return f"it's below {floor:g}°C"
-    if house == HEAT_SOURCE_AC_ONLY and ac_listed and not has_ac:
-        return "its AC is unavailable"
-    if house == HEAT_SOURCE_BOILER_ONLY and radiator_wired and not boiler_up:
+    if radiator_wired and not boiler_up:
         return "the boiler is unavailable"
     return None
 
@@ -466,6 +467,10 @@ class CozyNomicsCoordinator:
         # (scheduled_settings.py), and the devices still to get them.
         self.scheduled_settings = ScheduledSettings()
         self._heating_checks: dict[str, HeatingCheck] = {}
+        # AC only: rooms that want heat but have no AC to give it, since
+        # when, and those already told about (`_check_ac_only_heat`).
+        self._no_heat_since: dict[str, datetime] = {}
+        self._no_heat_told: set[str] = set()
         # One set-and-leave setting per manual radiator (manual_radiator.py).
         self.radiator_advice = RadiatorAdvisor(hass)
         # Radiator valves whose power (opening, %) was set by hand (fan.py),
@@ -973,21 +978,25 @@ class CozyNomicsCoordinator:
         return None
 
     @property
-    def thermostat_lowered(self) -> bool:
-        """Whether the boiler's own thermostat is held at `lowered_setpoint`:
-        while only the ACs may heat (its own room calling would fire the
-        boiler)."""
+    def boiler_hands_off(self) -> bool:
+        """AC only: CozyNomics runs the ACs and nothing else. It neither
+        starts nor stops the boiler, and leaves its thermostat and the
+        radiator valves as a person or the boiler's own controls set them
+        (user rule 2027-01-02). What CozyNomics itself had asked for is
+        handed back once when AC only starts (drivers.py)."""
         return self.heat_source == HEAT_SOURCE_AC_ONLY
 
     def thermostat_link_paused(self, entity_id: str) -> bool:
         """Whether a room's linked thermostat (linked_thermostat.py) must be
-        left alone now: it is the boiler's own thermostat, and CozyNomics
-        holds it lowered (AC only) or raises it to fire the boiler."""
+        left alone now: it is the boiler's own thermostat, and the house is
+        on AC only (hands off, both ways: turning it by hand then runs the
+        boiler, not the room's ACs) or CozyNomics raises it to fire the
+        boiler."""
         boiler = self._config.data.get("boiler", {})
         if entity_id != boiler.get("climate_entity"):
             return False
         return (
-            self.thermostat_lowered
+            self.boiler_hands_off
             or boiler.get("demand_strategy") == BOILER_DEMAND_THERMOSTAT_SETPOINT
         )
 
@@ -1024,34 +1033,21 @@ class CozyNomicsCoordinator:
         return self.standby_setpoint
 
     async def async_set_heat_source(self, source: str) -> None:
-        """Which source may heat the house (select.py). AC only lowers the
-        boiler's own thermostat, and gives it back afterwards."""
+        """Which source may heat the house (select.py)."""
         self.heat_source = source
-        if not self.thermostat_lowered:
-            await self._async_release_thermostat(self._config.data.get("boiler", {}))
         await self.async_run_once()
 
     async def _async_release_thermostat(self, boiler: dict) -> None:
-        """Give the boiler's thermostat back its own setpoint, once nothing
-        needs it lowered any more."""
-        if self.thermostat_lowered or self.thermostat_restore is None:
+        """Give the boiler's thermostat back the setpoint it had before
+        versions up to 0.38 lowered it during AC only (kept over restarts by
+        the heat source select). Once; CozyNomics no longer lowers it."""
+        if self.thermostat_restore is None:
             return
+        state = self._hass.states.get(boiler.get("climate_entity") or "")
+        if state is None or state.state in ("unavailable", "unknown"):
+            return  # given back once it is reachable again
         value, self.thermostat_restore = self.thermostat_restore, None
         await self._async_set_boiler_thermostat(boiler, value)
-
-    async def _async_hold_lowered(self, boiler: dict) -> None:
-        """While lowered, keep the boiler's thermostat at `lowered_setpoint`.
-        Whatever raises it meanwhile (a schedule, an automation, the setpoint
-        it had when lowering started) is undone, and becomes the setpoint
-        given back afterwards."""
-        entity_id, setpoint = boiler.get("climate_entity"), boiler.get("lowered_setpoint")
-        if not entity_id or setpoint is None:
-            return
-        current = climate_target(self._hass.states.get(entity_id))
-        if current is None or current <= float(setpoint) + 0.05:
-            return
-        self.thermostat_restore = current
-        await self._async_set_boiler_thermostat(boiler, float(setpoint))
 
     async def _async_set_boiler_thermostat(self, boiler: dict, value: float) -> None:
         entity_id = boiler.get("climate_entity")
@@ -1616,13 +1612,13 @@ class CozyNomicsCoordinator:
         self.schedule_pause.watch(config.get("general", {}).get("schedule_pause_entities", []))
         self.check_ins.observe(_temperature_entities(config))
         previous = self.room_decisions
-        if self.thermostat_lowered:
-            await self._async_hold_lowered(config.get("boiler", {}))
+        await self._async_release_thermostat(config.get("boiler", {}))
         await self._async_frost_guard(config)
         decisions = self._compute_decisions(config)
         self._arbitrate(config, decisions)
         self._apply_valve_power(decisions)
         self._check_heating(config, decisions)
+        self._check_ac_only_heat(config, decisions)
         self._served_by = {d.room_id: d.source for d in decisions}
         self._compute_reasoning(decisions)
         self.room_decisions = {d.room_id: d for d in decisions}
@@ -1632,6 +1628,7 @@ class CozyNomicsCoordinator:
             decisions,
             contexts,
             hold_off=self.heat_source == HEAT_SOURCE_BOILER_ONLY,
+            boiler_hands_off=self.boiler_hands_off,
         )
         self.boiler_status.guard = self.boiler_guard
         try:
@@ -1686,6 +1683,74 @@ class CozyNomicsCoordinator:
                 continue
             check, decision.problem = check.problem(now, decision.current, minutes, rise)
             self._heating_checks[decision.room_id] = check
+
+    def _check_ac_only_heat(self, config: dict, decisions: list[RoomDecision]) -> None:
+        """AC only never falls back on the boiler, so a room whose AC is
+        offline, or that has none, gets no heat at all. Say so in the room
+        (its reasoning and Attention needed), and once it has lasted
+        `ac_only_no_heat_alert_minutes`, in an alert (0: no alert)."""
+        general = config.get("general", {})
+        minutes = general.get("ac_only_no_heat_alert_minutes")
+        minutes = float(
+            DEFAULT_GENERAL["ac_only_no_heat_alert_minutes"] if minutes is None else minutes
+        )
+        now = dt_util.utcnow()
+        units = {u["id"]: u.get("climate_entity") for u in config.get("ac_units", [])}
+        cold: set[str] = set()
+        for decision in decisions:
+            if not (
+                self.heat_source == HEAT_SOURCE_AC_ONLY
+                and decision.direction == DIRECTION_HEAT
+                and decision.source is None
+                and decision.pinned_device is None
+            ):
+                continue
+            cold.add(decision.room_id)
+            room = self._room(decision.room_id) or {}
+            listed = room.get("ac_unit_ids") or []
+            why = (
+                "its AC is unavailable"
+                if listed and not any(_available(self._hass, units.get(u)) for u in listed)
+                else "its AC can't heat right now"
+                if listed
+                else "it has no AC"
+            )
+            decision.problem = decision.problem or (
+                f"no heat: the house is on AC only and {why}; the boiler is left alone"
+            )
+            since = self._no_heat_since.setdefault(decision.room_id, now)
+            if (
+                minutes > 0
+                and decision.room_id not in self._no_heat_told
+                and now - since >= timedelta(minutes=minutes)
+            ):
+                self._no_heat_told.add(decision.room_id)
+                name = decision.name
+                send_alert(
+                    self._hass,
+                    KIND_AC_ONLY_NO_HEAT,
+                    room_id=decision.room_id,
+                    room_name=name,
+                    title=f"No heat in {name}",
+                    message=(
+                        f"{name} wants heat ({decision.current:g} °C, target "
+                        f"{decision.target:g} °C), but the house heat source is AC only "
+                        f"and {why}. CozyNomics leaves the boiler alone on AC only, so "
+                        "nothing heats this room. Fix the AC, or switch the heat source "
+                        "back to Auto."
+                    )
+                    if decision.current is not None and decision.target is not None
+                    else (
+                        f"{name} wants heat, but the house heat source is AC only and "
+                        f"{why}. Nothing heats this room."
+                    ),
+                    notification_id=f"{DOMAIN}_ac_only_no_heat_{decision.room_id}",
+                )
+        for room_id in set(self._no_heat_since) - cold:
+            del self._no_heat_since[room_id]
+            if room_id in self._no_heat_told:
+                self._no_heat_told.discard(room_id)
+                clear_alert(self._hass, f"{DOMAIN}_ac_only_no_heat_{room_id}")
 
     def _ac_holding(self, config: dict, decision: RoomDecision) -> bool:
         """An AC that stays on at its room's target (`_hysteresis_direction`)
@@ -1805,7 +1870,10 @@ class CozyNomicsCoordinator:
         boiler = config.get("boiler", {})
         house = self.heat_source
         boiler_up = boiler_available(hass, boiler)
-        can_use_boiler = boiler_up
+        # AC only: CozyNomics runs the ACs and leaves the boiler alone, so
+        # nothing below may count on it (no fallback, frost protection,
+        # full blast or radiator base).
+        can_use_boiler = boiler_up and house != HEAT_SOURCE_AC_ONLY
         # Boiler only: the radiators are all there is, so the guard for
         # manual radiators doesn't hand rooms to their ACs.
         self.boiler_guard = (
@@ -1822,8 +1890,7 @@ class CozyNomicsCoordinator:
             else None
         )
         can_use_boiler = can_use_boiler and self.boiler_guard is None
-        # AC only: no room uses the boiler, unless it's too cold (below).
-        self._can_use_boiler = can_use_boiler and house != HEAT_SOURCE_AC_ONLY
+        self._can_use_boiler = can_use_boiler
         floor = general.get("heat_source_floor")
         # What each fuel costs now; per room, that per degree-hour (cost.py).
         prices = fuel_prices(hass, general)
@@ -2070,34 +2137,14 @@ class CozyNomicsCoordinator:
                         decision.target = high
                     # Full blast beats the room's own source choice, but
                     # never counts on the boiler while the house is on AC
-                    # only: there it may fire only where AC only itself
-                    # would set the house choice aside (too cold, its AC
-                    # unavailable).
-                    blast_can_use_boiler = can_use_boiler and (
-                        house != HEAT_SOURCE_AC_ONLY
-                        or _house_fallback(
-                            house,
-                            current=current,
-                            floor=floor,
-                            ac_listed=bool(decision.ac_unit_ids),
-                            has_ac=any(
-                                _available(
-                                    hass, ac_units_by_id.get(u, {}).get("climate_entity")
-                                )
-                                for u in decision.ac_unit_ids
-                            ),
-                            radiator_wired=decision.radiator_wired,
-                            boiler_up=boiler_up,
-                        )
-                        is not None
-                    )
+                    # only (`can_use_boiler` is off there).
                     self._fill_full_blast(
-                        decision, blast.direction, until, blast_can_use_boiler,
+                        decision, blast.direction, until, can_use_boiler,
                         ac_units_by_id, groups_by_id,
                         manual_fires_boiler=full_blast_fires_boiler(boiler, room),
                         boiler_held_by=(
                             "the house heat source is set to AC only"
-                            if can_use_boiler and not blast_can_use_boiler
+                            if house == HEAT_SOURCE_AC_ONLY
                             else None
                         ),
                     )
@@ -2186,8 +2233,6 @@ class CozyNomicsCoordinator:
                 house,
                 current=current,
                 floor=floor,
-                ac_listed=bool(decision.ac_unit_ids),
-                has_ac=has_ac,
                 radiator_wired=radiator_wired,
                 boiler_up=boiler_up,
             )
@@ -2204,7 +2249,8 @@ class CozyNomicsCoordinator:
             if (wake := self._frost_wakes.get(room_id)) is not None and wake.joined:
                 source_pref = MODE_BOILER
                 forced_by = "it joined the boiler for frost protection, so heat comes from"
-            if radiator_pin:
+            if radiator_pin and house != HEAT_SOURCE_AC_ONLY:
+                # (In AC only the valves are left alone: the AC serves it.)
                 source_pref = MODE_BOILER
                 forced_by = (
                     f"{_friendly_name(hass, override.device)} was set by hand, "

@@ -454,11 +454,11 @@ async def test_an_ac_switched_off_during_full_blast_in_ac_only_leaves_nothing_he
     assert not coordinator.boiler_status.firing
 
 
-async def test_full_blast_in_ac_only_may_use_the_boiler_below_the_floor(
+async def test_full_blast_in_ac_only_never_uses_the_boiler_below_the_floor(
     hass: HomeAssistant, services: Services
 ) -> None:
-    """AC only's own safety net still holds on full blast: below the heat
-    source floor (16 °C) the radiators may help."""
+    """AC only has no boiler safety net any more (user rule 2027-01-02):
+    below the heat source floor (16 °C) full blast is still the AC alone."""
     coordinator = await _hybrid_room(hass)
     await coordinator.async_set_heat_source("ac_only")
     _room_temp(hass, 15.0)
@@ -466,5 +466,6 @@ async def test_full_blast_in_ac_only_may_use_the_boiler_below_the_floor(
     await _run(hass, coordinator)
 
     decision = coordinator.room_decisions["room"]
-    assert decision.full_blast == "heat" and decision.radiator_assist == 100
-    assert coordinator.boiler_status.firing
+    assert decision.full_blast == "heat" and decision.source == "ac"
+    assert decision.radiator_assist is None
+    assert not coordinator.boiler_status.firing
