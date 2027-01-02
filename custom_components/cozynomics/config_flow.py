@@ -155,6 +155,8 @@ GENERAL_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_GENERAL["frost_first_hours"]),
     Field("heat_source_floor", number(5, 25, 0.5, "°C"), section="defaults",
           default=DEFAULT_GENERAL["heat_source_floor"]),
+    Field("ac_only_no_heat_alert_minutes", number(0, 240, 5, "min"), section="defaults",
+          default=DEFAULT_GENERAL["ac_only_no_heat_alert_minutes"]),
     Field("schedule_presets", TEXT_LIST, section="defaults",
           default=DEFAULT_GENERAL["schedule_presets"]),
     *(
@@ -274,7 +276,11 @@ BOILER_FIELDS: tuple[Field, ...] = (
           default=DEFAULT_BOILER["boiler_headroom"]),
     Field("boiler_headroom_minutes", number(0, 360, 15, "min"), section="demand", required=True,
           default=DEFAULT_BOILER["boiler_headroom_minutes"]),
-    Field("lowered_setpoint", number(5, 25, 0.5, "°C"), section="demand"),
+    Field("thermostat_calibration_entity", entity(["number", "input_number"]), section="demand"),
+    Field("thermostat_hold_margin", number(0.1, 3, 0.1, "°C"), section="demand", required=True,
+          default=DEFAULT_BOILER["thermostat_hold_margin"]),
+    Field("thermostat_hold_max", number(0.5, 10, 0.5, "°C"), section="demand", required=True,
+          default=DEFAULT_BOILER["thermostat_hold_max"]),
     Field("flame_entity", entity("binary_sensor"), section="telemetry"),
     Field("water_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
     Field("return_temp_entity", TEMPERATURE_SENSOR, section="telemetry"),
@@ -646,6 +652,7 @@ class RoomSubentryFlow(_SubentryFlow):
                 entity_id: {
                     "weight": float((user_input.get(entity_id) or {}).get("weight", 100)),
                     "offset": float((user_input.get(entity_id) or {}).get("offset", 0)),
+                    "fallback": bool((user_input.get(entity_id) or {}).get("fallback", True)),
                 }
                 for entity_id in entities
             }
@@ -664,6 +671,7 @@ class RoomSubentryFlow(_SubentryFlow):
                         vol.Required("offset", default=cal.get("offset", 0.0)): number(
                             -10, 10, 0.1, "°C"
                         ),
+                        vol.Required("fallback", default=cal.get("fallback", True)): TOGGLE,
                     }
                 ),
                 {"collapsed": False},

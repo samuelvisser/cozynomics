@@ -62,6 +62,7 @@ The architecture behind this, and the steps still to come, are in
 | An AC switched off on its remote just after a CozyNomics command counts as switched off by hand | ✅ 0.29.0 |
 | A device switched off by hand starts nothing else: what else was running carries on, otherwise the room stops heating | ✅ 0.35.1 |
 | Full blast from a device (an AC remote) leaves the room at the "until" temperature | ✅ 0.29.0 |
+| Full blast never counts on the boiler while the house heat source is AC only | ✅ 0.35.2 |
 | No window detection from a drop on an AC's own reading | ✅ 0.29.0 |
 | HomeKit-safe device controls for each AC and valve (mode and target only) | ✅ 0.3.1 |
 | Radiators shown as they really are, with a power (%) settable by hand | ✅ 0.6.0 |
@@ -680,6 +681,11 @@ heating, 18 °C cooling), whichever comes first. Then the switch turns itself
 off. Switched on when the room is already that close, it does nothing. A new
 setpoint doesn't stop it; switching it off does.
 
+Full blast never counts on the boiler while the house heat source is **AC
+only**: the room gets its AC (and heaters) at full, and the radiators stay
+out of it, unless AC only itself would let them help (the room below the
+heat source floor, or its AC unavailable).
+
 Both end at the next schedule change, like a change by hand: one set shortly
 before a schedule change (2 hours by default) lasts through the block after
 it. The room is then back on level 2 without full blast. Switching the room
@@ -916,6 +922,14 @@ A room colder than **Lowest temperature with one heat source** (16 °C by
 default), or whose chosen source is unavailable, goes back to choosing for
 itself until that changes; its status says why. The select's history is the
 record of which days ran on what.
+
+Each room thermostat's source preset (auto / ac / boiler) follows it: on AC
+only every room shows **ac**, on Boiler only **boiler**. A change to a room's
+preset meanwhile shows for a moment, then goes back, also from the Home app.
+The room's own choice is kept (attribute `room_preset_mode`, through
+restarts) and comes back when the house returns to Auto. A room that can't
+use the house's source (no AC on AC only) keeps showing its own choice,
+locked the same way.
 
 ### Pausing schedules
 

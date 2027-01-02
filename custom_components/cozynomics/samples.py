@@ -37,7 +37,10 @@ class SeriesRequest:
     ever fill backfill, except `past_forecast`: (forecast source, variable)
     of a weather forecast the entity records, whose archive of past
     forecasts (Open-Meteo's) holds the same record, so it also fills hours
-    the entity missed after the trusted-from moment.
+    the entity missed after the trusted-from moment. `minus` is an entity
+    whose hourly mean is taken off every measured hour: what the device
+    added on purpose (a wall thermostat's raised calibration,
+    thermostat_hold.py). Hours it has no data for take nothing off.
     """
 
     entity_id: str
@@ -47,6 +50,7 @@ class SeriesRequest:
     assumed: float | None = None
     relative_to: str | None = None
     past_forecast: tuple[str, str] | None = None
+    minus: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

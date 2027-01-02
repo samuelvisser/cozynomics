@@ -6,9 +6,12 @@ sensors only report a change, and Home Assistant drops a repeated MQTT value
 without touching the state, so a steady room can look silent for hours.
 
 So each sensor is judged by when it was last *seen*, not when its value last
-changed: the newest of its own state's `last_reported` and any heartbeat the
-device offers (see `HEARTBEATS`, e.g. Zigbee2MQTT's "last seen" sensor, which
-moves with every message the device sends). How long a sensor may stay
+changed: the heartbeat its device offers (see `HEARTBEATS`, e.g.
+Zigbee2MQTT's "last seen" sensor, which moves with every message the device
+sends), or without one its own state's `last_reported`. Where the device has
+a heartbeat, only the heartbeat counts: a device without power can have its
+last reading re-sent by its bridge and look fresh while its heartbeat stays
+put. How long a sensor may stay
 unseen is learned from its own check-ins: twice its usual longest gap (the
 median of its longest gap per day over the past week), and never less than
 an hour. A sensor without enough history yet gets the house setting
@@ -96,12 +99,14 @@ def last_seen(hass: HomeAssistant, entity_id: str) -> datetime | None:
     state = hass.states.get(entity_id)
     if state is None or state.state in _NO_DATA:
         return None
-    seen = state.last_reported
     if (beat := heartbeat_entity(hass, entity_id)) is not None and (
         beat_state := hass.states.get(beat)
     ) is not None and (beat_time := _parse(beat_state.state)) is not None:
-        seen = max(seen, beat_time)
-    return seen
+        # The device's own word wins: a reading that reappears without the
+        # device checking in (a bridge re-sending its last value after a
+        # reconnect) is an old value, not a sign of life.
+        return beat_time
+    return state.last_reported
 
 
 @dataclass(slots=True)

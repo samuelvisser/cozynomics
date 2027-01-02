@@ -68,7 +68,8 @@
               "full_blast_cool_below": "Full blast cooling below",
               "full_blast_cool_until": "Full blast cooling until",
               "full_blast_device_until": "Full blast from a device ends at the until temperature",
-              "heat_source_floor": "Lowest temperature with one heat source",
+              "heat_source_floor": "Floor temperature",
+              "ac_only_no_heat_alert_minutes": "Alert for a room without heat on AC only after",
               "heating_check_rise": "Heating should warm a room by at least",
               "level_ac_fan_mode_1": "AC fan at level 1 (gentle)",
               "level_ac_fan_mode_2": "AC fan at level 2 (normal)",
@@ -93,7 +94,8 @@
               "frost_emergency_below": "A room in frost protection that gets this cold anyway, its frost heating not keeping up, uses every heat source at full until it is back at the frost protection temperature plus Frost protection heats up by.",
               "frost_first_temp": "What a room in frost protection is kept at first, for the hours below. Below this it turns on and heats up by Frost protection heats up by, like at the frost protection temperature.",
               "frost_first_hours": "How long a room that goes to frost protection (with Away, say) is kept at Frost protection temperature at first, so coming home soon finds the house only a bit cool. After that it goes down to the frost protection temperature in the boiler settings. 0 goes straight there. Rooms can set their own.",
-              "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
+              "heat_source_floor": "With the house heat source on boiler only, a room colder than this goes back to choosing its own source until it warms up. With quiet nights on, an AC with nothing else to heat its room still runs below it. AC only never falls back on the boiler.",
+              "ac_only_no_heat_alert_minutes": "With the house heat source on AC only, how long a room may want heat without an AC to give it (AC offline, or no AC) before CozyNomics sends an alert. 0 sends none.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "full_blast_heat_above": "Setting a room's thermostat, or one of its devices, to heat above this asks for as much heat as possible: every heat source at full until the room reaches Full blast heating until. The setpoint then goes back to this value and the room heats on as normal. 35 turns it off.",
               "full_blast_heat_until": "A room on full blast heating runs everything at full until it is this warm.",
@@ -280,7 +282,8 @@
               "full_blast_cool_below": "Full blast cooling below",
               "full_blast_cool_until": "Full blast cooling until",
               "full_blast_device_until": "Full blast from a device ends at the until temperature",
-              "heat_source_floor": "Lowest temperature with one heat source",
+              "heat_source_floor": "Floor temperature",
+              "ac_only_no_heat_alert_minutes": "Alert for a room without heat on AC only after",
               "heating_check_rise": "Heating should warm a room by at least",
               "level_ac_fan_mode_1": "AC fan at level 1 (gentle)",
               "level_ac_fan_mode_2": "AC fan at level 2 (normal)",
@@ -305,7 +308,8 @@
               "frost_emergency_below": "A room in frost protection that gets this cold anyway, its frost heating not keeping up, uses every heat source at full until it is back at the frost protection temperature plus Frost protection heats up by.",
               "frost_first_temp": "What a room in frost protection is kept at first, for the hours below. Below this it turns on and heats up by Frost protection heats up by, like at the frost protection temperature.",
               "frost_first_hours": "How long a room that goes to frost protection (with Away, say) is kept at Frost protection temperature at first, so coming home soon finds the house only a bit cool. After that it goes down to the frost protection temperature in the boiler settings. 0 goes straight there. Rooms can set their own.",
-              "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
+              "heat_source_floor": "With the house heat source on boiler only, a room colder than this goes back to choosing its own source until it warms up. With quiet nights on, an AC with nothing else to heat its room still runs below it. AC only never falls back on the boiler.",
+              "ac_only_no_heat_alert_minutes": "With the house heat source on AC only, how long a room may want heat without an AC to give it (AC offline, or no AC) before CozyNomics sends an alert. 0 sends none.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "full_blast_heat_above": "Setting a room's thermostat, or one of its devices, to heat above this asks for as much heat as possible: every heat source at full until the room reaches Full blast heating until. The setpoint then goes back to this value and the room heats on as normal. 35 turns it off.",
               "full_blast_heat_until": "A room on full blast heating runs everything at full until it is this warm.",
@@ -462,7 +466,9 @@
               "manual_warm_enough": "Manual radiator rooms are warm enough at",
               "boiler_headroom": "Make room for the boiler by",
               "boiler_headroom_minutes": "Make room this long before a slot",
-              "lowered_setpoint": "Thermostat while AC only",
+              "thermostat_calibration_entity": "Thermostat temperature calibration",
+              "thermostat_hold_margin": "Keep the thermostat reading above its setpoint by",
+              "thermostat_hold_max": "Most the thermostat's reading is raised",
               "other_radiator_volume": "Space heated by other radiators"
             },
             "data_description": {
@@ -487,13 +493,16 @@
               "min_on_minutes": "Flow temperature only: once the burner is asked to fire, it keeps firing at least this long, so it doesn't cycle on and off.",
               "min_off_minutes": "Flow temperature only: once it stops, it stays off at least this long.",
               "flow_refresh_seconds": "Flow temperature only: keep this well below the device's own timeout (900 s on a Plugwise Emma), after which it takes back control.",
-              "heat_source_floor": "With the house heat source on AC only or boiler only, a room colder than this goes back to choosing its own source until it warms up.",
+              "heat_source_floor": "With the house heat source on boiler only, a room colder than this goes back to choosing its own source until it warms up. With quiet nights on, an AC with nothing else to heat its room still runs below it. AC only never falls back on the boiler.",
+              "ac_only_no_heat_alert_minutes": "With the house heat source on AC only, how long a room may want heat without an AC to give it (AC offline, or no AC) before CozyNomics sends an alert. 0 sends none.",
               "schedule_presets": "Named temperatures a schedule can pick, such as Comfort or Eco. Each room sets its own temperatures for them on its device page.",
               "boiler_off_above": "For rooms with a manual radiator, which the boiler heats whether they need it or not. While such a room is warmer than this, CozyNomics doesn't ask the boiler for heat and rooms that still need heat use their AC. The boiler's own thermostat calling for its own room still fires it. Empty means no limit; rooms can set their own.",
               "manual_warm_enough": "A radiator base under a heating AC is extra warmth, so it only fires the boiler while every room with a manual radiator (not set to off) still wants warmth. Such a room is warm enough near its own target when on, or near what its schedule last asked for when off. This is the temperature for a room that is off and has no schedule. Rooms can set their own.",
               "boiler_headroom": "A room with a manual radiator gets warm whenever the boiler runs for another room, until it reaches \"Keep the boiler off above\". Ahead of a schedule slot that asks a room heated only by radiators for more warmth, and while the boiler heats such a room, a manual-radiator room may drop this far below its target, so the boiler can run longer before it gets too warm. 0 turns this off. Rooms can set their own.",
               "boiler_headroom_minutes": "How long before such a slot manual-radiator rooms start making room for the boiler.",
-              "lowered_setpoint": "While heat source AC only is on, the boiler's own thermostat is set to this, so its own room calling doesn't fire the boiler, and back to its own setpoint afterwards. Empty leaves it alone.",
+              "thermostat_calibration_entity": "The boiler thermostat's own temperature calibration (on a Plugwise Emma: its Temperature delta). While CozyNomics wants no boiler heat for the thermostat's room, it raises this just far enough that the thermostat doesn't call for heat by itself, and sets it back to 0 as soon as that room wants the boiler. The setpoint stays as it is; CozyNomics corrects what it reads from the thermostat. While the heat source is AC only it stays at 0 (CozyNomics leaves the boiler alone then). Empty turns this off. Not used with demand strategy \"thermostat setpoint\".",
+              "thermostat_hold_margin": "How far above its setpoint the thermostat is made to read while CozyNomics wants no boiler heat for its room.",
+              "thermostat_hold_max": "The most the thermostat's reading is raised. If Home Assistant stops, the thermostat heats on its own again, to at worst this far below its setpoint. A room colder than this lets the thermostat call; CozyNomics then opens that room's radiators.",
               "other_radiator_volume": "Rooms CozyNomics doesn't know (a hallway, a kitchen) that radiators heat too, in m³. Their part of the gas isn't counted against your rooms."
             }
           }
@@ -528,10 +537,11 @@
         },
         "calibration": {
           "title": "Temperature of {room}",
-          "description": "The room's temperature is the weighted average of these sources, each corrected by its offset. A weight of 0 leaves a source out. To calibrate, compare with a thermometer you trust and set the offset to the difference.\n\nNow:\n{readings}",
+          "description": "The room's temperature is the weighted average of these sources, each corrected by its offset. A weight of 0 leaves a source out while the others read. When every source that counts drops out, the room reads its weight-0 sources that may stand in, and else its AC units and smart radiators. To calibrate, compare with a thermometer you trust and set the offset to the difference.\n\nNow:\n{readings}",
           "data": {
             "weight": "Weight",
-            "offset": "Offset"
+            "offset": "Offset",
+            "fallback": "Use when the others drop out"
           }
         },
         "devices": {

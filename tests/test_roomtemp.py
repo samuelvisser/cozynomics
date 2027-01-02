@@ -25,7 +25,10 @@ from custom_components.cozynomics.roomtemp import (
     TemperatureSource,
     quiet_sources,
     room_current,
+    room_measured,
+    room_reading,
     room_temperature,
+    room_temperature_entities,
 )
 
 
@@ -68,14 +71,16 @@ def test_config_sources_and_legacy() -> None:
         }
     ) == {
         "temperature_sources": [
-            {"entity": "climate.valve", "weight": 0.0, "offset": 0.0},
-            {"entity": "sensor.ac", "weight": 100.0, "offset": -0.6},
+            {"entity": "climate.valve", "weight": 0.0, "offset": 0.0, "fallback": True},
+            {"entity": "sensor.ac", "weight": 100.0, "offset": -0.6, "fallback": True},
         ],
         "current_temp_entity": "sensor.ac",
     }
     # A room from before 0.3.1 keeps its one sensor.
     assert temperature_sources({"current_temp_entity": "sensor.old"}) == {
-        "temperature_sources": [{"entity": "sensor.old", "weight": 100.0, "offset": 0.0}],
+        "temperature_sources": [
+            {"entity": "sensor.old", "weight": 100.0, "offset": 0.0, "fallback": True}
+        ],
         "current_temp_entity": "sensor.old",
     }
 
@@ -130,6 +135,88 @@ async def test_calibration_step_and_sensor(
     assert float(hass.states.get("sensor.cozynomics_bedroom_temperature").state) == (
         pytest.approx(18.5)
     )
+
+    # The sensor that counts drops out: the room runs on the valve, but its
+    # Temperature sensor stays empty, so nothing feeds a device its own
+    # reading back.
+    hass.states.async_set("sensor.bedroom_ac_temperature", "unavailable")
+    await hass.async_block_till_done()
+    state = hass.states.get("sensor.cozynomics_bedroom_temperature")
+    assert state.state == "unknown"
+    assert state.attributes["fallback_temperature"] == pytest.approx(19.4)
+    assert state.attributes["fallback_sources"] == ["climate.bedroom_valve"]
+    assert hass.states.get("climate.cozynomics_bedroom").attributes[
+        "current_temperature"
+    ] == pytest.approx(19.4)
+
+
+async def test_stand_ins_when_the_sources_drop_out(hass: HomeAssistant) -> None:
+    """Weight-0 sources stand in (with their offsets) once every source that
+    counts is out, unless told not to; then the room's own devices."""
+    hass.states.async_set("sensor.wall", "unavailable")
+    hass.states.async_set("sensor.plant", "15.0")
+    hass.states.async_set("climate.valve", "heat", {"current_temperature": 21.0})
+    hass.states.async_set("climate.ac", "heat", {"current_temperature": 22.0})
+    room = {
+        "thermostat_source": "virtual",
+        "temperature_sources": [
+            {"entity": "sensor.wall", "weight": 100},
+            {"entity": "climate.valve", "weight": 0, "offset": -1.0},
+            {"entity": "sensor.plant", "weight": 0, "fallback": False},
+        ],
+        "ac_entities": ["climate.ac"],
+    }
+    measured = room_reading(hass, room)
+    # The valve (20.0 after its offset) and the AC (22.0, uncorrected).
+    assert measured.value == pytest.approx(21.0)
+    assert measured.fallback == ("climate.valve", "climate.ac")
+    assert room_current(hass, room) == pytest.approx(21.0)
+    assert room_measured(hass, room) is None
+    assert room_temperature_entities(room) == [
+        "sensor.wall",
+        "climate.valve",
+        "sensor.plant",
+        "climate.ac",
+    ]
+
+    hass.states.async_set("sensor.wall", "19.5")
+    measured = room_reading(hass, room)
+    assert (measured.value, measured.fallback) == (pytest.approx(19.5), ())
+
+
+async def test_room_without_sources_reads_its_ac(hass: HomeAssistant) -> None:
+    """A room whose only sensor is gone still has its AC's reading."""
+    hass.states.async_set("climate.ac", "heat", {"current_temperature": 21.5})
+    room = {"thermostat_source": "virtual", "ac_entities": ["climate.ac"]}
+    assert room_current(hass, room) == pytest.approx(21.5)
+    hass.states.async_set("climate.ac", "unavailable")
+    assert room_reading(hass, room).value is None
+
+
+async def test_resent_reading_without_heartbeat_is_stale(
+    hass: HomeAssistant, freezer
+) -> None:
+    """A device without power whose bridge re-sends its last reading looks
+    fresh by its state, but its heartbeat gives it away."""
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=_entry(hass).entry_id, identifiers={("mqtt", "wall")}
+    )
+    registry = er.async_get(hass)
+    wall = registry.async_get_or_create(
+        "sensor", "mqtt", "wall", device_id=device.id, suggested_object_id="wall"
+    )
+    beat = registry.async_get_or_create(
+        "sensor", "mqtt", "wall_last_seen", device_id=device.id,
+        suggested_object_id="wall_last_seen",
+    )
+    hass.states.async_set(beat.entity_id, dt_util.utcnow().isoformat())
+    hass.states.async_set(wall.entity_id, "19.3")
+    sources = [TemperatureSource(wall.entity_id)]
+    freezer.tick(timedelta(hours=4))
+    # The bridge reconnects: the old reading comes back, the heartbeat doesn't move.
+    hass.states.async_set(wall.entity_id, "unavailable")
+    hass.states.async_set(wall.entity_id, "19.3")
+    assert room_temperature(hass, sources, timedelta(hours=1)) is None
 
 
 async def test_unseen_source_left_out(hass: HomeAssistant, freezer) -> None:

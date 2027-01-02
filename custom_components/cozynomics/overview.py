@@ -121,6 +121,8 @@ def build_overview(hass: HomeAssistant, entry) -> dict[str, Any]:
             "ac_cost_ratio": coordinator.ac_cost_ratio,
             "ac_cost_basis": coordinator.ac_cost_basis,
             "boiler_off_above": boiler.get("boiler_off_above"),
+            # The boiler thermostat kept from calling (thermostat_hold.py).
+            "thermostat_hold": asdict(coordinator.thermostat_hold.status),
             **asdict(status),
         },
     }

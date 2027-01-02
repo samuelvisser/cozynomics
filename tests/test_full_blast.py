@@ -402,3 +402,70 @@ async def test_an_ac_switched_off_by_hand_leaves_the_room_to_its_radiators(
     assert coordinator.boiler_status.firing
     assert services.to("climate.set_hvac_mode", AC) == []
     assert services.to("climate.set_temperature", AC) == []
+
+
+async def test_full_blast_never_counts_on_the_boiler_in_ac_only(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """With the house on AC only, full blast heats with the AC alone: the
+    valves stay shut and the boiler doesn't fire."""
+    coordinator = await _hybrid_room(hass)
+    await coordinator.async_set_heat_source("ac_only")
+    services.clear()
+    _thermostat(hass, 26)
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.full_blast == "heat" and decision.source == "ac"
+    assert decision.radiator_assist is None
+    assert "AC only" in decision.reason
+    assert services.to("climate.set_temperature", AC) == [{"entity_id": AC, "temperature": 31}]
+    assert not coordinator.boiler_status.firing
+
+
+async def test_an_ac_switched_off_during_full_blast_in_ac_only_leaves_nothing_heating(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """The AC switched off by hand during full blast with the house on AC
+    only: the room has nothing left that may heat it, so nothing claims to,
+    and the boiler stays off."""
+    coordinator = await _coordinator(
+        hass,
+        _room(ac_entities=[AC], manual_radiator=True),
+        boiler=_emma_boiler(),
+    )
+    await coordinator.async_set_heat_source("ac_only")
+    _room_temp(hass, 19.0)
+    _ac(hass)
+    _emma(hass, own=20.0)
+    _thermostat(hass, 26)
+    await _run(hass, coordinator)
+    assert not coordinator.boiler_status.firing
+    _thermostat(hass, 23)
+    _ac(hass, "heat", 31)
+    await _run(hass, coordinator)
+
+    _ac(hass, "off", 31)  # switched off with its remote
+    await hass.async_block_till_done()
+    await _run(hass, coordinator)
+    decision = coordinator.room_decisions["room"]
+    assert decision.full_blast == "heat" and decision.source is None
+    assert decision.source != "boiler"
+    assert not coordinator.boiler_status.firing
+
+
+async def test_full_blast_in_ac_only_never_uses_the_boiler_below_the_floor(
+    hass: HomeAssistant, services: Services
+) -> None:
+    """AC only has no boiler safety net any more (user rule 2027-01-02):
+    below the heat source floor (16 °C) full blast is still the AC alone."""
+    coordinator = await _hybrid_room(hass)
+    await coordinator.async_set_heat_source("ac_only")
+    _room_temp(hass, 15.0)
+    _thermostat(hass, 26)
+    await _run(hass, coordinator)
+
+    decision = coordinator.room_decisions["room"]
+    assert decision.full_blast == "heat" and decision.source == "ac"
+    assert decision.radiator_assist is None
+    assert not coordinator.boiler_status.firing

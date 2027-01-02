@@ -78,6 +78,9 @@ class RoomDecision:
     # Set while the room may drop below its target so the boiler can run
     # longer for a room only it heats (boiler_room.py): the sentence saying so.
     making_room: str | None = None
+    # Set while every sensor that counts is out and the room reads a
+    # stand-in instead (roomtemp.py): the sentence saying so.
+    fallback_reading: str | None = None
     # Why the room's target isn't what its schedule asks (see schedule.py).
     schedule_hold: str | None = None
     # The two fields below are derived from everything above, filled in by
@@ -119,6 +122,8 @@ class BoilerStatus:
     # Only frost protection needs the boiler: rooms it turned on, valves at
     # their frost standby. The water can be cool (room_mode.frost_flow_setpoint).
     frost_only: bool = False
+    # AC only: CozyNomics leaves the boiler alone (coordinator.boiler_hands_off).
+    hands_off: bool = False
 
 
 def float_state(hass: HomeAssistant, entity_id: str | None) -> float | None:

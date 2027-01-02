@@ -38,6 +38,7 @@ EVENT_ALERT = f"{DOMAIN}_alert"
 KIND_FROST_EMERGENCY = "frost_emergency"
 KIND_RADIATOR_ADVICE = "radiator_advice"
 KIND_AC_NOT_OFF = "ac_not_off"
+KIND_AC_ONLY_NO_HEAT = "ac_only_no_heat"
 
 
 def entity_id_for(hass: HomeAssistant, domain: str, unique_id: str) -> str | None:

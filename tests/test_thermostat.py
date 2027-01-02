@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from homeassistant.components.climate import ClimateEntityFeature, HVACAction
 from homeassistant.config_entries import ConfigSubentryData
 from homeassistant.core import HomeAssistant
-from pytest_homeassistant_custom_component.common import MockConfigEntry
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_time_changed,
+)
 
 from custom_components.cozynomics.const import (
     DEFAULT_BOILER,
@@ -18,9 +24,10 @@ from custom_components.cozynomics.migration import CONFIG_ENTRY_VERSION
 
 THERMOSTAT = "climate.cozynomics_bedroom"
 AC = "climate.bedroom_ac"
+VALVE = "climate.bedroom_radiator_valve"
 
 
-async def _setup(hass: HomeAssistant) -> MockConfigEntry:
+async def _setup(hass: HomeAssistant, **room: object) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN,
         version=CONFIG_ENTRY_VERSION,
@@ -33,6 +40,7 @@ async def _setup(hass: HomeAssistant) -> MockConfigEntry:
                     "name": "Bedroom",
                     "current_temp_entity": "sensor.bedroom_temperature",
                     "ac_entities": [AC],
+                    **room,
                 },
                 subentry_type=SUBENTRY_ROOM,
                 title="Bedroom",
@@ -137,3 +145,63 @@ async def test_heat_mode_heats_to_the_low_setpoint_only(hass: HomeAssistant) -> 
     # 27 °C is above the cooling setpoint, but the mode is Heat: no cooling.
     decision = entry.runtime_data.coordinator.room_decisions["bedroom"]
     assert decision.direction is None
+
+
+async def _select_heat_source(hass: HomeAssistant, option: str) -> None:
+    await hass.services.async_call(
+        "select",
+        "select_option",
+        {"entity_id": "select.cozynomics_heat_source", "option": option},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+
+async def _set_preset(hass: HomeAssistant, preset: str) -> None:
+    await hass.services.async_call(
+        "climate",
+        "set_preset_mode",
+        {"entity_id": THERMOSTAT, "preset_mode": preset},
+        blocking=True,
+    )
+    await hass.async_block_till_done()
+
+
+async def test_room_source_follows_the_house_heat_source(hass: HomeAssistant, freezer) -> None:
+    """AC only or boiler only shows on every room's source preset; a change
+    to it shows for a moment, then goes back. Back on auto, the room's own
+    choice returns."""
+    hass.states.async_set(VALVE, "heat", {"temperature": 7})
+    await _setup(hass, radiator_entities=[VALVE])
+    await _set_preset(hass, "boiler")
+    assert hass.states.get(THERMOSTAT).attributes["preset_mode"] == "boiler"
+
+    await _select_heat_source(hass, "ac_only")
+    state = hass.states.get(THERMOSTAT)
+    assert state.attributes["preset_mode"] == "ac"
+    assert state.attributes["room_preset_mode"] == "boiler"
+
+    # A change by hand shows, then goes back; the room's choice is unchanged.
+    await _set_preset(hass, "auto")
+    assert hass.states.get(THERMOSTAT).attributes["preset_mode"] == "auto"
+    later = dt_util.utcnow() + timedelta(seconds=2)
+    freezer.move_to(later)
+    async_fire_time_changed(hass, later)
+    await hass.async_block_till_done()
+    state = hass.states.get(THERMOSTAT)
+    assert state.attributes["preset_mode"] == "ac"
+    assert state.attributes["room_preset_mode"] == "boiler"
+
+    await _select_heat_source(hass, "auto")
+    assert hass.states.get(THERMOSTAT).attributes["preset_mode"] == "boiler"
+
+
+async def test_room_without_the_house_source_keeps_its_own(hass: HomeAssistant) -> None:
+    """A room with no radiator can't show boiler: it keeps its own choice,
+    which still can't be changed while the house decides."""
+    await _setup(hass)
+    await _set_preset(hass, "ac")
+    await _select_heat_source(hass, "boiler_only")
+    assert hass.states.get(THERMOSTAT).attributes["preset_mode"] == "ac"
+    await _set_preset(hass, "auto")
+    assert hass.states.get(THERMOSTAT).attributes["room_preset_mode"] == "ac"
