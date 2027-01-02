@@ -445,3 +445,142 @@ async def test_gas_heating_split_numeric_demand(hass: HomeAssistant) -> None:
     hass.states.async_set("sensor.boiler_heat_demand", "100")
     await hass.async_block_till_done()
     assert selects[-1].data["option"] == "heating"
+
+
+async def _leave_setup(hass: HomeAssistant, **inputs: Any) -> tuple[str, str, str]:
+    assert await async_setup_component(hass, "homeassistant", {})
+    assert await async_setup_component(
+        hass,
+        "input_boolean",
+        {"input_boolean": {"armed": {}, "away": {"initial": True}, "heading_home": {}}},
+    )
+    armed, away, heading = (
+        f"input_boolean.{name}" for name in ("armed", "away", "heading_home")
+    )
+    assert await async_setup_component(
+        hass, "input_text", {"input_text": {"warm_up_spot": {"max": 100}}}
+    )
+    hass.states.async_set(
+        "person.sam", "not_home", {"latitude": 52.0, "longitude": 5.0, "gps_accuracy": 10}
+    )
+    _room(
+        hass,
+        "Study",
+        {
+            "climate.cozynomics_study": (
+                "heat", {"current_temperature": 15.0, "target_temp_low": 19.0}
+            ),
+            "switch.cozynomics_study_full_blast": ("off", {}),
+        },
+    )
+    _room(
+        hass,
+        "Lounge",
+        {
+            "climate.cozynomics_lounge": ("heat", {"current_temperature": 18.5, "temperature": 19.0}),
+            "switch.cozynomics_lounge_full_blast": ("off", {}),
+        },
+    )
+    await _automation(
+        hass,
+        "warm_up_when_leaving",
+        {
+            "person": "person.sam",
+            "armed": armed,
+            "spot": "input_text.warm_up_spot",
+            "away_flags": [away],
+            "heading_home_flags": [heading],
+            "full_blast_switches": [
+                "switch.cozynomics_study_full_blast", "switch.cozynomics_lounge_full_blast"
+            ],
+            "delay": 0,
+            **inputs,
+        },
+    )
+    return armed, away, heading
+
+
+def _move(hass: HomeAssistant, lat: float, lon: float = 5.0, accuracy: float = 10) -> None:
+    hass.states.async_set(
+        "person.sam", "not_home", {"latitude": lat, "longitude": lon, "gps_accuracy": accuracy}
+    )
+
+
+async def _later(hass: HomeAssistant, freezer: Any, minutes: float) -> None:
+    later = dt_util.utcnow() + timedelta(minutes=minutes)
+    freezer.move_to(later)
+    async_fire_time_changed(hass, later)
+    await hass.async_block_till_done()
+
+
+@pytest.mark.usefixtures("blueprints")
+async def test_warm_up_when_leaving(hass: HomeAssistant, freezer: Any) -> None:
+    turn_on = async_mock_service(hass, "switch", "turn_on")
+    armed, away, heading = await _leave_setup(hass)
+    await hass.services.async_call("input_boolean", "turn_on", {"entity_id": armed}, blocking=True)
+    await hass.async_block_till_done()
+    assert hass.states.get("input_text.warm_up_spot").state.startswith("52.000000,5.000000,")
+
+    # Walking around the spot (about 300 m) and a rough location jump do nothing.
+    await _later(hass, freezer, 20)
+    _move(hass, 52.0027)
+    await hass.async_block_till_done()
+    _move(hass, 52.05, accuracy=1500)
+    await hass.async_block_till_done()
+    assert hass.states.get(armed).state == "on"
+    assert hass.states.get(away).state == "on"
+
+    # Leaving (about 2 km): Away off, heading home on, only the cold room on full blast.
+    _move(hass, 52.018)
+    await hass.async_block_till_done()
+    assert hass.states.get(armed).state == "off"
+    assert hass.states.get(away).state == "off"
+    assert hass.states.get(heading).state == "on"
+    assert hass.states.get("input_text.warm_up_spot").state == ""
+    assert [c.data["entity_id"] for c in turn_on] == [["switch.cozynomics_study_full_blast"]]
+
+    # Once fired, it stays off: later moves do nothing.
+    _move(hass, 52.05)
+    await hass.async_block_till_done()
+    assert len(turn_on) == 1
+
+
+@pytest.mark.usefixtures("blueprints")
+async def test_warm_up_when_leaving_switched_on_on_the_way(hass: HomeAssistant, freezer: Any) -> None:
+    armed, away, _ = await _leave_setup(hass, stay=15)
+    await hass.services.async_call("input_boolean", "turn_on", {"entity_id": armed}, blocking=True)
+    await hass.async_block_till_done()
+
+    # Still driving: each move within the stay time moves the spot along.
+    for step in range(1, 4):
+        await _later(hass, freezer, 5)
+        _move(hass, 52.0 + step * 0.05)
+        await hass.async_block_till_done()
+        assert hass.states.get(armed).state == "on"
+    assert hass.states.get("input_text.warm_up_spot").state.startswith("52.150000,")
+
+    # Arrived and stayed; then leaving fires.
+    await _later(hass, freezer, 60)
+    _move(hass, 52.13)
+    await hass.async_block_till_done()
+    assert hass.states.get(armed).state == "off"
+    assert hass.states.get(away).state == "off"
+
+
+@pytest.mark.usefixtures("blueprints")
+async def test_warm_up_when_leaving_gives_up(hass: HomeAssistant, freezer: Any) -> None:
+    armed, away, heading = await _leave_setup(hass, expire=2)
+    hass.states.async_set("input_boolean.away", "off")
+    await hass.services.async_call("input_boolean", "turn_on", {"entity_id": armed}, blocking=True)
+    await hass.async_block_till_done()
+    await _later(hass, freezer, 121)
+    assert hass.states.get(armed).state == "off"
+    assert hass.states.get("input_text.warm_up_spot").state == ""
+
+    # Home again also switches it off, without warming anything.
+    await hass.services.async_call("input_boolean", "turn_on", {"entity_id": armed}, blocking=True)
+    await hass.async_block_till_done()
+    hass.states.async_set("person.sam", "home", {"latitude": 52.3, "longitude": 5.0, "gps_accuracy": 10})
+    await hass.async_block_till_done()
+    assert hass.states.get(armed).state == "off"
+    assert hass.states.get(heading).state == "off"

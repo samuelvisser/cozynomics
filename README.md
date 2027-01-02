@@ -86,7 +86,7 @@ The architecture behind this, and the steps still to come, are in
 | Measured heat cost per source, from the house's own meters | ✅ 0.4.0 |
 | Radiator base under the AC chosen from the coming day's price gap | ✅ 0.4.0 |
 | Cost model: AC versus boiler by price, the AC top-up | ⏳ step 5 |
-| Blueprints: room schedule, Away, presence, warm-up on return, alerts, attention, gas split | ✅ |
+| Blueprints: room schedule, Away, presence, warm-up on return, warm-up when leaving, alerts, attention, gas split | ✅ |
 | An ESPHome thermostat example | ⏳ step 7 |
 
 ---
@@ -1263,6 +1263,7 @@ phones.
 | [Away from home](blueprints/automation/cozynomics/away_from_home.yaml) | While an Away flag is on: rooms off (each to its own off mode) and your scenes on. Afterwards, scheduled rooms follow their schedule and the others get their mode back. Remembers the rooms in a text helper, so a restart loses nothing. |
 | [Away flag from presence](blueprints/automation/cozynomics/away_from_presence.yaml) | Switches the Away flag on once everyone has been gone a while (30 minutes), and off when someone is home, with room for your own actions (a notification). |
 | [Warm up on return](blueprints/automation/cozynomics/warm_up_on_return.yaml) | When Away ends, puts rooms colder than 17 °C on full blast. |
+| [Warm up when I leave here](blueprints/automation/cozynomics/warm_up_when_leaving.yaml) | Switch it on wherever you are; once your phone is 1 km from that spot (after you stayed there 15 minutes), Away goes off, your heading-home flags go on and rooms well below their target go on full blast. No clock time. Switched on on the way, the spot moves along until you stop. One trip per switch-on; it gives up after 12 hours or when you're home. Keeps the spot in a text helper, so a restart loses nothing. |
 | [Alerts to phones](blueprints/automation/cozynomics/alert_notifications.yaml) | Sends `cozynomics_alert` events to phones, all or only urgent ones, by kind; urgent ones as critical alerts. A tap opens the setting to change, or a page of your own. |
 | [Room needs attention](blueprints/automation/cozynomics/attention_notifications.yaml) | Tells phones when a room's *Attention needed* sensor has been on for a while (30 minutes), with the reason, and clears it once solved. |
 | [Split gas into heating and hot water](blueprints/automation/cozynomics/gas_heating_split.yaml) | Switches a Utility Meter's tariff on the boiler's heat demand, so CozyNomics learns from the gas used for heating alone. |
