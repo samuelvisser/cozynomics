@@ -229,3 +229,18 @@ async def test_learning_takes_the_shift_off(hass: HomeAssistant) -> None:
         now=first + timedelta(hours=4), reader=Reader(),
     )
     assert [s.value for s in samples if s.trusted] == [18.0, 19.5, 20.0]
+
+
+async def test_ac_only_leaves_the_thermostat_alone(hass: HomeAssistant) -> None:
+    _devices(hass)
+    _states(hass, 18.2, 1.5)
+    calls = _capture(hass)
+    hold = ThermostatHold()
+    await hold.async_apply(hass, BOILER, [ROOM], set(), set(), dt_util.utcnow(), hands_off=True)
+    assert calls == [{"entity_id": CAL, "value": 0.0}]
+    # Once at 0 it stays there, however cold the room.
+    _states(hass, 15.0, 0.0)
+    await hold.async_apply(
+        hass, BOILER, [ROOM], set(), set(), dt_util.utcnow() + SETTLE, hands_off=True
+    )
+    assert len(calls) == 1

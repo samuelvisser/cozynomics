@@ -23,6 +23,10 @@ The calibration lives on the device, so it carries over a restart as it
 is: the thermostat keeps not calling, and after the restart CozyNomics reads
 the shift back from the calibration entity. Nothing else needs keeping.
 
+With heat source AC only, CozyNomics leaves the boiler and its thermostat
+alone (Samuël's rule): the shift goes back to 0 and stays there, so the
+thermostat runs on its own setpoint and real temperature.
+
 Off (nothing changed) without a calibration entity, and with the boiler
 demand strategy `thermostat_setpoint`, where raising that thermostat's
 setpoint is how CozyNomics fires the boiler.
@@ -183,10 +187,14 @@ class ThermostatHold:
         boiler_rooms: set[str],
         holding: set[str],
         now: datetime,
+        *,
+        hands_off: bool = False,
     ) -> None:
         """Set the shift for this cycle. `boiler_rooms` are the rooms
         CozyNomics wants boiler heat for; `holding` the rooms it leaves
-        alone for now (just after a restart)."""
+        alone for now (just after a restart). `hands_off`: CozyNomics leaves
+        the boiler and its thermostat alone (heat source AC only), so the
+        shift goes back to 0 and stays there."""
         if not self.observe(hass, boiler, rooms, now):
             return
         calibration = boiler["thermostat_calibration_entity"]
@@ -196,9 +204,14 @@ class ThermostatHold:
             return
 
         own_rooms = thermostat_rooms(rooms, boiler)
-        if own_rooms & holding:
+        if hands_off:
+            wanted: float | None = 0.0
+        elif own_rooms & holding:
             return
-        wanted = self._wanted(hass, boiler, state, applied, own_rooms & boiler_rooms, bool(own_rooms))
+        else:
+            wanted = self._wanted(
+                hass, boiler, state, applied, own_rooms & boiler_rooms, bool(own_rooms)
+            )
         if wanted is None:
             return
         wanted = _fit(hass.states.get(calibration), wanted)

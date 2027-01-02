@@ -1632,6 +1632,7 @@ class CozyNomicsCoordinator:
                 boiler_rooms=set(self.boiler_status.room_ids),
                 holding={d.room_id for d in decisions if d.holding},
                 now=dt_util.utcnow(),
+                hands_off=self.heat_source == HEAT_SOURCE_AC_ONLY,
             )
         except Exception:  # never let it stop heating
             _LOGGER.exception("Holding the boiler thermostat off failed")
