@@ -43,6 +43,7 @@ from homeassistant.util import dt as dt_util
 from . import occupancy, reasoning
 from .config_model import RuntimeConfig, with_room_overrides
 from .const import (
+    ATTR_ROOM_PRESET,
     DOMAIN,
     DEFAULT_GENERAL,
     BOILER_DEMAND_FLOW_SETPOINT,
@@ -344,7 +345,10 @@ def _room_source_preference(hass: HomeAssistant, room: dict) -> str | None:
     state = hass.states.get(entity_id)
     if state is None:
         return None
-    preset = state.attributes.get("preset_mode")
+    # A CozyNomics thermostat shows the house heat source's preset while it
+    # is AC only or boiler only (climate.py); the room's own choice is
+    # apart, so a return to auto uses it right away.
+    preset = state.attributes.get(ATTR_ROOM_PRESET, state.attributes.get("preset_mode"))
     return preset if preset in (SOURCE_AC, SOURCE_BOILER, MODE_AUTO) else None
 
 

@@ -24,6 +24,14 @@ to switch on (the level reaches HomeKit through its select instead). Fan
 speed and vanes stay on the AC units' own entities. The source preset (auto / ac / boiler) is for dashboards and
 automations; the Home app doesn't show presets.
 
+The house heat source (select.cozynomics_heat_source) beats the source
+preset: while it is AC only or boiler only, every room's preset shows that
+source, and a change to it shows for a moment, then goes back. The room's
+own choice is kept (attribute `room_preset_mode`, restored after a restart)
+and comes back when the house returns to auto. A room that can't use the
+house's source (no AC in AC only) keeps showing its own choice, locked the
+same way.
+
 Entities are created and torn down dynamically as the config changes — a room
 switching its thermostat_source to "virtual" gets one as soon as the room is saved,
 switching away or deleting the room removes it — by listening to the config
@@ -51,7 +59,7 @@ from homeassistant.core import Context, Event, EventStateChangedData, HomeAssist
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.event import async_track_state_change_event
+from homeassistant.helpers.event import async_call_later, async_track_state_change_event
 from homeassistant.helpers.restore_state import RestoreEntity
 
 from . import CozyNomicsConfigEntry
@@ -59,9 +67,13 @@ from .auto_level import OPTIONS as LEVEL_OPTIONS
 from .auto_level import from_option, has_levels
 from .auto_level import level as auto_level
 from .const import (
+    ATTR_ROOM_PRESET,
     DIRECTION_COOL,
     DIRECTION_HEAT,
     DOMAIN,
+    HEAT_SOURCE_AUTO,
+    HOUSE_SOURCE_PRESETS,
+    HOUSE_SOURCE_REVERT_SECONDS,
     MODE_AUTO,
     NAME,
     SOURCE_AC,
@@ -135,6 +147,14 @@ def _preset_modes_for_room(room: dict) -> list[str]:
     return presets
 
 
+def house_preset(house: str, own: str, presets: list[str]) -> str:
+    """The source preset a room shows while the house heat source is
+    `house`: the house's source where the room can use it, otherwise the
+    room's own choice."""
+    forced = HOUSE_SOURCE_PRESETS.get(house)
+    return forced if forced in presets else own
+
+
 def _closest_mode(mode: HVACMode | None, modes: list[HVACMode]) -> HVACMode:
     """`mode`, or what comes closest to it among `modes` (auto and
     heat_cool both mean "heat or cool as needed")."""
@@ -177,8 +197,13 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._attr_target_temperature_low = VIRTUAL_THERMOSTAT_DEFAULT_LOW
         self._attr_target_temperature_high = VIRTUAL_THERMOSTAT_DEFAULT_HIGH
         self._attr_hvac_mode = HVACMode.OFF
-        self._attr_preset_mode = MODE_AUTO
+        # The room's own source choice; what it shows is `preset_mode`.
+        self._own_preset = MODE_AUTO
         self._attr_preset_modes: list[str] = [MODE_AUTO]
+        # A change the house heat source doesn't allow, shown until it goes
+        # back (see async_set_preset_mode).
+        self._refused_preset: str | None = None
+        self._cancel_revert = None
         self._sources: list[TemperatureSource] = []
         # Every entity the room may read its temperature from, fallbacks too.
         self._temp_entities: list[str] = []
@@ -186,7 +211,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
         self._max_age = None
         self._remove_temp_tracker = None
         self._attr_hvac_action = HVACAction.OFF
-        self._shown: tuple[HVACAction, HVACMode, str | None] | None = None
+        self._shown: tuple[HVACAction, HVACMode, str | None, str | None] | None = None
         # A physical thermostat that shows and sets this room's setpoint
         # (linked_thermostat.py).
         self._link_hass = hass
@@ -227,8 +252,8 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
 
         presets = _preset_modes_for_room(room)
         self._attr_preset_modes = presets
-        if self._attr_preset_mode not in presets:
-            self._attr_preset_mode = MODE_AUTO
+        if self._own_preset not in presets:
+            self._own_preset = MODE_AUTO
 
         self._max_age = room_max_age(room)
         sources = room_sources(room)
@@ -476,7 +501,7 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
             if link_key != self._link_key:
                 self._link_key = link_key
                 self._schedule_link_push()
-        shown = (self.hvac_action, self.hvac_mode, self.fan_mode)
+        shown = (self.hvac_action, self.hvac_mode, self.fan_mode, self.preset_mode)
         if self.hass is not None and shown != self._shown:
             self._shown = shown
             self._attr_hvac_action = self.hvac_action
@@ -516,9 +541,13 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
                     else:
                         self._attr_target_temperature_low = last_target
                     self._order_range(prefer_low=last_state.state != HVACMode.COOL)
-            last_preset = last_state.attributes.get(ATTR_PRESET_MODE)
+            # The room's own choice; before it was kept apart, the preset
+            # shown was always the room's own.
+            last_preset = last_state.attributes.get(
+                ATTR_ROOM_PRESET, last_state.attributes.get(ATTR_PRESET_MODE)
+            )
             if last_preset in self._attr_preset_modes:
-                self._attr_preset_mode = last_preset
+                self._own_preset = last_preset
 
         if self._link is not None:
             self._subscribe_link()
@@ -530,6 +559,9 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
     async def async_will_remove_from_hass(self) -> None:
         if self._coordinator is not None:
             self._coordinator.remove_listener(self._handle_decisions)
+        if self._cancel_revert is not None:
+            self._cancel_revert()
+            self._cancel_revert = None
         if self._remove_temp_tracker is not None:
             self._remove_temp_tracker()
             self._remove_temp_tracker = None
@@ -603,10 +635,53 @@ class CozyNomicsVirtualThermostat(RestoreEntity, ClimateEntity):
                 f"{preset_mode} isn't available for this room — nothing capable of it"
                 " is wired up in CozyNomics room settings."
             )
-        self._attr_preset_mode = preset_mode
+        if self._house_source() != HEAT_SOURCE_AUTO:
+            # The house heat source decides: show the change, then go back,
+            # so a Home app switch or dashboard button visibly flips back
+            # (an error alone would leave it showing the new choice).
+            if preset_mode != self.preset_mode:
+                _LOGGER.info(
+                    "%s: source preset %s set aside, the house heat source is %s",
+                    self._room_id,
+                    preset_mode,
+                    self._house_source(),
+                )
+                self._refused_preset = preset_mode
+                self.async_write_ha_state()
+                if self._cancel_revert is not None:
+                    self._cancel_revert()
+                self._cancel_revert = async_call_later(
+                    self.hass, HOUSE_SOURCE_REVERT_SECONDS, self._revert_preset
+                )
+            return
+        self._own_preset = preset_mode
         self._thermostat_changed()
         self.async_write_ha_state()
         self._request_decision()
+
+    @callback
+    def _revert_preset(self, _now: object = None) -> None:
+        self._cancel_revert = None
+        self._refused_preset = None
+        self._shown = None  # write the state the house heat source asks for
+        self.async_write_ha_state()
+
+    def _house_source(self) -> str:
+        return self._coordinator.heat_source if self._coordinator else HEAT_SOURCE_AUTO
+
+    @property
+    def preset_mode(self) -> str:
+        """The source this room asks for: the house heat source's while it
+        is AC only or boiler only (house_preset), else the room's own."""
+        if self._refused_preset is not None:
+            return self._refused_preset
+        return house_preset(self._house_source(), self._own_preset, self._attr_preset_modes)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """The room's own source choice, which `preset_mode` goes back to
+        once the house heat source is auto again."""
+        return {ATTR_ROOM_PRESET: self._own_preset}
 
     async def async_turn_on(self) -> None:
         target = (

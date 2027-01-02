@@ -55,6 +55,12 @@ HEAT_SOURCE_AUTO = "auto"
 HEAT_SOURCE_AC_ONLY = "ac_only"
 HEAT_SOURCE_BOILER_ONLY = "boiler_only"
 HEAT_SOURCES = [HEAT_SOURCE_AUTO, HEAT_SOURCE_AC_ONLY, HEAT_SOURCE_BOILER_ONLY]
+# How long a room's preset shows a change the house heat source doesn't
+# allow before it goes back, so the Home app and dashboards see it go back.
+HOUSE_SOURCE_REVERT_SECONDS = 1.5
+# The room thermostat attribute with the room's own source preset, the one
+# it goes back to when the house heat source returns to auto.
+ATTR_ROOM_PRESET = "room_preset_mode"
 
 # Room modes
 MODE_OFF = "off"
@@ -422,6 +428,13 @@ EVENT_DECISION = f"{DOMAIN}_decision"
 
 SOURCE_BOILER = "boiler"
 SOURCE_AC = "ac"
+
+# The room thermostat's source preset each house heat source stands for:
+# while the house is on one of these, every room's preset shows it, and a
+# change to a room's preset goes back (climate.py). A house heat source not
+# listed here (auto) leaves each room its own choice.
+HOUSE_SOURCE_PRESETS = {HEAT_SOURCE_AC_ONLY: SOURCE_AC, HEAT_SOURCE_BOILER_ONLY: SOURCE_BOILER}
+
 # An electric space heater (heaters.py).
 SOURCE_HEATER = "heater"
 
