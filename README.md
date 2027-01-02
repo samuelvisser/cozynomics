@@ -917,6 +917,14 @@ default), or whose chosen source is unavailable, goes back to choosing for
 itself until that changes; its status says why. The select's history is the
 record of which days ran on what.
 
+Each room thermostat's source preset (auto / ac / boiler) follows it: on AC
+only every room shows **ac**, on Boiler only **boiler**. A change to a room's
+preset meanwhile shows for a moment, then goes back, also from the Home app.
+The room's own choice is kept (attribute `room_preset_mode`, through
+restarts) and comes back when the house returns to Auto. A room that can't
+use the house's source (no AC on AC only) keeps showing its own choice,
+locked the same way.
+
 ### Pausing schedules
 
 `switch.cozynomics_pause_schedules` holds every schedule back. Schedules
